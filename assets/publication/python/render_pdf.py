@@ -11,11 +11,20 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("regular", type=Path)
     parser.add_argument("bold", type=Path)
+    parser.add_argument("italic", type=Path)
+    parser.add_argument("bold_italic", type=Path)
     parser.add_argument("css", type=Path)
     args = parser.parse_args()
     assembly = json.loads(args.assembly.read_text(encoding="utf-8"))
     css = args.css.read_text(encoding="utf-8")
-    css = css.replace("FONT_REGULAR", args.regular.as_uri()).replace("FONT_BOLD", args.bold.as_uri())
+    # FONT_BOLD_ITALIC before FONT_BOLD, which is a prefix of it.
+    for placeholder, font in (
+        ("FONT_BOLD_ITALIC", args.bold_italic),
+        ("FONT_ITALIC", args.italic),
+        ("FONT_BOLD", args.bold),
+        ("FONT_REGULAR", args.regular),
+    ):
+        css = css.replace(placeholder, font.as_uri())
     chapters = "".join(chapter["xhtml"] for chapter in assembly["chapters"])
     document = (
         '<!doctype html><html lang="{language}"><head><meta charset="utf-8">'

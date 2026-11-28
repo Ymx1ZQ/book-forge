@@ -16237,6 +16237,25 @@ def _edition_stem(assembly: dict[str, object]) -> str:
     return f"{slug or str(assembly['book']).lower()}-{assembly['language']}"
 
 
+# Emphasis as the manuscript writes it (M107): the editor's PDF printed an
+# italic title with its asterisks. An opening mark is followed by something other
+# than a space and a closing one preceded by it, so a lone `*` in prose opens
+# nothing; the span holds no asterisk, so `***bold italic***` nests.
+MARKUP_STRONG = re.compile(r"\*\*(?=\S)([^*]+?)(?<=\S)\*\*")
+MARKUP_EMPHASIS = re.compile(r"\*(?=\S)([^*]+?)(?<=\S)\*")
+
+
+def _inline_xhtml(text: str) -> str:
+    """`text` escaped, with `**strong**` and `*emphasis*` set as tags."""
+    escaped = html.escape(text)
+    return MARKUP_EMPHASIS.sub(r"<em>\1</em>", MARKUP_STRONG.sub(r"<strong>\1</strong>", escaped))
+
+
+def _markup_plain(text: str) -> str:
+    """`text` without its emphasis marks, where a tag cannot go: a navigation label, a document title."""
+    return MARKUP_EMPHASIS.sub(r"\1", MARKUP_STRONG.sub(r"\1", text))
+
+
 def _markdown_xhtml(markdown: str) -> str:
     blocks = re.split(r"\n\s*\n", markdown.strip())
     rendered = []
@@ -16245,11 +16264,11 @@ def _markdown_xhtml(markdown: str) -> str:
         if stripped == "***":
             rendered.append('<p class="scene-break">* * *</p>')
         elif stripped.startswith("# "):
-            rendered.append(f"<h1>{html.escape(stripped[2:].strip())}</h1>")
+            rendered.append(f"<h1>{_inline_xhtml(stripped[2:].strip())}</h1>")
         elif stripped.startswith("## "):
-            rendered.append(f"<h2>{html.escape(stripped[3:].strip())}</h2>")
+            rendered.append(f"<h2>{_inline_xhtml(stripped[3:].strip())}</h2>")
         else:
-            rendered.append(f"<p>{html.escape(' '.join(line.strip() for line in stripped.splitlines()))}</p>")
+            rendered.append(f"<p>{_inline_xhtml(' '.join(line.strip() for line in stripped.splitlines()))}</p>")
     return "\n".join(rendered)
 
 
@@ -16293,7 +16312,7 @@ def _epub_members(assembly: dict[str, object]) -> list[tuple[str, bytes]]:
         chapter_items.append(f'<item id="chapter-{index:04d}" href="{filename}" media-type="application/xhtml+xml"/>')
         spine_items.append(f'<itemref idref="chapter-{index:04d}"/>')
         number = html.escape(str(chapter.get("number", "")))
-        label = f'{number}. {html.escape(str(chapter["title"]))}'
+        label = f'{number}. {html.escape(_markup_plain(str(chapter["title"])))}'
         nav_items.append(f'<li><a href="{filename}">{label}</a></li>')
         # EPUB 2 navigation as well: an EPUB 3 is valid with the XHTML nav alone, but
         # every Adobe RMSDK reader — Kobo, PocketBook, Nook, Sony, Digital Editions —
@@ -16302,7 +16321,7 @@ def _epub_members(assembly: dict[str, object]) -> list[tuple[str, bytes]]:
             f'<navPoint id="navPoint-{index}" playOrder="{index}">'
             f'<navLabel><text>{label}</text></navLabel><content src="{filename}"/></navPoint>'
         )
-        members.append((f"OEBPS/{filename}", _xhtml_document(str(chapter["title"]), str(assembly["language"]), _chapter_number_html(chapter) + _markdown_xhtml(str(chapter["markdown"])))))
+        members.append((f"OEBPS/{filename}", _xhtml_document(_markup_plain(str(chapter["title"])), str(assembly["language"]), _chapter_number_html(chapter) + _markdown_xhtml(str(chapter["markdown"])))))
     modified = "2000-01-01T00:00:00Z"
     opf = (
         '<?xml version="1.0" encoding="utf-8"?>\n'
@@ -16469,19 +16488,28 @@ def export_epub(project: Path | str, book_id: str, language: str, draft: bool = 
     return {"path": str(output_path), "manifest": str(manifest_path), "sha256": validation["sha256"], "chapters": len(assembly["chapters"]), "model_calls": 0}
 
 
+# The italic faces set `*emphasis*` (M107), the bold one where a heading holds it.
+# Without them WeasyPrint names a face "Oblique" and draws it upright, so the
+# emphasis would be lost with its asterisks.
 PDF_FONT_HASHES = {
     "regular": "9d7583b7dc9e812afd32a14280c5cac3160012efe50c8d08938f4fea266ff67f",
     "bold": "0af0ff2be8f84910fb21ec5fe1b6b7395e3073250502a334baf6ca2f860c88fe",
+    "italic": "bc25600aa27cd409e1e5b3d86340df3a329bb860fcfbe57a03a95070b229e1b0",
+    "bold-italic": "78a6d685e5690b7dcda0f336b689193afc03b6bab5cf18fc1a9ecc3aa0600059",
 }
 PDF_FONT_PATHS = {
     "regular": Path("/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf"),
     "bold": Path("/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf"),
+    "italic": Path("/usr/share/fonts/truetype/noto/NotoSerif-Italic.ttf"),
+    "bold-italic": Path("/usr/share/fonts/truetype/noto/NotoSerif-BoldItalic.ttf"),
 }
 
 
 def _verify_pdf_fonts(font_paths: dict[str, Path]) -> dict[str, str]:
     observed = {}
     for style, expected in PDF_FONT_HASHES.items():
+        if style not in font_paths:
+            raise BookForgeError(f"Pinned Noto Serif {style} font is not given")
         path = Path(font_paths[style])
         if not path.is_file():
             raise BookForgeError(f"Pinned Noto Serif font is missing: {path}")
@@ -16598,6 +16626,8 @@ def export_pdf(
             str(temporary_path),
             str(selected_fonts["regular"]),
             str(selected_fonts["bold"]),
+            str(selected_fonts["italic"]),
+            str(selected_fonts["bold-italic"]),
             str(css_path),
         ],
         capture_output=True,
@@ -16610,7 +16640,7 @@ def export_pdf(
             temporary_path.unlink()
         raise BookForgeError(f"Pinned PDF renderer failed: {result.stderr.strip()}")
     os.replace(temporary_path, output_path)
-    validation = validate_pdf(output_path, expected_titles=[str(chapter["title"]) for chapter in assembly["chapters"]])
+    validation = validate_pdf(output_path, expected_titles=[_markup_plain(str(chapter["title"])) for chapter in assembly["chapters"]])
     toolchain_hashes = {
         "uv_lock": _file_hash(lock_path),
         "renderer": _file_hash(renderer_path),
