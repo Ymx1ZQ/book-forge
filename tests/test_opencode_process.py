@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -275,6 +276,85 @@ class TimeoutReportingTests(unittest.TestCase):
         with self.assertRaises(self.bf.ProviderOutcomeUnknown):
             self.bf.run_opencode_role("writer", self.envelope, self.attempt)
         self.assertIn("ses_paid", (self.attempt / "provider-events.jsonl").read_text())
+
+
+
+FAKE_OPENCODE = r"""#!{python}
+import json, os, stat, sys, time
+
+args = sys.argv[1:]
+if args[:3] == ["--pure", "debug", "agent"]:
+    print(json.dumps({{"name": args[3], "variant": {variant!r}, "model": {{"providerID": "openrouter", "modelID": {model!r}}}}}))
+elif args[:1] == ["run"]:
+    for event in (
+        {{"type": "step_start", "sessionID": "ses_long"}},
+        {{"type": "text", "sessionID": "ses_long", "part": {{"text": "the answer"}}}},
+        {{"type": "step_finish", "sessionID": "ses_long", "part": {{"reason": "stop", "tokens": {{"input": 1, "output": 1}}, "cost": 0.001}}}},
+    ):
+        print(json.dumps(event))
+elif args[:1] == ["export"]:
+    if {export_sleeps}:
+        time.sleep(60)
+    receipt = {{
+        "info": {{"agent": {agent!r}, "tokens": {{"input": 51234, "output": 2345}}, "cost": 0.0421}},
+        "messages": [{{"role": "assistant", "text": "x" * 1000}} for _ in range(150)],
+    }}
+    data = json.dumps(receipt).encode()
+    # opencode 1.18.32 stops a piped export at about 64 KB; written to a file it is whole.
+    if stat.S_ISFIFO(os.fstat(1).st_mode):
+        data = data[:65536]
+    os.write(1, data)
+"""
+
+
+class TranscriptExportTests(unittest.TestCase):
+    """`opencode export` read through a pipe stops at about 64 KB and does not parse,
+    so 430 of 508 calls on this machine recorded cost from the last event and never
+    checked which agent answered. The export goes to a file in the attempt directory."""
+
+    def setUp(self):
+        self.bf = load_module()
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.project = Path(self.temp.name) / "world"
+        self.bf.init_project(self.project, "World", chorus_models=[])
+        self.attempt = self.project / ".book-forge" / "runs" / "RUN-0001" / "attempts" / "ATT-0001"
+        self.attempt.mkdir(parents=True)
+        self.bf._verify_opencode_cli = lambda binary: None
+        self.envelope = self.bf.build_envelope(
+            self.project, role="writer", task_capsule={"scope": "test"}, imports=[], state={}, tools=[], max_output_tokens=100
+        )
+
+    def _fake(self, *, agent="writer", export_sleeps=False):
+        model, variant = self.bf._expected_pin("writer")
+        script = Path(self.temp.name) / "opencode"
+        script.write_text(FAKE_OPENCODE.format(
+            python=sys.executable, model=model, variant=variant, agent=agent, export_sleeps=export_sleeps,
+        ))
+        script.chmod(0o755)
+        self.bf._opencode_binary = lambda: str(script)
+
+    def test_an_export_longer_than_a_pipe_reaches_the_receipt_whole(self):
+        self._fake()
+        result = self.bf.run_opencode_role("writer", self.envelope, self.attempt)
+        self.assertEqual(result["session_export"], "complete")
+        self.assertEqual(result["cost"], 0.0421, "the cost is the session's, not the last event's")
+        self.assertEqual(result["tokens"], {"input": 51234, "output": 2345})
+        self.assertGreater(len(json.loads((self.attempt / "session-export.json").read_text())["messages"]), 100)
+
+    def test_a_receipt_naming_another_agent_fails_the_call(self):
+        self._fake(agent="build")
+        with self.assertRaises(self.bf.BookForgeError) as caught:
+            self.bf.run_opencode_role("writer", self.envelope, self.attempt)
+        self.assertIn("OpenCode fell back from writer to build", str(caught.exception))
+
+    def test_an_export_that_does_not_come_back_falls_back_to_the_events(self):
+        self._fake(export_sleeps=True)
+        self.bf.OPENCODE_PROBE_TIMEOUT = 3
+        result = self.bf.run_opencode_role("writer", self.envelope, self.attempt)
+        self.assertEqual(result["session_export"], "truncated-fallback-to-events")
+        self.assertEqual(result["text"], "the answer")
+        self.assertEqual(result["cost"], 0.001)
 
 
 if __name__ == "__main__":

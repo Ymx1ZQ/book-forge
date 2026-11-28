@@ -1881,7 +1881,9 @@ def _opencode_environment() -> dict[str, str]:
     return environment
 
 
-def _run_opencode_process(argv: list[str], *, cwd: Path | str, env: dict[str, str], timeout: float, what: str) -> subprocess.CompletedProcess:
+def _run_opencode_process(
+    argv: list[str], *, cwd: Path | str, env: dict[str, str], timeout: float, what: str, stdout_path: Path | None = None,
+) -> subprocess.CompletedProcess:
     """Run one opencode subprocess, killing its whole group if the clock runs out.
 
     The group and not the child: opencode is a supervisor, and killing it alone
@@ -1899,15 +1901,30 @@ def _run_opencode_process(argv: list[str], *, cwd: Path | str, env: dict[str, st
     `nohup`, which points stdin at /dev/null as a side effect. No role reads
     standard input — the envelope arrives as attached files and the prompt as an
     argument — so there is nothing given up here.
+
+    `stdout_path` sends standard output to that file instead of a pipe, and the
+    result's `stdout` is read back from it. opencode 1.18.32 stops `export` at
+    about 64 KB when its stdout is a pipe, and the transcript of a chapter call is
+    72-193 KB; written to a file it comes back whole.
     """
     scratch = tempfile.mkdtemp(prefix="book-forge-oc-")
     env = {**env, "TMPDIR": scratch}
+    sink = None
+
+    def written(piped: str | None) -> str:
+        if stdout_path is None:
+            return piped or ""
+        sink.close()  # type: ignore[union-attr]
+        return Path(stdout_path).read_text(encoding="utf-8", errors="replace")
+
     try:
+        if stdout_path is not None:
+            sink = open(stdout_path, "wb")
         process = subprocess.Popen(
             argv,
             cwd=str(cwd),
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
+            stdout=sink if sink is not None else subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
@@ -1923,9 +1940,11 @@ def _run_opencode_process(argv: list[str], *, cwd: Path | str, env: dict[str, st
             except (ProcessLookupError, PermissionError, OSError):
                 process.kill()
             stdout, stderr = process.communicate()
-            raise OpencodeTimeout(what, timeout, stdout or "", stderr or "")
-        return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+            raise OpencodeTimeout(what, timeout, written(stdout), stderr or "")
+        return subprocess.CompletedProcess(argv, process.returncode, written(stdout), stderr)
     finally:
+        if sink is not None:
+            sink.close()
         shutil.rmtree(scratch, ignore_errors=True)
 
 
@@ -8885,8 +8904,12 @@ def run_opencode_role(
         # still extract text/tokens but mark as length for caller retry
         pass
     try:
+        # To a file, not a pipe: through a pipe opencode stops the export at about
+        # 64 KB, the JSON does not parse, and the receipt below falls back to events
+        # (430 of 508 calls in the call caches of one machine, M105).
         export = _run_opencode_process(
-            [binary, "export", session_id], cwd=root, env=environment, timeout=OPENCODE_PROBE_TIMEOUT, what="transcript export"
+            [binary, "export", session_id], cwd=root, env=environment, timeout=OPENCODE_PROBE_TIMEOUT,
+            what="transcript export", stdout_path=attempt_dir / "session-export.json",
         )
     except OpencodeTimeout:
         # The answer is already in hand; a transcript that will not come back is not
