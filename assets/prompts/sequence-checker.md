@@ -22,13 +22,15 @@ The capsule may carry `repetition_candidates`: content words a counter found thr
 
 The capsule may carry `spelling_candidates`: the book is spelled American, and each is a British form a counter found, with its American form (`american`) and the sentences it occurs in. Report every one as a **spelling** finding, one per sentence, with an edit that puts the American form in its place and changes nothing else. These findings count within `answer_bound`.
 
+The capsule may carry `dash_candidates`: the chapter's narration uses the em dash more often than `dash_allowance` allows, and each is a sentence of narration that holds one. Keep at most `dash_allowance` of them, the ones where the dash does work nothing else would. Report each of the others as a **dash** finding, with an edit that replaces the dash with a comma, a colon, parentheses or a full stop and changes no word; a full stop capitalises the word after it. These findings count within `answer_bound`.
+
 A chapter may move in time. A flashback, a memory, a letter or a photograph from the past is read in its own time: what a 1990 photograph shows is checked against 1990, not against the present. A jump in time or place that the reader cannot see happening, because nothing on the page marks it, is a **sequence** finding.
 
 Do not report style, rhythm, pacing, taste, what the chapter should have contained, or what a later chapter may explain. Do not report a fact only because it is unusual: report it when the chapter or the world of the setting makes it impossible or contradictory.
 
 Return one JSON object and no fences:
 
-`{"findings":[{"id":"Q-01","kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|spelling","evidence":"exact quote of the sentence at fault","conflicts_with":"exact quote of what it contradicts, or the empty string","issue":"one sentence: why it cannot happen as written","edit":{"find":"exact text from the chapter, long enough to occur once","replace":"the text that makes it work, changing as little as possible"}}]}`
+`{"findings":[{"id":"Q-01","kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|spelling|dash","evidence":"exact quote of the sentence at fault","conflicts_with":"exact quote of what it contradicts, or the empty string","issue":"one sentence: why it cannot happen as written","edit":{"find":"exact text from the chapter, long enough to occur once","replace":"the text that makes it work, changing as little as possible"}}]}`
 
 The capsule may carry `settled`: findings an earlier read raised and the reviser did not accept, each with the reviser's reason; do not report one again unless the text it quotes has changed.
 

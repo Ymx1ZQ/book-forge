@@ -22,7 +22,7 @@ Do not report style, rhythm, pacing, taste, what a later chapter may explain, or
 
 Return one JSON object and no fences:
 
-`{"findings":[{"id":"Q-01","kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|clarity|spelling","evidence":"exact quote of the sentence at fault","conflicts_with":"exact quote of what it contradicts, or the empty string","issue":"one sentence: what makes a reader stop, and what the text leaves unresolved","edit":{"find":"exact text from the chapter, long enough to occur once","replace":"the text that makes it work, changing as little as possible"}}]}`
+`{"findings":[{"id":"Q-01","kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|clarity|spelling|dash","evidence":"exact quote of the sentence at fault","conflicts_with":"exact quote of what it contradicts, or the empty string","issue":"one sentence: what makes a reader stop, and what the text leaves unresolved","edit":{"find":"exact text from the chapter, long enough to occur once","replace":"the text that makes it work, changing as little as possible"}}]}`
 
 The capsule may carry `settled`: findings an earlier read raised and the reviser did not accept, each with the reviser's reason; do not report one again unless the text it quotes has changed.
 
@@ -31,5 +31,7 @@ The capsule may carry `settled`: findings an earlier read raised and the reviser
 If the capsule carries `repetition_candidates`, they are content words a counter found three times within a short span, and two- or three-word phrases (`phrase` in place of `word`) it found twice or more in the chapter, each with the sentences it occurs in. Report one only when a reader would notice the repetition as careless; a deliberate parallel, a refrain or an object the scene keeps handling is not a finding.
 
 If the capsule carries `spelling_candidates`, the book is spelled American, and each is a British form a counter found, with its American form (`american`) and the sentences it occurs in. Report every one, kind `spelling`, one finding per sentence, with an edit that puts the American form in its place and changes nothing else. These findings count within `answer_bound`.
+
+If the capsule carries `dash_candidates`, the chapter's narration uses the em dash more often than `dash_allowance` allows, and each is a sentence of narration that holds one. Keep at most `dash_allowance` of them, the ones where the dash does work nothing else would. Report each of the others, kind `dash`, with an edit that replaces the dash with a comma, a colon, parentheses or a full stop and changes no word; a full stop capitalises the word after it. These findings count within `answer_bound`.
 
 The capsule carries `answer_bound`, and it is a hard limit: report at most that many findings, the ones a reader would trip on first.

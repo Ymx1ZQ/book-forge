@@ -11406,6 +11406,26 @@ def _spelling_candidates(prose: str) -> list[dict[str, object]]:
     return list(found.values())
 
 
+# The em dash in narration (M107): the human editor marked a chapter with 9 in
+# 2,198 words, against 1 in another, and the writer's rule of one per 1,000 words
+# is advice a draft may ignore. Past that allowance, every sentence of narration
+# that holds one goes to the sequence check, which keeps at most the allowance and
+# replaces the others' dashes. A spaced `--` is a dash; dialogue keeps its dashes.
+SEQUENCE_DASH_WORDS = 1000
+DASH_PATTERN = re.compile(r"—|(?<=\s)--(?=\s)")
+
+
+def _dash_candidates(prose: str) -> tuple[list[str], int]:
+    """The narration sentences holding a dash when there are more than the allowance, and the allowance.
+
+    The allowance is one per SEQUENCE_DASH_WORDS words of the chapter, rounded down,
+    and at least one. Within it, no sentence is a candidate.
+    """
+    allowance = max(1, len(re.findall(r"\b[\w’'-]+\b", prose, re.UNICODE)) // SEQUENCE_DASH_WORDS)
+    dashed = [sentence for sentence, narration in _prose_sentences(prose) if DASH_PATTERN.search(narration)]
+    return (dashed if len(dashed) > allowance else []), allowance
+
+
 STYLE_BLOCKING_KINDS = frozenset({"no-want", "term-overload"})
 
 
@@ -12037,6 +12057,10 @@ def _sequence_check(
         spelling = _spelling_candidates(working) if american else []
         if spelling:
             capsule["spelling_candidates"] = spelling
+        dashes, allowance = _dash_candidates(working)
+        if dashes:
+            capsule["dash_candidates"] = dashes
+            capsule["dash_allowance"] = allowance
         if settled_rows:
             capsule["settled"] = settled_rows
         if number > 1:
