@@ -11317,6 +11317,95 @@ def _repetition_candidates(prose: str) -> list[dict[str, object]]:
     return found
 
 
+def _spelling_table() -> dict[str, str]:
+    """British forms whose American form is never another word, and that form."""
+    table: dict[str, str] = {}
+    for british, american, endings in (
+        ("defence", "defense", ("", "s", "less")),
+        ("offence", "offense", ("", "s")),
+        ("licence", "license", ("", "s")),
+        ("colour", "color", ("", "s", "ed", "ing", "ful", "fully", "less")),
+        ("favour", "favor", ("", "s", "ed", "ing", "ite", "ites", "able", "ably")),
+        ("honour", "honor", ("", "s", "ed", "ing", "able", "ably")),
+        ("labour", "labor", ("", "s", "ed", "ing", "er", "ers")),
+        ("neighbour", "neighbor", ("", "s", "ing", "hood", "hoods", "ly")),
+        ("behaviour", "behavior", ("", "s", "al")),
+        ("harbour", "harbor", ("", "s", "ed", "ing")),
+        ("humour", "humor", ("", "s", "ed", "less")),
+        ("rumour", "rumor", ("", "s", "ed")),
+        ("flavour", "flavor", ("", "s", "ed", "ing", "ful", "less")),
+        ("armour", "armor", ("", "s", "ed")),
+        ("endeavour", "endeavor", ("", "s", "ed", "ing")),
+        ("realis", "realiz", ("e", "es", "ed", "ing", "ation")),
+        ("recognis", "recogniz", ("e", "es", "ed", "ing", "able", "ably")),
+        ("apologis", "apologiz", ("e", "es", "ed", "ing")),
+        ("organis", "organiz", ("e", "es", "ed", "ing", "er", "ers", "ation", "ations")),
+        ("grey", "gray", ("", "s", "ed", "ing", "er", "est", "ish", "ness")),
+        ("theatre", "theater", ("", "s")),
+        ("metre", "meter", ("", "s")),
+        ("fibre", "fiber", ("", "s")),
+        ("sombre", "somber", ("",)),
+        ("cheque", "check", ("", "s")),
+        ("tyre", "tire", ("", "s")),
+        ("kerb", "curb", ("", "s", "side")),
+        ("catalogue", "catalog", ("", "s")),
+        ("programme", "program", ("", "s")),
+        ("manoeuvre", "maneuver", ("", "s")),
+        ("plough", "plow", ("", "s", "ed", "ing")),
+        ("moustache", "mustache", ("", "s")),
+        ("sceptic", "skeptic", ("", "s", "al", "ally", "ism")),
+    ):
+        for ending in endings:
+            table[british + ending] = american + ending
+    table.update({
+        "centre": "center", "centres": "centers", "centred": "centered", "centring": "centering",
+        "travelled": "traveled", "travelling": "traveling", "traveller": "traveler", "travellers": "travelers",
+        "catalogued": "cataloged", "cataloguing": "cataloging",
+        "manoeuvred": "maneuvered", "manoeuvring": "maneuvering",
+        "jewellery": "jewelry", "pyjamas": "pajamas", "aluminium": "aluminum",
+    })
+    return table
+
+
+# In a book whose style asks for American spelling, the British forms of this list
+# found in the chapter go to the sequence check as candidates, each with its
+# American form (M106): two drafts in six on one bench spelled "defence". Only
+# words whose British form is never another word, so every one is a fix.
+BRITISH_TO_AMERICAN = _spelling_table()
+
+
+def _asks_american_spelling(config: dict[str, object]) -> bool:
+    return any("american spelling" in directive.casefold() for directive in _style_directives(config))
+
+
+def _spelling_candidates(prose: str) -> list[dict[str, object]]:
+    """The British forms in `prose`, each with its American form and its sentences.
+
+    Not findings, like `_repetition_candidates`. Dialogue is spelled like narration.
+    A capitalised form inside a sentence is a name (Lady Grey, the Centre) and one in
+    capitals a sign; neither is a candidate. Headings are not read.
+    """
+    found: dict[str, dict[str, object]] = {}
+    for sentence, narration in _prose_sentences(prose):
+        for match in re.finditer(r"[A-Za-z]+", sentence):
+            word = match.group(0)
+            american = BRITISH_TO_AMERICAN.get(word.lower())
+            if american is None:
+                continue
+            if word[0].isupper():
+                if len(word) > 1 and word.isupper():
+                    continue
+                before = sentence[: match.start()].rstrip(" \t\n*_(‘'")
+                speech = narration[match.start() : match.start() + 1] == DIALOGUE_MASK
+                if before and before[-1] not in ".!?…:" and not (speech and before[-1] in "“\""):
+                    continue
+                american = american[0].upper() + american[1:]
+            row = found.setdefault(word, {"word": word, "american": american, "sentences": []})
+            if sentence not in row["sentences"]:  # type: ignore[operator]
+                row["sentences"].append(sentence)  # type: ignore[union-attr]
+    return list(found.values())
+
+
 STYLE_BLOCKING_KINDS = frozenset({"no-want", "term-overload"})
 
 
@@ -11931,6 +12020,7 @@ def _sequence_check(
         told["withheld"] = contract["withheld"]
     working = prose
     problem = _prose_gate_problem(gate, working)
+    american = _asks_american_spelling(_project_config(root))
     rounds: list[dict[str, object]] = []
     unresolved: list[dict[str, object]] = []
     # The edits the round before applied, which the next round checks first.
@@ -11944,6 +12034,9 @@ def _sequence_check(
             "repetition_candidates": _repetition_candidates(working),
             "edited": edited,
         }
+        spelling = _spelling_candidates(working) if american else []
+        if spelling:
+            capsule["spelling_candidates"] = spelling
         if settled_rows:
             capsule["settled"] = settled_rows
         if number > 1:

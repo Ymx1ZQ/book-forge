@@ -334,7 +334,7 @@ class PromptTests(unittest.TestCase):
 
     def test_the_reader_lens_may_report_a_stop_as_clarity(self):
         text = (PROMPTS / f"{READER}.md").read_text()
-        self.assertIn('"kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|clarity"', text)
+        self.assertIn('"kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|clarity|spelling"', text)
         self.assertIn("Use `clarity` when no other kind fits.", text)
 
     def test_the_later_rounds_are_told_to_check_the_edits_of_the_round_before_first(self):

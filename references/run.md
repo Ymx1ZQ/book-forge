@@ -24,7 +24,11 @@ written: order of events, staging, timeline, plausibility, who knows what,
 dialogue attribution, contradictions, and restatements. Content words that a
 counter found three times within 80 words, and two- or three-word phrases found
 twice or more in the chapter, are handed to it as candidates; it reports one
-only when the repetition reads as careless. The first round reads the chapter
+only when the repetition reads as careless. When the book's style directives ask for
+American spelling, the British forms of a fixed list (defence, colour, grey,
+centre, travelled and others whose American form is no other word) found in the
+chapter are handed to it as `spelling_candidates`, and it reports each with an
+edit to the American form. The first round reads the chapter
 twice, side by side, through the reader lens, which reports where a first-time
 reader would stop and the text does not answer, at most 30 findings each; the
 edits of both reads are applied once both have answered. Rounds two and three

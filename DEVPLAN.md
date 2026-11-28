@@ -6815,13 +6815,14 @@ Measured 2026-11-28 with opencode 1.18.32: `opencode export <session>` written t
 - [x] `run_opencode_role` sends the export's stdout to a file in the attempt directory and reads it from there; the timeout and the fallback to events stay as they are for an export that does not come back.
   Result: `_run_opencode_process` takes `stdout_path`; the export lands in `session-export.json` beside `provider-events.jsonl`, and an export that times out still falls back to events (tested).
 
-### M106 — A draft that carries the model's own self-correction goes back to the writer 🔄
+### M106 — A draft that carries the model's own self-correction goes back to the writer ✅
 
 Seen 2026-11-28 in the M104 bench: 1 of 6 drafts by Hydrogen at `medium` carries two self-corrections in its prose ("sixteen floors below—Wait, no, fourteen", "November 14—no, that was later, in 2026. Wait:"), and 2 of 6 spell "defence" in a book whose style asks for American spelling. `validate_writer_output` accepts both, and the drafts never reached a sequence check.
 
 - [x] Test first: a draft holding a self-correction marker (`—Wait`, `Wait, no`, `Wait:` inside a sentence, `—no, that was`) is refused with the sentence quoted, and the repair call is told which one; the same words inside dialogue pass.
   Result: `validate_writer_output` refuses it last of its gates, quoting every such sentence, so the reviser and the sequence check's edits meet it too; dialogue is text within straight or curly double quotes, a quote open at a paragraph end running to its end. On a closed chapter written before the rule, an edit that removes one of several self-corrections is applied, one that writes a new one is reverted.
-- [ ] When the book's style directives ask for American spelling, the British forms of a short fixed list (defence, colour, neighbour, realise, grey, centre, travelled…) found in the draft reach the sequence check as candidates, the way repetition candidates do.
+- [x] When the book's style directives ask for American spelling, the British forms of a short fixed list (defence, colour, neighbour, realise, grey, centre, travelled…) found in the draft reach the sequence check as candidates, the way repetition candidates do.
+  Result: `spelling_candidates` rows (`word`, `american`, `sentences`) for 38 words and their inflections (144 forms), sent when `style.directives` hold "American spelling" and recounted each round; dialogue is counted, a capitalised form inside a sentence (a name) and one in capitals (a sign) are not. Both sequence prompts report each as kind `spelling`, one finding per sentence, within `answer_bound`.
 
 ### M107 — The editor's handwritten notes on the three chapter ones: openings, pacing, dashes, staging, italics 🔄
 
