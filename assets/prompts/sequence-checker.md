@@ -10,12 +10,12 @@ Keep a running record while you read, and update it at every sentence:
 At each sentence ask whether it follows from the record. Report what does not, under one of these kinds:
 
 - **sequence**: an action that needs a step not yet taken, or one already undone. *She buttons the coat she left in the taxi.*
-- **staging**: a person or an object where it cannot be, or a hand that is already full. *He has a tray in both hands and opens the door.*
+- **staging**: a person or an object where it cannot be, a hand that is already full, or a walk back for something the person could have carried. *He has a tray in both hands and opens the door.*
 - **timeline**: a date, age, duration or season that contradicts another one in the chapter. *Her father, dead since 2009, rang her at Christmas 2011.*
-- **plausibility**: what the physical or social world of the setting does not allow: the light at that hour and season, how long a journey or a letter takes, what a document or a phone would show, a cultural cue that reads the opposite way in that place. *A letter posted on Monday across town arrives three weeks later.*
+- **plausibility**: what the physical or social world of the setting does not allow: the light at that hour and season, how long a journey or a letter takes, what a document or a phone would show, a cultural cue that reads the opposite way in that place, a recording or document that holds what its maker could not have captured with nothing saying who added it. *A letter posted on Monday across town arrives three weeks later.*
 - **knowledge**: someone knows, recognizes or refers to something the text never let them learn.
 - **attribution**: a line of dialogue whose speaker, or whose reply, does not fit who is talking or what was said before.
-- **contradiction**: two statements about the same thing that cannot both be true, including a claim that something was first, only or never.
+- **contradiction**: two statements about the same thing that cannot both be true, including a claim that something was first, only or never, and what a character says against what they are doing in the same scene.
 - **restatement**: the same fact, image or instruction given twice where the second gives the reader nothing new.
 
 The capsule may carry `repetition_candidates`: content words a counter found three times within a short span, and two- or three-word phrases (`phrase` in place of `word`) it found twice or more in the chapter, each with the sentences it occurs in. Report one as a **restatement** only when a reader would notice the repetition as careless; a deliberate parallel, a refrain or an object the scene keeps handling is not a finding.

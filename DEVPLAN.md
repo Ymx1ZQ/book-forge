@@ -6806,16 +6806,36 @@ The human editor read the three versions of the editor's chapter (2026-11-28): H
 - [x] Bench before building a dialogue pass: three chapters (CH-0001, CH-0008, CH-0020 of the book in progress), two Hydrogen drafts each at `medium` through this engine's opencode path; each draft then goes through DeepSeek with a prompt that rewrites, adds or removes dialogue paragraphs only, and the bench rejects an answer in which any paragraph without a quotation mark changed or moved. A separate reader grades each pair blind: which draft has the better dialogue (speakers told apart before their names, writer rule 5), and the major defects of each. The pass is built if it wins at least 4 pairs of 6 and adds no major defect overall.
   Result: the six drafts passed length with no repair (2,475–3,040 words for 2,400). The six passes were accepted on their first call, never changed a narration paragraph, rewrote between 6 of 13 and 50 of 56 dialogue paragraphs and added none. Drafts $0.50, passes $0.08 ($0.013 a chapter). Three blind readers, one per chapter, preferred the passed dialogue in 6 pairs of 6 (3 clear, 3 slight); speaker distinctness 3.3 → 3.8 of 5. Major defects 32 in the drafts and 35 after the pass: a line that breaks the plain voice ("The debt will be settled by Christmas."), a line whose speaker cannot be placed, a character who sees another's eyes while that one has his back turned. The bar asks for no added major defect, so the pass is not built. Two of the three added defects are of kinds the reader lens of the sequence check stops on (attribution, staging); building the pass before the sequence check and measuring the checked chapter is the author's call. Bench and grades in the book project, `bench/dialogue-pass/`.
 
-### M105 — The transcript export reaches the receipt whole 📋
+### M105 — The transcript export reaches the receipt whole 🔄
 
 Measured 2026-11-28 with opencode 1.18.32: `opencode export <session>` written to a file returns the whole transcript (72–193 KB for a chapter draft or pass, valid JSON), and read through a pipe it stops at about 64 KB and does not parse. `run_opencode_role` reads it through a pipe, so the receipt is dropped and the call is recorded as `session_export: truncated-fallback-to-events`: in the call caches of the books on this machine, 430 of 508 calls. On those calls the check that the answering agent is the role asked for (`OpenCode fell back from … to …`) never runs, and cost and tokens come from the last `step_finish` event instead of the session.
 
 - [ ] Test first: a fake `opencode` whose `export` writes more than 64 KB answers through the engine with `session_export: complete`, and a receipt naming another agent fails the call with the fallback error.
 - [ ] `run_opencode_role` sends the export's stdout to a file in the attempt directory and reads it from there; the timeout and the fallback to events stay as they are for an export that does not come back.
 
-### M106 — A draft that carries the model's own self-correction goes back to the writer 📋
+### M106 — A draft that carries the model's own self-correction goes back to the writer 🔄
 
 Seen 2026-11-28 in the M104 bench: 1 of 6 drafts by Hydrogen at `medium` carries two self-corrections in its prose ("sixteen floors below—Wait, no, fourteen", "November 14—no, that was later, in 2026. Wait:"), and 2 of 6 spell "defence" in a book whose style asks for American spelling. `validate_writer_output` accepts both, and the drafts never reached a sequence check.
 
 - [ ] Test first: a draft holding a self-correction marker (`—Wait`, `Wait, no`, `Wait:` inside a sentence, `—no, that was`) is refused with the sentence quoted, and the repair call is told which one; the same words inside dialogue pass.
 - [ ] When the book's style directives ask for American spelling, the British forms of a short fixed list (defence, colour, neighbour, realise, grey, centre, travelled…) found in the draft reach the sequence check as candidates, the way repetition candidates do.
+
+### M107 — The editor's handwritten notes on the three chapter ones: openings, pacing, dashes, staging, italics 🔄
+
+The human editor's handwritten notes on the three versions of M104 (2026-11-28), read from her annotated PDFs:
+- two of the three open with the narrator stating her own name ("I, <name>, watched…", "I am <name>, and…"), which she calls an ugly opening;
+- the `low` version closes a scene with a paragraph summarising the next two months ("Within a month… Within two months…"): "we are running too fast";
+- the `medium` version uses the em dash too often (9 in 2,198 words, against 1 in the DeepSeek version), to be corrected;
+- a character says she drinks no coffee after three while holding the cup she was just handed;
+- the narrator walks from the car to the porch, hears the drums, then goes back to the car for her bass;
+- a trailer cut from a dead student's footage shows a present-day shot of a stage and a newspaper page about his death, with nothing saying who added them;
+- a joke that people in white "had wandered into the wrong wedding", which reads the opposite way to her.
+Separately, the PDF and EPUB print `*Blue Hole*` with its asterisks: the export does not set italics. The sequence check had read two of these chapters and reported none of the five defects above. Author's go 2026-11-28 for every correction that answers the notes, then the first three chapters through the pipeline for the editor, with M105 and M106 built first.
+
+- [x] Writer rule 1: a first-person narrator never introduces themself ("I, Ann Holt," and "I am Ann Holt" are cut); the name reaches the page when someone uses it, on a document or in an address. New rule 11: no paragraph closes a scene by summarising the weeks or months after it; the later scene is staged after a scene break or left out.
+- [x] Writer rule 5 opens with the first rule of the M104 dialogue pass, which is not built: a reader tells the speakers apart before any name or tag, from how each one talks, and lines are short.
+- [x] Writer rule 6: in narration, at most one em dash per 1,000 words; a comma, a colon, parentheses or a full stop does the same work, and dialogue keeps the dash for a line that breaks off.
+- [x] Reader lens and single read: three more kinds of stop. A body that doubles back for something it could have carried (staging); what a character says against what they are doing in the same scene (contradiction); a recording or document that holds what its maker could not have captured, with nothing saying who added it (plausibility).
+- [ ] Test first: when the narration of a checked chapter holds more sentences with an em dash than one per 1,000 words (at least one), every such sentence reaches the sequence check as a `dash_candidates` row with the allowance; the read keeps at most the allowance and rewrites the rest without the dash, changing no word. Dashes inside dialogue are not counted.
+- [ ] Test first: the export sets `*text*` in italics in the EPUB and the PDF, and no asterisk of that markup reaches the page; the PDF's text-order check still passes.
+- [ ] The book's project: the editor's notes kept as a second test set beside the 25 of M101; the first three chapters through the pipeline (chapter one drafted again) with M105–M107 installed; a draft PDF and EPUB of the three to the editor's folder and to the book's Drive folder, which drops the eight trial files of chapter one. Cost per chapter.
