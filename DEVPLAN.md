@@ -6819,7 +6819,8 @@ Measured 2026-11-28 with opencode 1.18.32: `opencode export <session>` written t
 
 Seen 2026-11-28 in the M104 bench: 1 of 6 drafts by Hydrogen at `medium` carries two self-corrections in its prose ("sixteen floors below—Wait, no, fourteen", "November 14—no, that was later, in 2026. Wait:"), and 2 of 6 spell "defence" in a book whose style asks for American spelling. `validate_writer_output` accepts both, and the drafts never reached a sequence check.
 
-- [ ] Test first: a draft holding a self-correction marker (`—Wait`, `Wait, no`, `Wait:` inside a sentence, `—no, that was`) is refused with the sentence quoted, and the repair call is told which one; the same words inside dialogue pass.
+- [x] Test first: a draft holding a self-correction marker (`—Wait`, `Wait, no`, `Wait:` inside a sentence, `—no, that was`) is refused with the sentence quoted, and the repair call is told which one; the same words inside dialogue pass.
+  Result: `validate_writer_output` refuses it last of its gates, quoting every such sentence, so the reviser and the sequence check's edits meet it too; dialogue is text within straight or curly double quotes, a quote open at a paragraph end running to its end. On a closed chapter written before the rule, an edit that removes one of several self-corrections is applied, one that writes a new one is reverted.
 - [ ] When the book's style directives ask for American spelling, the British forms of a short fixed list (defence, colour, neighbour, realise, grey, centre, travelled…) found in the draft reach the sequence check as candidates, the way repetition candidates do.
 
 ### M107 — The editor's handwritten notes on the three chapter ones: openings, pacing, dashes, staging, italics 🔄

@@ -8500,6 +8500,83 @@ def _withheld_leak(contract: dict[str, object], prose: str) -> dict[str, object]
     return None
 
 
+# A character of dialogue in `_narration`: every one is replaced by it, so offsets
+# into the narration are offsets into the paragraph.
+DIALOGUE_MASK = "\x00"
+
+
+def _narration(paragraph: str) -> str:
+    """`paragraph` with its dialogue masked: every character within straight or curly
+    double quotes, the quotes included, becomes DIALOGUE_MASK.
+
+    A quote still open at the end of the paragraph runs to its end, as a speech that
+    continues into the next paragraph does.
+    """
+    out: list[str] = []
+    inside = False
+    for character in paragraph:
+        if character == "“":
+            inside = True
+        elif character == "”":
+            inside = False
+        elif character == '"':
+            inside = not inside
+        else:
+            out.append(DIALOGUE_MASK if inside else character)
+            continue
+        out.append(DIALOGUE_MASK)
+    return "".join(out)
+
+
+def _prose_sentences(prose: str) -> list[tuple[str, str]]:
+    """Every sentence of the prose's paragraphs, exactly as written, beside its narration.
+
+    Headings and scene breaks hold none. A sentence ends at `.`, `!`, `?` or `…` in
+    the narration, with any closing marks after it, before a space or the end of the
+    paragraph; a full stop inside dialogue ends nothing, so a line of dialogue stays
+    in the sentence around it.
+    """
+    rows: list[tuple[str, str]] = []
+    for block in re.split(r"\n\s*\n", prose):
+        text = block.strip()
+        if not text or text.startswith("#") or re.fullmatch(r"[*\s]+|-{3,}", text):
+            continue
+        masked = _narration(text)
+        start = 0
+        for match in re.finditer(r"[.!?…]+[)\]’'*_]*(?=\s|$)", masked):
+            if text[start : match.end()].strip():
+                rows.append((text[start : match.end()].strip(), masked[start : match.end()].strip()))
+            start = match.end()
+        if text[start:].strip():
+            rows.append((text[start:].strip(), masked[start:].strip()))
+    return rows
+
+
+# The model's own correction left in the prose (M106): "sixteen floors below—Wait,
+# no, fourteen", "November 14—no, that was later". Measured on one bench of six
+# drafts, one carried two. In narration only; a character may correct themself in a
+# line of dialogue. `Wait:` counts inside a sentence, not opening one.
+SELF_CORRECTION_MARKERS = (
+    re.compile(r"(?:—|--)\s?Wait\b"),
+    re.compile(r"\bWait, no\b"),
+    re.compile(r"(?:—|--)\s?[Nn]o, that was\b"),
+)
+SELF_CORRECTION_REFUSAL = "Writer output corrects itself in its narration"
+
+
+def _self_corrections(prose: str) -> list[str]:
+    """The sentences whose narration holds a self-correction marker, as written."""
+    found: list[str] = []
+    for sentence, narration in _prose_sentences(prose):
+        inside = any(
+            narration[: match.start()].replace(DIALOGUE_MASK, "").strip(" \t\n*_‘’'(")
+            for match in re.finditer(r"\bWait:", narration)
+        )
+        if inside or any(marker.search(narration) for marker in SELF_CORRECTION_MARKERS):
+            found.append(sentence)
+    return found
+
+
 def validate_writer_output(contract: dict[str, object], text_value: str) -> dict[str, object]:
     value = _parse_contract_json(text_value)
     prose = value.get("prose_markdown")
@@ -8526,6 +8603,14 @@ def validate_writer_output(contract: dict[str, object], text_value: str) -> dict
     upper = int(target * 1.40)
     if not lower <= words <= upper:
         raise BookForgeError(f"Writer output word count {words} is outside {lower}..{upper}")
+    # Last, so that a refusal for it means every other gate passed: the sequence
+    # check compares how many there are before and after an edit.
+    corrections = _self_corrections(prose)
+    if corrections:
+        quoted = "; ".join(f'"{" ".join(sentence.split())}"' for sentence in corrections)
+        raise BookForgeError(
+            f"{SELF_CORRECTION_REFUSAL}: {quoted}. Write the fact once, as it is, with no trace of the correction"
+        )
     value["word_count"] = words
     return value
 
@@ -11906,7 +11991,13 @@ def _sequence_check(
             at = working.find(find)
             candidate = working[:at] + replace + working[at + len(find):]
             refused = _prose_gate_problem(gate, candidate)
-            if refused is not None and refused != problem:
+            worse = refused is not None and refused != problem
+            if worse and str(refused).startswith(SELF_CORRECTION_REFUSAL):
+                # A chapter written before the refusal may hold several: an edit that
+                # removes one changes the refusal's wording and adds nothing. The check
+                # runs last, so every other gate passed.
+                worse = len(_self_corrections(candidate)) > len(_self_corrections(working))
+            if worse:
                 set_aside.append({"id": finding["id"], "why": f"the edit was reverted: {refused}", "finding": finding})
                 continue
             shift = len(replace) - len(find)

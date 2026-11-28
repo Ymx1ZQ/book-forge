@@ -10,6 +10,11 @@ sequence check, then promotes. A pivotal chapter runs two blind drafts, one
 judge, and then the same review, reviser and sequence check in a single bounded
 workflow.
 
+A draft whose narration corrects itself (`—Wait`, `Wait, no`, `Wait:` inside a
+sentence, `—no, that was`) is refused with each such sentence quoted, and the
+writer's one repair is told which; the same words in dialogue pass. The
+reviser's prose and the sequence check's edits are held to the same rule.
+
 ## Sequence check
 
 The reviser's chapter is read once more before it is promoted, by the
