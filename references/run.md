@@ -24,18 +24,18 @@ written: order of events, staging, timeline, plausibility, who knows what,
 dialogue attribution, contradictions, and restatements. Content words that a
 counter found three times within 80 words, and two- or three-word phrases found
 twice or more in the chapter, are handed to it as candidates; it reports one
-only when the repetition reads as careless. When the book's style directives ask for
-American spelling, the British forms of a fixed list (defence, colour, grey,
-centre, travelled and others whose American form is no other word) found in the
-chapter are handed to it as `spelling_candidates`, and it reports each with an
-edit to the American form. When the narration holds more sentences
-with an em dash (or a spaced `--`) than one per 1,000 words of the chapter, at
-least one, every such sentence is handed to it as `dash_candidates` with
-`dash_allowance`: it keeps at most that many and reports each of the others with
-an edit that replaces the dash with a comma, a colon, parentheses or a full stop,
-changing no word. Dashes in dialogue are not counted. Both kinds of candidate
-are counted on the text each round reads, so a chapter that was fixed is not
-handed them again. The first round reads the chapter
+only when the repetition reads as careless. When the book's style directives
+ask for American spelling, the British forms of a fixed list (defence, colour,
+grey, centre, travelled and others that are never another word in American
+English) found in the chapter are handed to it as `spelling_candidates`, and it
+reports each with an edit to the American form. When the narration holds more
+sentences with an em dash (or a spaced `--`) than one per 1,000 words of the
+chapter, at least one, every such sentence is handed to it as `dash_candidates`
+with `dash_allowance`: it keeps at most that many and reports each of the others
+with an edit that replaces the dash with a comma, a colon, parentheses or a full
+stop, changing no word. Dashes in dialogue are not counted. Both kinds of
+candidate are counted on the text each round reads, so a chapter that was fixed
+is not handed them again. The first round reads the chapter
 twice, side by side, through the reader lens, which reports where a first-time
 reader would stop and the text does not answer, at most 30 findings each; the
 edits of both reads are applied once both have answered. Rounds two and three
