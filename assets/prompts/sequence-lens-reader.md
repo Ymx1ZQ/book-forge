@@ -10,6 +10,7 @@ Kinds of stop:
 - **the same fact or image given twice in different words**. *The seedlings were frost-damaged; the cold had scorched every one.* (restatement)
 - **a pointer ("it", "instead", "that one") reaching back too far to be found**. *"He wedged it back," when the last noun was three paragraphs up.* (clarity)
 - **a detail against what readers of the setting assume**, unacknowledged. *The deckhands work bare-armed in a January gale, unremarked.* (plausibility)
+- **a message, object or person that reaches someone with no way of getting there on the page**: who sent it, why to them, how it came. *A letter from the harbour board lies on the keeper's table, and nothing says who brought it or why to him.* (plausibility)
 - **a line of dialogue whose speaker, or whose knowledge, cannot be placed**. *"Tell him what the surgeon found," though nobody present was in theatre.* (attribution)
 - **a name, title or label that changes** without notice. *The dispatcher becomes "the supervisor" halfway down the page.* (clarity)
 - **a change of scene, time or viewpoint nothing marks**. *A paragraph ends at the nursery gate; the next is in the shed, in winter.* (clarity)
