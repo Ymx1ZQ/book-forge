@@ -1288,3 +1288,75 @@ class AProcessKilledDuringVerificationIsRecoveredTests(SettlementHelpers, Review
     def test_a_live_owner_s_staged_revision_is_left_alone(self):
         recovered = self.bf.recover_run(self.project)
         self.assertEqual(recovered.get("released", []), [])
+
+
+class AProviderRefusalIsAskedAgainInTheRunTests(SettlementHelpers, unittest.TestCase):
+    """M110. A technical-editor call was refused for content (403,
+    `data_inspection_failed`) with nothing written; `run --book` exited 2, and the
+    next `run` asked the identical question and passed. Nothing was accepted, so
+    the run asks again itself."""
+
+    setUp = ReviewTests.setUp
+    reviser = ReviewTests.reviser
+
+    def refusal(self):
+        return self.bf.ProviderProducedNothing(
+            'The provider refused the call before answering: UnknownError: {"code":403,'
+            '"message":"Output data may contain inappropriate content."}'
+        )
+
+    def reviews(self, contract_half, reviser=None):
+        return {
+            "cold-reader": [cold_answer()],
+            "technical-editor": [{"findings": [], "consequences": []}],
+            "technical-contract": contract_half,
+            "reviser": reviser or [self.reviser()],
+        }
+
+    def contract_attempts(self):
+        task = f"REVIEW-TECHC-{self.book}-CH-0001"
+        return [row for row in self.plan()["attempts"] if row["task"] == task]
+
+    def test_a_refused_review_is_asked_again_and_the_chapter_closes(self):
+        provider = ScriptedProvider(self.reviews([self.refusal(), dict(RoleProvider.QUIET_CONTRACT_HALF)]))
+        result = self.bf.run_next(self.project, book_id=self.book, provider=provider)
+        self.assertEqual(result["state"], "closed")
+        self.assertTrue(self.manuscript().is_file())
+        self.assertEqual(provider.calls.count("cold-reader"), 1, "the review that answered is reused")
+        attempts = self.contract_attempts()
+        self.assertEqual([row["state"] for row in attempts], ["validation_failed", "succeeded"])
+        self.assertIn("Output data may contain inappropriate content.", attempts[0]["failure"],
+                      "the refused attempt keeps the provider's words")
+
+    def test_a_review_refused_every_time_stops_after_its_retries_and_stays_retryable(self):
+        provider = ScriptedProvider(self.reviews([self.refusal() for _ in range(self.bf.MAX_AUTO_RETRIES + 2)]))
+        with self.assertRaises(self.bf.ProviderProducedNothing):
+            self.bf.run_next(self.project, book_id=self.book, provider=provider)
+        attempts = self.contract_attempts()
+        self.assertEqual(len(attempts), 1 + self.bf.MAX_AUTO_RETRIES, "bounded per task")
+        self.assertEqual({row["state"] for row in attempts}, {"validation_failed"})
+        self.assertEqual(self.held(), [])
+        self.assertEqual(self.task_state(f"REVIEW-TECHC-{self.book}-CH-0001"), "pending",
+                         "the next command may still ask")
+
+    def test_a_refused_revision_is_asked_again_on_a_fresh_claim(self):
+        provider = ScriptedProvider(self.reviews([], reviser=[self.refusal(), self.reviser()]))
+        result = self.bf.run_next(self.project, book_id=self.book, provider=provider)
+        self.assertEqual(result["state"], "closed")
+        self.assertEqual(self.attempts_of(f"REVISE-{self.book}-CH-0001"), ["validation_failed", "succeeded"])
+
+    def test_a_limit_stops_the_run_at_once(self):
+        limit = self.bf.ProviderLimitReached(
+            "The provider refused the call and asking again will not clear it: APIError: Key limit exceeded (daily limit)"
+        )
+        provider = ScriptedProvider(self.reviews([limit, dict(RoleProvider.QUIET_CONTRACT_HALF)]))
+        with self.assertRaises(self.bf.ProviderLimitReached):
+            self.bf.run_next(self.project, book_id=self.book, provider=provider)
+        self.assertEqual(len(self.contract_attempts()), 1)
+
+    def test_an_accepted_call_of_unknown_outcome_is_not_asked_again(self):
+        unknown = self.bf.ProviderOutcomeUnknown("ses-9", "Accepted call has no terminal stop event")
+        provider = ScriptedProvider(self.reviews([unknown, dict(RoleProvider.QUIET_CONTRACT_HALF)]))
+        with self.assertRaises(self.bf.ProviderOutcomeUnknown):
+            self.bf.run_next(self.project, book_id=self.book, provider=provider)
+        self.assertEqual(len(self.contract_attempts()), 1)

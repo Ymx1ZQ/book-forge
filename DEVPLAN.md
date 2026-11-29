@@ -6864,11 +6864,12 @@ Seen 2026-11-29: a book's design audit had stood `blocked` since its repair roun
 - [ ] Test first: a chapter whose beats name a year imports an era whose `when` covers that year; one that does not is a blocking `chapter.import-era` finding naming the era, and the design repair adds the import itself instead of failing the round.
 - [ ] The book's project: the canon follows the chapters already written on the disputed date, the re-audit and the repair run until the design is clean, and the closed chapters are kept unless a finding names their prose.
 
-### M110 — A provider's refusal is asked again inside the run 📋
+### M110 — A provider's refusal is asked again inside the run ✅
 
 Seen 2026-11-29: a technical-editor call came back `403 content_policy_violation` (`data_inspection_failed`, "Output data may contain inappropriate content") with nothing accepted on the wire; the attempt was recorded `validation_failed` and `run --book` exited 2. The next `run` asked the same question and it passed.
 
-- [ ] Test first: a call the provider refused before accepting anything (a content-policy refusal, a 5xx, a stream that ends with no result) is asked again inside the same command after a short wait, up to `MAX_AUTO_RETRIES` per task, and the run goes on; the attempt keeps the provider's words. A limit refusal (`PROVIDER_LIMIT_MARKS`) still stops at once, and a call the provider accepted still goes to a person.
+- [x] Test first: a call the provider refused before accepting anything (a content-policy refusal, a 5xx, a stream that ends with no result) is asked again inside the same command after a short wait, up to `MAX_AUTO_RETRIES` per task, and the run goes on; the attempt keeps the provider's words. A limit refusal (`PROVIDER_LIMIT_MARKS`) still stops at once, and a call the provider accepted still goes to a person.
+  Result: a provider error whose HTTP status is all that came back (nothing beside it but `step_start` rows) is `ProviderProducedNothing`, quoting the provider; `run_next` dispatches the step again after the silence wait (60s, then 180s) until a task it failed has been refused `MAX_AUTO_RETRIES` times in the command, and the reviser's two call sites settle a refused claim so the same process can claim it again. A timeout with nothing on the wire, the class's other case, is asked again the same way. A limit, an error without a status and one after a finished step leave at once as before; "requires more credits" and "insufficient balance" join the limit marks. 1,381 tests pass.
 
 ### M111 — The project's tree is clean after every engine command 📋
 

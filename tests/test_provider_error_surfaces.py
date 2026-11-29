@@ -30,6 +30,20 @@ KEY_LIMIT = {
 }
 
 
+CONTENT_REFUSAL = {
+    "type": "error",
+    "sessionID": "ses-1",
+    "error": {
+        "name": "UnknownError",
+        "data": {"message": json.dumps({
+            "code": 403,
+            "message": "Output data may contain inappropriate content.",
+            "metadata": {"error_type": "content_policy_violation", "provider_code": "data_inspection_failed"},
+        })},
+    },
+}
+
+
 class WhatTheProviderSaidTests(unittest.TestCase):
     """landfall spent three stage attempts per task, a model swap and a memory
     lookup on `Key limit exceeded (daily limit)` — a message the engine had already
@@ -110,6 +124,43 @@ class WhatTheOperatorIsToldTests(unittest.TestCase):
         with self.assertRaises(self.bf.ProviderOutcomeUnknown) as raised:
             self._call(stream, stderr="the CLI exited 1")
         self.assertIn("the CLI exited 1", str(raised.exception))
+
+    def test_a_content_refusal_with_nothing_written_is_nothing_accepted(self):
+        """M110: the stream a technical-editor call left when the provider refused
+        it for content. OpenCode could not type the error, so the provider's body
+        is its message, status included."""
+        with self.assertRaises(self.bf.ProviderProducedNothing) as raised:
+            self._call(events({"type": "step_start", "sessionID": "ses-1"}, CONTENT_REFUSAL))
+        self.assertIn("Output data may contain inappropriate content.", str(raised.exception))
+
+    def test_a_typed_server_error_with_nothing_written_is_nothing_accepted(self):
+        stream = events({
+            "type": "error", "sessionID": "ses-1",
+            "error": {"name": "APIError", "data": {"message": "Service unavailable", "statusCode": 503}},
+        })
+        with self.assertRaises(self.bf.ProviderProducedNothing):
+            self._call(stream)
+
+    def test_a_refusal_after_a_finished_step_is_still_an_unknown_outcome(self):
+        """A step that finished was answered and counted: asking again may pay twice."""
+        stream = events(
+            {"type": "step_start", "sessionID": "ses-1"},
+            {"type": "step_finish", "sessionID": "ses-1", "part": {"reason": "tool-calls"}},
+            CONTENT_REFUSAL,
+        )
+        with self.assertRaises(self.bf.ProviderOutcomeUnknown):
+            self._call(stream)
+
+    def test_a_credit_refusal_is_a_limit(self):
+        stream = events({
+            "type": "error", "sessionID": "ses-1",
+            "error": {"name": "APIError", "data": {
+                "message": "This request requires more credits, or fewer max_tokens. You requested up to 64000 tokens, but can only afford 1200.",
+                "statusCode": 402,
+            }},
+        })
+        with self.assertRaises(self.bf.ProviderLimitReached):
+            self._call(stream)
 
 
 class WhatTheRunDoesWithItTests(unittest.TestCase):

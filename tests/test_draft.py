@@ -97,6 +97,36 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class ARefusedDraftIsAskedAgainInTheRunTests(unittest.TestCase):
+    """M110: both of the writer's own asks refused, which blocks the draft; the run
+    clears it and asks again inside the same command."""
+
+    setUp = DraftTests.setUp
+
+    def test_a_draft_refused_twice_is_asked_again_and_drafted(self):
+        test = self
+
+        class Refuses(FakeProvider):
+            def __init__(inner, refusals, responses):
+                super().__init__(responses)
+                inner.refusals = refusals
+
+            def __call__(inner, role, envelope, attempt_dir):
+                if inner.refusals:
+                    inner.refusals -= 1
+                    inner.calls.append((role, envelope["hash"], attempt_dir))
+                    raise test.bf.ProviderProducedNothing(
+                        "The provider refused the call before answering: APIError: Service unavailable"
+                    )
+                return super().__call__(role, envelope, attempt_dir)
+
+        provider = Refuses(2, [valid_response()])
+        result = self.bf.run_next(self.project, task_id=f"DRAFT-{self.book}-CH-0001", provider=provider)
+        self.assertEqual(result["state"], "drafted")
+        plan = json.loads((self.project / ".book-forge" / "plan.json").read_text())
+        self.assertEqual([row["state"] for row in plan["attempts"]], ["validation_failed", "validation_failed", "succeeded"])
+
+
 class RawControlCharacterTests(unittest.TestCase):
     """A finished 14988-character chapter was discarded for one raw newline inside a
     JSON string, among thousands of correctly escaped ones."""

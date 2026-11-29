@@ -477,12 +477,15 @@ class MalformedAnswer(BookForgeError):
 
 
 class ProviderProducedNothing(BookForgeError):
-    """The call passed its clock with nothing accepted on the wire.
+    """The call passed its clock, or was refused, with nothing accepted on the wire.
 
     Nothing was accepted, so nothing was paid for and the question can simply be
     asked again — unlike `ProviderOutcomeUnknown`, where a session id means a
     retry may pay twice and a person decides. Landfall's re-audit ended on this,
     six windows in, over a call that cost nothing and could have been re-asked.
+    A refusal is the same event when the provider's error status is all that came
+    back (`_refused_before_answering`): a content refusal (403,
+    `data_inspection_failed`) ended a run that passed on the identical envelope.
     """
 
 
@@ -521,6 +524,10 @@ PROVIDER_LIMIT_MARKS = (
     "billing hard limit",
     "credit balance is too low",
     "payment required",
+    # Both seen as refusals the provider answered with a status, the class that is
+    # now asked again (M110); without a mark each would wait out every retry.
+    "requires more credits",
+    "insufficient balance",
 )
 
 
@@ -550,6 +557,43 @@ def _provider_errors_in(events: list[dict[str, object]]) -> list[str]:
 
 def _is_provider_limit(said: list[str]) -> bool:
     return any(mark in one.lower() for one in said for mark in PROVIDER_LIMIT_MARKS)
+
+
+def _provider_statuses_in(events: list[dict[str, object]]) -> list[int]:
+    """The HTTP status of each error the provider answered with, where it gave one.
+
+    OpenCode types most of them as `APIError` with a `statusCode`. One it cannot
+    type arrives as `UnknownError` whose message is the provider's own body,
+    `{"code":403,"message":"Output data may contain inappropriate content.",...}`.
+    """
+    statuses: list[int] = []
+    for event in events:
+        error = event.get("error") if event.get("type") == "error" else None
+        if not isinstance(error, dict):
+            continue
+        data = error.get("data") if isinstance(error.get("data"), dict) else {}
+        status = data.get("statusCode")
+        if not isinstance(status, int):
+            try:
+                status = json.loads(str(data.get("message") or "")).get("code")
+            except (ValueError, AttributeError):
+                status = None
+        if isinstance(status, int) and 400 <= status < 600:
+            statuses.append(status)
+    return statuses
+
+
+def _refused_before_answering(events: list[dict[str, object]]) -> bool:
+    """Whether the provider's error status is all that came back.
+
+    A status is the provider answering the request with a refusal, and with no text
+    and no finished step beside it nothing was written or counted, so asking again
+    cannot pay twice. An error without a status is not enough: OpenCode relays no
+    reasoning, so a connection dropped after the provider had spent reads the same.
+    """
+    return bool(_provider_statuses_in(events)) and all(
+        event.get("type") in {"step_start", "error"} for event in events
+    )
 
 
 def _write_json(path: Path, value: object) -> None:
@@ -8973,6 +9017,8 @@ def run_opencode_role(
         told = "; ".join(said)
         if _is_provider_limit(said):
             raise ProviderLimitReached(f"The provider refused the call and asking again will not clear it: {told}")
+        if _refused_before_answering(events):
+            raise ProviderProducedNothing(f"The provider refused the call before answering: {told}")
         if session_id:
             raise ProviderOutcomeUnknown(
                 session_id,
@@ -10070,7 +10116,55 @@ def run_next(
     task_id: str | None = None,
     provider=None,
 ) -> dict[str, object]:
+    """One step of the run, with a call refused before it was answered asked again.
+
+    A technical-editor call refused for content (403, `data_inspection_failed`) with
+    nothing written ended `run --book`, and the next `run` asked the identical
+    question and passed. Nothing was accepted, so the step is dispatched again
+    here, after the silence wait, as the next command would dispatch it and reusing
+    what it would reuse, until a task it failed has been refused MAX_AUTO_RETRIES
+    times in this command. A limit and an accepted call of unknown outcome are not
+    refusals of this kind and leave at once, as before.
+    """
     root = _project_root(project)
+    refused: dict[str, int] = {}
+    while True:
+        seen = len(_load_plan(root)["attempts"])
+        try:
+            return _run_next_step(root, book_id=book_id, task_id=task_id, provider=provider)
+        except BookForgeError as failure:
+            refusal = _refusal_behind(failure)
+            if refusal is None:
+                raise
+            failed = [row for row in _load_plan(root)["attempts"][seen:] if row.get("state") == "validation_failed"]
+            for row in failed:
+                refused[str(row["task"])] = refused.get(str(row["task"]), 0) + 1
+            # No settled attempt means a claim is still held, and the next dispatch
+            # would only be told `Task is not ready` in place of the refusal.
+            if not failed or max(refused.values()) > MAX_AUTO_RETRIES:
+                raise
+            tasks = ", ".join(sorted({str(row["task"]) for row in failed}))
+            asked = max(refused[str(row["task"])] for row in failed)
+            print(f"[run] {tasks}: {refusal}; asking again {asked + 1}/{MAX_AUTO_RETRIES + 1}", file=sys.stderr)
+            _wait_before_retry("run", tasks, asked, refusal, provider or run_opencode_role)
+
+
+def _refusal_behind(failure: BaseException | None) -> ProviderProducedNothing | None:
+    """The refusal a failure is, or the one a stage wrapped it around (`raise ... from`)."""
+    while failure is not None:
+        if isinstance(failure, ProviderProducedNothing):
+            return failure
+        failure = failure.__cause__
+    return None
+
+
+def _run_next_step(
+    root: Path,
+    *,
+    book_id: str | None = None,
+    task_id: str | None = None,
+    provider=None,
+) -> dict[str, object]:
     if task_id:
         match = re.fullmatch(r"DRAFT-(BOOK-\d{4})-(CH-\d{4})", task_id)
         if not match:
@@ -10218,7 +10312,12 @@ def recheck_style_closed_chapter(
     claim = claim_task(root, reviser_id, request_hash=str(envelope["hash"]))
     attempt_dir = Path(claim["capsule"]).parent
     _write_bytes_atomic(attempt_dir / "envelope.json", envelope["bytes"])
-    result = runner("reviser", envelope, attempt_dir)
+    try:
+        result = runner("reviser", envelope, attempt_dir)
+    except ProviderProducedNothing as refused:
+        # Settled here so `run_next` can claim it again in the same process (M110).
+        _set_attempt_failure(root, claim["attempt"], block=False, reason=str(refused))
+        raise
     mark_provider_accepted(root, claim["attempt"], str(result["session_id"]))
     try:
         value = _parse_contract_json(str(result["text"]))
@@ -12350,7 +12449,13 @@ def review_and_close_chapter(
         claim = claim_task(root, reviser_id, request_hash=str(envelope["hash"]))
         attempt_dir = Path(claim["capsule"]).parent
         _write_bytes_atomic(attempt_dir / "envelope.json", envelope["bytes"])
-        result = runner("reviser", envelope, attempt_dir)
+        try:
+            result = runner("reviser", envelope, attempt_dir)
+        except ProviderProducedNothing as refused:
+            # A claim left running is one this process cannot claim again, so the
+            # run could not ask the refused revision again inside the command (M110).
+            _set_attempt_failure(root, claim["attempt"], block=False, reason=str(refused))
+            raise
         mark_provider_accepted(root, claim["attempt"], str(result["session_id"]))
         try:
             value = _parse_contract_json(str(result["text"]))
