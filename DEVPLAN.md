@@ -6853,3 +6853,26 @@ Seen 2026-11-29: `revise --notes` on a chapter at two narration dashes rewrote i
 
 - [ ] Test first: a note revision whose rewritten paragraphs take the chapter's narration over the dash allowance is told so, with the sentences, and asked once to rewrite them; a paragraph that still adds a dash past the allowance reverts.
 - [ ] The reviser's prompt carries writer rule 6 (one em dash per 1,000 words of narration; no spaced dashes).
+- [ ] A book spelled American sets the em dash closed (`word—word`): a spaced em dash in any prose the engine promotes (a draft, a revision, a note revision, a sequence edit) is closed up before promotion, and the export closes up what older chapters still carry.
+
+### M109 — A chapter is drafted only from a clean design, and the design audit reads the timeline 📋
+
+Seen 2026-11-29: a book's design audit had stood `blocked` since its repair round, with the re-audit pending, and `run --book` drafted, reviewed and promoted three chapters anyway, because the per-chapter path never asks whether the design is clean (`_advance_needs_design` is asked only by `advance`). One open contradiction reached the page: the timeline has a band member join a year before the chapters stage his first afternoon with the band, and no chapter set in either year imports the era that holds the date (chapters set four and five years after an era's `when` import only that era), so the writer, the reviewers and every audit window were blind to it.
+
+- [ ] Test first: no command that drafts a chapter for promotion (`run --book`, `draft`, the chapter stage of `advance`) starts while the book's audit task has not succeeded with `design_clean`; it names the findings that stand and runs the design stage (re-audit, repair) first. `bakeoff` is exempt: it promotes nothing.
+- [ ] Test first: every book audit window carries the timeline (each era's `when` and summary, each event's summary, in order) whatever its chapters import, and the canon-auditor prompt asks that each dated beat, and each claim of a first meeting, a joining or a "since", be checked against it.
+- [ ] Test first: a chapter whose beats name a year imports an era whose `when` covers that year; one that does not is a blocking `chapter.import-era` finding naming the era, and the design repair adds the import itself instead of failing the round.
+- [ ] The book's project: the canon follows the chapters already written on the disputed date, the re-audit and the repair run until the design is clean, and the closed chapters are kept unless a finding names their prose.
+
+### M110 — A provider's refusal is asked again inside the run 📋
+
+Seen 2026-11-29: a technical-editor call came back `403 content_policy_violation` (`data_inspection_failed`, "Output data may contain inappropriate content") with nothing accepted on the wire; the attempt was recorded `validation_failed` and `run --book` exited 2. The next `run` asked the same question and it passed.
+
+- [ ] Test first: a call the provider refused before accepting anything (a content-policy refusal, a 5xx, a stream that ends with no result) is asked again inside the same command after a short wait, up to `MAX_AUTO_RETRIES` per task, and the run goes on; the attempt keeps the provider's words. A limit refusal (`PROVIDER_LIMIT_MARKS`) still stops at once, and a call the provider accepted still goes to a person.
+
+### M111 — The project's tree is clean after every engine command 📋
+
+Seen 2026-11-29: after a run, a book project held 50 modified tracked files and 13 untracked paths the engine wrote: a design repair's canon, contracts, outline and decisions from two weeks earlier, the plan, the indexes and the plan render. Only a promoted transaction's own files are committed.
+
+- [ ] Test first: after a design, a repair, a run and a reset, `git status --porcelain` in the project lists nothing the engine wrote. What the project needs to resume from a fresh clone is committed in the step's own scoped commit; what is cache or transcript is listed in a `.gitignore` the engine writes on `init` and keeps up to date on every run.
+- [ ] The book's project: the changes left by the design repair of 2026-11-12 and the run state committed, after checking that each one is the engine's.
