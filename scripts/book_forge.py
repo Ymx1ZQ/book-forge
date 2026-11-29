@@ -8,6 +8,7 @@ import hashlib
 import io
 import contextlib
 import difflib
+import functools
 import inspect
 import copy
 import json
@@ -19,6 +20,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import uuid
@@ -600,7 +602,7 @@ def _write_json(path: Path, value: object) -> None:
     _write_bytes_atomic(path, (json.dumps(value, indent=2, sort_keys=True) + "\n").encode())
 
 
-def _write_bytes_atomic(path: Path, value: bytes) -> None:
+def _write_bytes_atomic(path: Path, value: bytes, *, note: bool = True) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temp_name = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
     try:
@@ -612,6 +614,8 @@ def _write_bytes_atomic(path: Path, value: bytes) -> None:
     finally:
         if os.path.exists(temp_name):
             os.unlink(temp_name)
+    if note:
+        _note_written(path)
 
 
 def _json_bytes(value: object) -> bytes:
@@ -1334,6 +1338,7 @@ def _write_agents(stage: Path, chorus_models: list[str] | None = None, config: d
     for stale in agents.glob("*.md"):
         if stale.stem not in allowed:
             stale.unlink()
+            _note_written(stale)
     commands = stage / ".opencode" / "commands"
     commands.mkdir(parents=True, exist_ok=True)
     _write_bytes_atomic(
@@ -1408,6 +1413,193 @@ def _inside_git_repo(parent: Path) -> bool:
         check=False,
     )
     return result.returncode == 0
+
+
+# What a fresh clone does not need (M111): answers kept so that a resumed call is
+# not paid twice, the transcript of every call, scratch, and output the engine
+# rebuilds. Everything else the engine writes is committed by the step that wrote
+# it. A run keeps its run.json and each attempt its two receipts, because `status`
+# and the cost report read them; a repair round keeps its telemetry for the same
+# reason. A final edition stays, because the artifact registry checks its hash.
+ENGINE_GITIGNORE = (
+    "# book-forge: cache, call transcripts and rebuildable output. The engine adds these lines and removes none.",
+    "/.book-forge/call-cache/",
+    "/.book-forge/publication/",
+    "/.book-forge/chorus/.tmp/",
+    "/.book-forge/chorus-*-latest.md",
+    "/.book-forge/chorus/*/chorus-*-latest-post.md",
+    "/.book-forge/runs/*/attempts/*/*",
+    "!/.book-forge/runs/*/attempts/*/execution-receipt.json",
+    "!/.book-forge/runs/*/attempts/*/promotion-receipt.json",
+    "/.book-forge/repairs/*/*/*",
+    "!/.book-forge/repairs/*/*/repair-telemetry.json",
+    "/.book-forge/*.lock",
+    "/dist/**/*.draft.*",
+    "/dist/**/.*.rendering",
+)
+
+# The steps now open, innermost last. Each holds the paths the engine wrote or
+# removed while it ran, so its commit carries those and nothing the author touched.
+# Shared across threads: a step's audit windows and chorus advisors write from
+# worker threads on the step's behalf.
+_STEP_FRAMES: list[dict[str, object]] = []
+_STEP_LOCK = threading.Lock()
+
+
+def _note_written(path: Path | str) -> None:
+    """Record a path the engine wrote or removed, for the open step's commit."""
+    with _STEP_LOCK:
+        if _STEP_FRAMES:
+            _STEP_FRAMES[-1]["paths"].add(os.path.abspath(path))  # type: ignore[union-attr]
+
+
+def _git(root: Path, args: list[str], paths: list[str] | None = None) -> subprocess.CompletedProcess:
+    """Run git in the project; `paths` go on standard input, NUL-separated."""
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        input="".join(f"{path}\0" for path in paths) if paths is not None else None,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _commit_written(root: Path | None, paths: set[str], label: str) -> set[str]:
+    """Commit the paths a step wrote, and only those. Returns what is left uncommitted.
+
+    A path git ignores is cache or transcript and is skipped; a removed path that
+    git tracks is committed as a removal. Outside a git repo nothing happens, as
+    before."""
+    if not paths or root is None or not (root / "book-forge.yaml").is_file() or not _inside_git_repo(root):
+        return set()
+    relative: set[str] = set()
+    for value in paths:
+        path = Path(value)
+        try:
+            name = (path.parent.resolve() / path.name).relative_to(root).as_posix()
+        except (OSError, ValueError):
+            continue
+        if name != "." and name.split("/", 1)[0] != ".git":
+            relative.add(name)
+    present = sorted(name for name in relative if (root / name).exists())
+    removed = sorted(relative - set(present))
+    ignored = set(_git(root, ["check-ignore", "--stdin", "-z"], present).stdout.split("\0")) if present else set()
+    known: list[str] = []
+    if removed:
+        tracked = [name for name in _git(root, ["ls-files", "-z"]).stdout.split("\0") if name]
+        prefixes = {"/".join(name.split("/")[:depth]) for name in tracked for depth in range(1, name.count("/") + 2)}
+        known = [name for name in removed if name in prefixes]
+    staged = [name for name in present if name not in ignored] + known
+    if not staged:
+        return set()
+    added = _git(root, ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"], staged)
+    if added.returncode != 0:
+        print(f"[git] {label}: nothing committed: {added.stderr.strip()[:300]}", file=sys.stderr)
+        return set(paths)
+    ours = set(staged)
+    changed = [
+        name for name in _git(root, ["diff", "--cached", "--name-only", "--relative", "-z"]).stdout.split("\0")
+        if name and any("/".join(name.split("/")[:depth]) in ours for depth in range(1, name.count("/") + 2))
+    ]
+    if not changed:
+        return set()
+    commit = _git(root, ["--literal-pathspecs", "commit", "-q", "-m", f"book-forge: {label}", "--pathspec-from-file=-", "--pathspec-file-nul"], changed)
+    if commit.returncode != 0:
+        print(f"[git] {label}: nothing committed: {(commit.stderr or commit.stdout).strip()[:300]}", file=sys.stderr)
+        return set(paths)
+    return set()
+
+
+def _ensure_gitignore(root: Path) -> None:
+    """Add the engine's ignore lines that the project's `.gitignore` lacks, removing none.
+
+    The lines from the first missing one on are appended, so a re-include still
+    follows the line it re-includes from. A `.gitignore` with changes the author
+    has not committed is extended and left uncommitted: committing it would carry
+    the author's lines with it."""
+    path = root / ".gitignore"
+    try:
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    except (OSError, UnicodeDecodeError):
+        return
+    present = {line.strip() for line in text.splitlines()}
+    first = next((index for index, line in enumerate(ENGINE_GITIGNORE) if line not in present), None)
+    if first is None or not _inside_git_repo(root):
+        return
+    status = _git(root, ["status", "--porcelain", "--", ".gitignore"])
+    lead = "" if not text or text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
+    _write_bytes_atomic(path, (text + lead + "\n".join(ENGINE_GITIGNORE[first:]) + "\n").encode(), note=False)
+    if status.returncode == 0 and not status.stdout:
+        _commit_written(root, {str(path)}, "ignore cache and call transcripts")
+
+
+@contextlib.contextmanager
+def _engine_step(project: Path | str | None, label: str):
+    """Commit what the engine writes inside the block, scoped to those paths.
+
+    Only a promoted transaction used to commit, so weeks of design, repair and runs
+    left a project with fifty modified files and thirteen untracked paths that no
+    person wrote. A step nested in another commits first, under its own name, and
+    hands what it could not commit to the step around it. A step that raises still
+    commits what it wrote, so the plan's record of the failure is not left dirty."""
+    root = Path(project).expanduser().resolve() if project is not None else None
+    frame: dict[str, object] = {"paths": set(), "root": root, "label": label}
+    with _STEP_LOCK:
+        outermost = not _STEP_FRAMES
+        _STEP_FRAMES.append(frame)
+    stopped = False
+    try:
+        if outermost and root is not None and (root / "book-forge.yaml").is_file():
+            try:
+                _ensure_gitignore(root)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"[git] .gitignore not updated: {exc}", file=sys.stderr)
+        yield
+    except BaseException:
+        stopped = True
+        raise
+    finally:
+        with _STEP_LOCK:
+            # By identity: two frames can hold equal contents.
+            del _STEP_FRAMES[next(index for index, row in enumerate(_STEP_FRAMES) if row is frame)]
+            written = set(frame["paths"])  # type: ignore[arg-type]
+        try:
+            left = _commit_written(root, written, label + (" (stopped)" if stopped else ""))
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"[git] {label}: nothing committed: {exc}", file=sys.stderr)
+            left = written
+        if left:
+            with _STEP_LOCK:
+                if _STEP_FRAMES:
+                    _STEP_FRAMES[-1]["paths"].update(left)  # type: ignore[union-attr]
+
+
+def _commit_step_so_far(label: str | None = None) -> None:
+    """Commit what the open step has written so far: a step inside a step, such as a repair round."""
+    with _STEP_LOCK:
+        if not _STEP_FRAMES:
+            return
+        frame = _STEP_FRAMES[-1]
+        written = set(frame["paths"])  # type: ignore[arg-type]
+        frame["paths"] = set()
+    left = _commit_written(frame["root"], written, label or str(frame["label"]))  # type: ignore[arg-type]
+    with _STEP_LOCK:
+        frame["paths"].update(left)  # type: ignore[union-attr]
+
+
+def _step(label):
+    """Run the function as an engine step; `label(arguments)` names it in the commit."""
+    def wrap(function):
+        signature = inspect.signature(function)
+
+        @functools.wraps(function)
+        def stepped(*args, **kwargs):
+            bound = signature.bind(*args, **kwargs)
+            bound.apply_defaults()
+            with _engine_step(bound.arguments.get("project"), label(bound.arguments)):
+                return function(*args, **kwargs)
+        return stepped
+    return wrap
 
 
 def _validate_existing(project: Path, title: str, source_language: str) -> dict[str, object]:
@@ -1494,6 +1686,7 @@ def _build_project(stage: Path, title: str, source_language: str, initialize_git
         encoding="utf-8",
     )
     (stage / "DEVPLAN-COMPLETED.md").write_text("# Completed Universe Tasks\n", encoding="utf-8")
+    (stage / ".gitignore").write_text("\n".join(ENGINE_GITIGNORE) + "\n", encoding="utf-8")
     if initialize_git:
         subprocess.run(
             ["git", "init", "-b", "main", str(stage)],
@@ -1543,6 +1736,8 @@ def init_project(
         if target_was_empty:
             target.rmdir()
         os.replace(stage, target)
+        # Everything in a project init has just built is the engine's.
+        _commit_written(target, {str(path) for path in target.rglob("*") if path.is_file() and ".git" not in path.relative_to(target).parts}, "init")
         return {"created": True, "project": str(target)}
     finally:
         if stage.exists():
@@ -1624,6 +1819,7 @@ def add_continuity(
     return row
 
 
+@_step(lambda arguments: "add-book")
 def add_book(
     project: Path | str, title: str, *, continuity: str = "CNT-0001", author: str = ""
 ) -> dict[str, object]:
@@ -1649,6 +1845,8 @@ def add_book(
         encoding="utf-8",
     )
     (directory / "reader-state.md").write_text("# Reader State\n", encoding="utf-8")
+    _note_written(directory / "design.md")
+    _note_written(directory / "reader-state.md")
     (directory / "manuscript" / "chapters").mkdir(parents=True)
     return book
 
@@ -1838,6 +2036,7 @@ def migrate_project(project: Path | str, mode: str, *, fault_hook=None) -> dict[
         backup = migration / "backup" / relative
         backup.parent.mkdir(parents=True, exist_ok=True)
         backup.write_bytes((root / relative).read_bytes())
+        _note_written(backup)
     installed: list[str] = []
     try:
         for relative, value in changes.items():
@@ -3874,6 +4073,7 @@ def _snapshot_source(root: Path, path: Path) -> None:
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(path.read_bytes())
+        _note_written(target)
 
 
 def _paragraph_changes(old: str | None, new: str) -> list[dict[str, str]] | None:
@@ -6324,6 +6524,7 @@ def reshape_book_design(project: Path | str, book_id: str, plan: dict[str, objec
     for path in sorted((root / "books" / book_id / "chapters").glob("CH-*.json")):
         if path.name not in kept:
             path.unlink()
+            _note_written(path)
             removed.append(path.stem)
     rebuild_indexes(root)
     task_id = f"AUDIT-{book_id}"
@@ -7611,6 +7812,7 @@ def run_chorus_post_design(
         post_dir = Path(str(orig) + "-post")
         if orig.exists() and not post_dir.exists():
             orig.rename(post_dir)
+            _note_written(post_dir)
             result["dir"] = str(post_dir)
             # Also update latest symlink file
             report = post_dir / "chorus-report.md"
@@ -7730,6 +7932,7 @@ def _sweep_orphaned_canon(root: Path, proposal: dict[str, object]) -> list[str]:
         for path in sorted(folder.glob("*.md")):
             if path.stem not in live_ids:
                 path.unlink()
+                _note_written(path)
                 swept.append(str(path.relative_to(root)))
     return swept
 
@@ -7786,6 +7989,8 @@ def _repair_blocked_universe(root, proposal, audit, runner):
         scope = sorted({str(v) for finding in findings for v in finding.get("repair_scope", []) if str(v) in rows})
         if not scope:
             return proposal, audit
+        # What the design wrote before this round is its own commit; the round is the next.
+        _commit_step_so_far()
         _log_step(7, 7, f"universe repair {round_number}/{UNIVERSE_REPAIR_ROUNDS} on {', '.join(scope)}", "→")
         round_dir = root / ".book-forge" / "repairs" / "universe" / f"round-{round_number}"
         round_dir.mkdir(parents=True, exist_ok=True)
@@ -7868,9 +8073,11 @@ def _repair_blocked_universe(root, proposal, audit, runner):
             root, "AUDIT-UNI-0001", {"scope": "universe", "proposal": proposal}, ["UNI-0001#kernel"], runner,
             "universe/design-audit.json", raise_on_blocked=False,
         )
+        _commit_step_so_far(f"design repair universe round {round_number}")
     return proposal, audit
 
 
+@_step(lambda arguments: "design universe")
 def execute_universe_design(project: Path | str, *, provider=None, chorus_models: str | None = None, no_chorus: bool = False, no_post_chorus: bool = False, with_chorus_context: bool = False, refresh: bool = False, skip_brief: bool = False) -> dict[str, object]:
     root = _project_root(project)
     runner = provider or run_opencode_role
@@ -8116,6 +8323,7 @@ def _book_design_base_capsule(
     return capsule, imports
 
 
+@_step(lambda arguments: f"design book {arguments['book_id']}")
 def execute_book_design(project: Path | str, book_id: str, *, provider=None, chorus_models: str | None = None, no_chorus: bool = False, no_post_chorus: bool = False, with_chorus_context: bool = False, skip_brief: bool = False) -> dict[str, object]:
     root = _project_root(project)
     runner = provider or run_opencode_role
@@ -8453,6 +8661,8 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             return proposal, audit
         # Written and staying written for this round: never asked for, never taken back.
         closed = sorted(_closed_chapter_ids(root, book_id) - set(reopen))
+        # What the design wrote before this round is its own commit; the round is the next.
+        _commit_step_so_far()
         _log_step(7, 7, f"audit repair {round_number}/{MAX_DESIGN_REPAIR_ROUNDS} on {', '.join(targets)}", "→")
         round_dir = root / ".book-forge" / "repairs" / book_id / f"round-{round_number}"
         round_dir.mkdir(parents=True, exist_ok=True)
@@ -8621,6 +8831,7 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             f"books/{book_id}/design-audit.json",
             raise_on_blocked=False,
         )
+        _commit_step_so_far(f"design repair {book_id} round {round_number}")
     return proposal, audit
 
 def _reopen_task(root: Path, task_id: str) -> None:
@@ -10070,7 +10281,7 @@ def _advance_lock(root: Path, book_id: str):
                 "wait for it rather than starting a second one — two drivers on one book "
                 "contend for the same claims"
             )
-    _write_bytes_atomic(path, f"{os.getpid()}\n".encode())
+    _write_bytes_atomic(path, f"{os.getpid()}\n".encode(), note=False)
     try:
         yield
     finally:
@@ -10409,6 +10620,7 @@ def _assert_engagement_contracts_ready(root: Path, book_id: str) -> None:
         )
 
 
+@_step(lambda arguments: f"run {arguments['task_id'] or arguments['book_id'] or 'next'}")
 def run_next(
     project: Path | str,
     *,
@@ -10650,6 +10862,7 @@ def recheck_style_closed_chapter(
     )
     promote_task(root, claim["attempt"], claim["fence"])
     _sequence_rejected_path(root, book_id, chapter_id).unlink(missing_ok=True)
+    _note_written(_sequence_rejected_path(root, book_id, chapter_id))
     calls = 4 + sum(len(row["calls"]) for row in sequence_record["rounds"])
     return {"state": "style_revised", "book": book_id, "chapter": chapter_id, "calls": calls, "findings": len(style_findings), "receipt": receipt["attempt"]}
 
@@ -12105,6 +12318,7 @@ def _verify_revision(
         receipt = _materialize_review_result(root, verify_id, verify_claim, envelope, result, verification)
         if rejected_path is not None and rejected_path.is_file():
             rejected_path.unlink()
+            _note_written(rejected_path)
         return receipt
     except BaseException as failure:
         try:
@@ -12603,6 +12817,7 @@ def _sequence_passed(root: Path, book_id: str, chapter_id: str, settled: list[di
     path = _sequence_rejected_path(root, book_id, chapter_id)
     if not settled:
         path.unlink(missing_ok=True)
+        _note_written(path)
         return
     _write_json(path, {"schema": 1, "chapter": chapter_id, "findings": [], "settled": settled})
 
@@ -12870,6 +13085,8 @@ def review_and_close_chapter(
     if rejected_path.is_file():
         rejected_path.unlink()
     _sequence_rejected_path(root, book_id, chapter_id).unlink(missing_ok=True)
+    _note_written(rejected_path)
+    _note_written(_sequence_rejected_path(root, book_id, chapter_id))
     machine_state = _read_json(root / ".book-forge" / "state.json")
     machine_state["source_locked"] = True
     machine_state["source_language"] = _read_json(root / "book-forge.yaml")["source_language"]
@@ -13121,6 +13338,7 @@ def add_translation(project: Path | str, book_id: str, locale: str) -> dict[str,
         )
         (stage / "chapters").mkdir()
         os.replace(stage, target)
+        _note_written(target)
     finally:
         if stage.exists():
             shutil.rmtree(stage)
@@ -17049,6 +17267,7 @@ def export_pdf(
             temporary_path.unlink()
         raise BookForgeError(f"Pinned PDF renderer failed: {result.stderr.strip()}")
     os.replace(temporary_path, output_path)
+    _note_written(output_path)
     validation = validate_pdf(output_path, expected_titles=[_markup_plain(str(chapter["title"])) for chapter in assembly["chapters"]])
     toolchain_hashes = {
         "uv_lock": _file_hash(lock_path),
@@ -17208,6 +17427,7 @@ def _forget_chapter_in_locale(state_path: Path, chapter: str) -> None:
     _write_json(state_path, state)
 
 
+@_step(lambda arguments: " ".join(str(value) for value in ("reset", arguments["book_id"], arguments["scope"], arguments["chapter"], arguments["locale"]) if value))
 def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confirm: bool = False, locale: str | None = None, chapter: str | None = None) -> dict[str, object]:
     """Return a book to its pre-writing state without leaving the control plane
     claiming work whose output is gone.
@@ -17260,6 +17480,7 @@ def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confi
             shutil.rmtree(path)
         elif path.exists():
             path.unlink()
+        _note_written(path)
         removed.append(str(path.relative_to(root)))
 
     plan = _load_plan(root)
@@ -17321,6 +17542,8 @@ def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confi
             encoding="utf-8",
         )
         (book / "reader-state.md").write_text("# Reader State\n", encoding="utf-8")
+        _note_written(book / "design.md")
+        _note_written(book / "reader-state.md")
 
     registry = _artifact_registry(root)
     artifacts = registry.get("artifacts", {})
@@ -18089,6 +18312,7 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
             for edit in edits:
                 path = manuscript / f"{edit['chapter']}.md"
                 path.write_text(path.read_text(encoding="utf-8").replace(edit["old"], edit["new"], 1), encoding="utf-8")
+                _note_written(path)
                 journal.parent.mkdir(parents=True, exist_ok=True)
                 with journal.open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps({"flag": flag["id"], "book": book_id, **edit, "when": time.time()}, ensure_ascii=False, sort_keys=True) + "\n")
@@ -18551,9 +18775,35 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _command_label(args: argparse.Namespace) -> str:
+    """The command as its commit names it: its words and the book, chapter or locale it acts on."""
+    words = [str(args.command)]
+    for name in ("continuity_command", "collection_command", "runtime_command", "artifacts_command", "chorus_command", "action", "mode"):
+        if getattr(args, name, None):
+            words.append(str(getattr(args, name)))
+    if args.command == "design":
+        words.append(str(args.scope))
+    for name in ("book", "chapter", "locale", "lang", "task", "artifact", "flag_id"):
+        value = getattr(args, name, None)
+        if isinstance(value, str) and value:
+            words.append(value)
+    if args.command == "reset":
+        words.append(str(args.scope))
+    return " ".join(words)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        return _run_command(args)
+    except (BookForgeError, OSError, subprocess.SubprocessError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+
+def _run_command(args: argparse.Namespace) -> int:
+    # `init` commits the project it builds; every other command is one step (M111).
+    with contextlib.nullcontext() if args.command == "init" else _engine_step(args.project, _command_label(args)):
         if args.command != "init":
             recover_transactions(args.project)
         if args.command == "init":
@@ -18729,9 +18979,6 @@ def main(argv: list[str] | None = None) -> int:
                 results["pdf"] = export_pdf(args.project, args.book, args.lang, draft=args.draft)
             print(json.dumps(results, sort_keys=True))
         return 0
-    except (BookForgeError, OSError, subprocess.SubprocessError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 2
 
 
 if __name__ == "__main__":

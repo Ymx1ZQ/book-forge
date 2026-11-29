@@ -64,6 +64,8 @@ Run every command as `python3 <skill>/scripts/book_forge.py --project <dir> <com
 - `dist/` — exported EPUB and PDF editions and their manifests.
 - `.book-forge/` — machine state: project metadata, receipts, runs, locks, chorus output, and the advance lock.
 
+In a git repository every command commits the files it wrote, and only those, with a message that names the step (`book-forge: design book BOOK-0001`, `book-forge: design repair BOOK-0001 round 1`, `book-forge: run BOOK-0001`). A file you changed by hand stays uncommitted unless the command rewrites it. `.gitignore`, written by `init` and extended by every command without removing your lines, lists what a fresh clone does not need: the call cache, call transcripts and staged copies, render scratch and draft exports. Run state, receipts, transaction journals and final editions are committed. A project outside git is left uncommitted, as before.
+
 ## Where to read next
 
 - `SKILL.md` — the agent-facing entry point, route table, requirements, and public command surface.
