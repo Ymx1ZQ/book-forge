@@ -8,5 +8,6 @@ The capsule carries `paragraphs`: the chapter, numbered from 1, the heading firs
 4. Add no event, no fact about the world, and nothing a character could not know at that point.
 5. A line of dialogue changes only when a note names it.
 6. When a note asks for something the contract or the rest of the chapter contradicts, change nothing for it and decline it, saying why.
+7. In narration, use the em dash at most once per 1,000 words; a comma, a colon, parentheses or a full stop does the same work. Dialogue keeps the dash for a line that breaks off. An em dash is never spaced: `word—word`, not `word — word`.
 
 Return one JSON object and no fences: `{"paragraphs":[{"n":12,"text":"the whole new paragraph"}],"dispositions":[{"note":"N-1","action":"repaired|declined","paragraphs":[12],"why":"one sentence"}]}`. Every note gets one disposition.

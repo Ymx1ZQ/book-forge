@@ -20,6 +20,15 @@ without it, the reviser names the fewest paragraphs the note needs. The
 technical editor rules each rewritten paragraph: the note is met, and no fact,
 beat, point of view or tense moved. A paragraph it does not pass reverts.
 
+The rewritten paragraphs are counted for em dashes as the sequence check counts
+them: one narration sentence with a dash per 1,000 words of the chapter, at
+least one; dialogue is not counted. When the rewrite takes the chapter past
+that allowance, the reviser is asked once, before the technical editor rules,
+to rewrite the sentences over it without the dash. A paragraph that still adds
+a dash past the allowance reverts, and `reverted` quotes its sentences.
+In a book whose style directives ask for American spelling, the chapter prose the
+engine promotes has its spaced em dashes closed up (`word—word`).
+
 An anchor the chapter does not contain is refused before any call. The heading
 cannot change. A note that would change a beat of the chapter's contract is
 declined: contracts are not versioned yet.

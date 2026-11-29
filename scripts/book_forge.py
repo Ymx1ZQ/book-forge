@@ -2724,6 +2724,10 @@ def stage_outputs(project: Path | str, attempt_id: str, outputs: dict[str, str |
     for relative in sorted(outputs):
         target = _safe_relative_target(root, relative)
         value = outputs[relative].encode() if isinstance(outputs[relative], str) else outputs[relative]
+        if CHAPTER_PROSE_PATH.fullmatch(relative):
+            # Every draft, revision and note revision is staged here, so the book's
+            # dash setting holds whichever step wrote the prose.
+            value = _house_dashes(root, value.decode("utf-8")).encode("utf-8")
         staged = attempt_dir / "staged" / relative
         _write_bytes_atomic(staged, value)
         rows.append(
@@ -12031,15 +12035,50 @@ SEQUENCE_DASH_WORDS = 1000
 DASH_PATTERN = re.compile(r"—|(?<=\s)--(?=\s)")
 
 
+def _dash_allowance(prose: str) -> int:
+    """One per SEQUENCE_DASH_WORDS words of the chapter, rounded down, and at least one."""
+    return max(1, len(re.findall(r"\b[\w’'-]+\b", prose, re.UNICODE)) // SEQUENCE_DASH_WORDS)
+
+
+def _dashed_sentences(prose: str) -> list[str]:
+    """The sentences whose narration holds a dash, as written; a sentence with two is one."""
+    return [sentence for sentence, narration in _prose_sentences(prose) if DASH_PATTERN.search(narration)]
+
+
 def _dash_candidates(prose: str) -> tuple[list[str], int]:
     """The narration sentences holding a dash when there are more than the allowance, and the allowance.
 
-    The allowance is one per SEQUENCE_DASH_WORDS words of the chapter, rounded down,
-    and at least one. Within it, no sentence is a candidate.
+    Within the allowance, no sentence is a candidate.
     """
-    allowance = max(1, len(re.findall(r"\b[\w’'-]+\b", prose, re.UNICODE)) // SEQUENCE_DASH_WORDS)
-    dashed = [sentence for sentence, narration in _prose_sentences(prose) if DASH_PATTERN.search(narration)]
+    allowance = _dash_allowance(prose)
+    dashed = _dashed_sentences(prose)
     return (dashed if len(dashed) > allowance else []), allowance
+
+
+# A book spelled American sets the em dash closed (M108): a reviser on one book wrote
+# `word — aside — word` into a chapter already at its allowance. Closed up only between words
+# (a letter or digit, with an apostrophe, a bracket or italic marks beside it), so a
+# dash beside a quotation mark, which opens or closes a line that breaks off, and one
+# that opens a paragraph stay as written; headings are the contract's title and are
+# not touched. Only U+2014: an en dash in a range is another mark.
+SPACED_EM_DASH = re.compile(r"(?<=[\w’'*)])[ \t\u00a0\u2009\u200a\u202f]*—[ \t\u00a0\u2009\u200a\u202f]*(?=[\w‘(*])")
+
+
+def _close_spaced_dashes(prose: str) -> str:
+    return "\n".join(
+        line if line.lstrip().startswith("#") else SPACED_EM_DASH.sub("—", line)
+        for line in prose.split("\n")
+    )
+
+
+# The chapter prose a step promotes: a draft and the manuscript chapter. Not the
+# translations, which follow their own locale's typography.
+CHAPTER_PROSE_PATH = re.compile(r"books/[^/]+/(?:work/CH-[^/]+/draft|manuscript/chapters/CH-[^/]+)\.md")
+
+
+def _house_dashes(root: Path, prose: str) -> str:
+    """`prose` as the book sets its em dashes: closed up when it is spelled American."""
+    return _close_spaced_dashes(prose) if _asks_american_spelling(_project_config(root)) else prose
 
 
 STYLE_BLOCKING_KINDS = frozenset({"no-want", "term-overload"})
@@ -16788,6 +16827,9 @@ def assemble_edition(project: Path | str, book_id: str, language: str, draft: bo
             raise BookForgeError("Publication refused: source chapter artifact is stale")
     chapters = []
     input_hashes = {}
+    # A chapter promoted before M108 may still carry spaced em dashes; the source
+    # edition sets them as the book does. A translation keeps its locale's own.
+    closed_dashes = not translated and _asks_american_spelling(config)
     for chapter_id in export_chapters:
         path = manuscript_root / f"{chapter_id}.md"
         text_value = _normalize_text(path.read_text(encoding="utf-8"))
@@ -16796,7 +16838,8 @@ def assemble_edition(project: Path | str, book_id: str, language: str, draft: bo
         # The number is the edition's, never the prose's: the format can change
         # without touching a manuscript, and a translation inherits it unretranslated.
         number = int(contract.get("order") or len(chapters) + 1)
-        chapters.append({"id": chapter_id, "number": number, "title": next((line[2:].strip() for line in text_value.splitlines() if line.startswith("# ")), chapter_id), "markdown": text_value})
+        markdown = _close_spaced_dashes(text_value) if closed_dashes else text_value
+        chapters.append({"id": chapter_id, "number": number, "title": next((line[2:].strip() for line in text_value.splitlines() if line.startswith("# ")), chapter_id), "markdown": markdown})
         input_hashes[str(path.relative_to(root))] = _sha256_bytes(text_value.encode())
     if translated:
         for name in ("locale.yaml", "metadata.yaml", "state.yaml", "style.md", "glossary.md"):
@@ -17736,6 +17779,86 @@ def _passage_changes(
     return changes, refused
 
 
+def _passage_dashes_over(
+    parts: list[str], changes: list[dict[str, object]]
+) -> tuple[int, dict[int, list[str]]]:
+    """The dash allowance of the chapter as `changes` leave it, and each rewritten
+    paragraph that adds a narration dash past it, with the dashed sentences it added.
+
+    Counted as the sequence check counts (M107). The chapter's own dashes stand; the
+    room left under the allowance goes to the earlier paragraph, and a paragraph that
+    adds more than the room left is over as a whole.
+    """
+    revised = list(parts)
+    for change in changes:
+        revised[int(change["n"]) - 1] = _replace_paragraph(parts[int(change["n"]) - 1], str(change["after"]))
+    text = "\n\n".join(revised)
+    allowance = _dash_allowance(text)
+    added: dict[int, tuple[int, list[str]]] = {}
+    for change in changes:
+        before = _dashed_sentences(str(change["before"]))
+        after = _dashed_sentences(str(change["after"]))
+        if len(after) > len(before):
+            had = {" ".join(sentence.split()) for sentence in before}
+            new = [sentence for sentence in after if " ".join(sentence.split()) not in had]
+            added[int(change["n"])] = (len(after) - len(before), new or after)
+    room = allowance - (len(_dashed_sentences(text)) - sum(count for count, _ in added.values()))
+    over: dict[int, list[str]] = {}
+    for number in sorted(added):
+        count, sentences = added[number]
+        if count <= room:
+            room -= count
+        else:
+            over[number] = sentences
+    return allowance, over
+
+
+def _quoted_sentences(sentences: list[str]) -> str:
+    return "; ".join(f'"{" ".join(sentence.split())}"' for sentence in sentences)
+
+
+def _repair_passage_dashes(
+    root: Path, book_id: str, chapter_id: str, contract: dict[str, object],
+    parts: list[str], changes: list[dict[str, object]], runner,
+) -> dict[str, object] | None:
+    """Ask the reviser once to rewrite without the dash the sentences of its rewrite
+    that take the chapter past its dash allowance (M108), and take its answer into
+    `changes`. A note revision runs no sequence check, so this is the one place its
+    dashes are counted; a paragraph still over after it reverts in the caller.
+    """
+    allowance, over = _passage_dashes_over(parts, changes)
+    if not over:
+        return None
+    sentences = [sentence for number in sorted(over) for sentence in over[number]]
+    revised = list(parts)
+    for change in changes:
+        revised[int(change["n"]) - 1] = _replace_paragraph(parts[int(change["n"]) - 1], str(change["after"]))
+    note = (
+        f"In narration these sentences of your rewrite take the chapter past its allowance of {allowance} "
+        f"em dash{'' if allowance == 1 else 'es'} (one per 1,000 words): {_quoted_sentences(sentences)}. "
+        "Rewrite only these sentences, without the dash; a comma, a colon, parentheses or a full stop does "
+        "the same work. Change no other word."
+    )
+    capsule = {
+        "book": book_id, "chapter": chapter_id, "contract": contract, "paragraphs": _numbered(revised),
+        "notes": [{"id": "DASHES", "note": note, "anchor": "", "paragraphs": sorted(over)}], "allowed": sorted(over),
+    }
+    try:
+        value = _ask_for_paragraphs(
+            root, f"REVISE-PASSAGE-DASH-{book_id}-{chapter_id}", "reviser", "passage-reviser", capsule,
+            min(ROLE_BUDGETS["reviser"][1], 800 + PASSAGE_TOKENS_PER_PARAGRAPH * len(over)), runner,
+            chapter_order=int(contract.get("order", 0)),
+        )
+    except BookForgeError as exc:
+        print(f"[reviser] {chapter_id}: the dashes were not rewritten: {str(exc)[:160]}", file=sys.stderr)
+        value = {}
+    answers = _paragraph_answers(value, sorted(over))
+    for change in changes:
+        if int(change["n"]) in answers:
+            change["after"] = answers[int(change["n"])]
+    return {"allowance": allowance, "sentences": sentences, "rewritten": sorted(answers)}
+
+
 def _check_passages(
     root: Path, book_id: str, chapter_id: str, contract: dict[str, object],
     rows: list[dict[str, object]], changes: list[dict[str, object]], runner,
@@ -17950,7 +18073,9 @@ def revise_passages(
 
     The reviser answers by paragraph number and the engine splices, so the rest
     of the chapter is byte-identical. The technical editor rules each rewritten
-    paragraph and a paragraph it does not pass reverts. Each translation of the
+    paragraph and a paragraph it does not pass reverts. Sentences that take the
+    narration past its dash allowance go back to the reviser once, and a paragraph
+    still past it reverts (M108). Each translation of the
     chapter then translates again only the paragraphs whose source changed.
     """
     root = _project_root(project)
@@ -17993,9 +18118,19 @@ def revise_passages(
         _set_attempt_failure(root, claim["attempt"], block=False, reason=str(exc)[:200])
         raise
     changes, refused = _passage_changes(answer, parts, allowed)
+    # Before the technical editor, so that it rules on the text that would be kept.
+    dashes = _repair_passage_dashes(root, book_id, chapter_id, contract, parts, changes, runner) if changes else None
     verdicts = _check_passages(root, book_id, chapter_id, contract, rows, changes, runner) if changes else {}
     for change in changes:
         change["ok"], change["why"] = verdicts.get(int(change["n"]), (False, "no verdict"))
+    allowance, over = _passage_dashes_over(parts, [change for change in changes if change["ok"]])
+    for change in changes:
+        if int(change["n"]) in over:
+            change["ok"] = False
+            change["why"] = (
+                f"adds an em dash past the chapter's allowance of {allowance}: {_quoted_sentences(over[int(change['n'])])}"
+            )
+            print(f"[reviser] {chapter_id}: paragraph {change['n']} reverts, {change['why']}", file=sys.stderr)
     kept = [change for change in changes if change["ok"]]
     new_parts = list(parts)
     for change in kept:
@@ -18006,6 +18141,7 @@ def revise_passages(
     record["revisions"].append({
         "origin": origin, "attempt": claim["attempt"], "notes": rows,
         "changes": changes, "refused": refused, "dispositions": dispositions,
+        **({"dashes": dashes} if dashes else {}),
     })
     # The notes themselves, kept per chapter so that a later pass can read what
     # the author asked and what became of it.
@@ -18370,7 +18506,7 @@ def sequence_check_chapter(project: Path | str, book_id: str, chapter_id: str, *
     def keep(row: dict[str, object], text: str) -> None:
         if not row["applied"]:
             return
-        _write_bytes_atomic(path, _with_contract_heading(text, contract).encode("utf-8"))
+        _write_bytes_atomic(path, _house_dashes(root, _with_contract_heading(text, contract)).encode("utf-8"))
         journal.parent.mkdir(parents=True, exist_ok=True)
         with journal.open("a", encoding="utf-8") as handle:
             for finding in row["findings"]:  # type: ignore[union-attr]
