@@ -445,6 +445,18 @@ class ClosedContractsSurviveTheWriteBackTests(Project):
         self.assertEqual(row["imports"], after["imports"])
         self.assertNotIn("disagreed", err.getvalue())
 
+    def test_the_audit_after_the_write_back_reads_the_closed_contract(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.design(Provider(self.bf, chapters=6))
+        self.close("CH-0003")
+        before = self.contract("CH-0003")
+        self.edit_outline("CH-0003", beats=["In August 2014 Mara walks the pier"])
+        proposal = self.bf._book_proposal_from_artifacts(self.project, self.book)
+        with contextlib.redirect_stderr(io.StringIO()):
+            written = self.bf._write_book_design_outputs(self.project, self.book, proposal)
+        row = next(row for row in written["chapters"] if row["id"] == "CH-0003")
+        self.assertEqual(row["beats"], before["beats"])
+
     def test_a_chapter_a_repair_round_reopens_is_written_from_the_repair(self):
         with contextlib.redirect_stderr(io.StringIO()):
             self.design(Provider(self.bf, chapters=6))

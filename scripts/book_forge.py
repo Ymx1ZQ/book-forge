@@ -8361,7 +8361,7 @@ def execute_book_design(project: Path | str, book_id: str, *, provider=None, cho
         if voices or eras:
             # The contracts are already on disk here, so the imports the fill just
             # added have to be written back before anything reads them again.
-            _write_book_design_outputs(root, book_id, proposal, report_drift=True)
+            proposal = _write_book_design_outputs(root, book_id, proposal, report_drift=True)
         base_capsule, imports = _book_design_base_capsule(root, book_id)
         stored = _read_json(root / "books" / book_id / "design-audit.json") if (root / "books" / book_id / "design-audit.json").is_file() else {}
         if stored and stored.get("question") != _auditor_question_hash():
@@ -8797,7 +8797,7 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
         blocking_findings = [row for row in validate_book_design(root, book_id, proposal) if row["severity"] == "blocking"]
         if blocking_findings:
             raise BookForgeError(f"Repaired design has blocking findings: {json.dumps(blocking_findings, sort_keys=True)}")
-        _write_book_design_outputs(root, book_id, proposal, reopened=set(reopen))
+        proposal = _write_book_design_outputs(root, book_id, proposal, reopened=set(reopen))
         _record_decisions(root, f"books/{book_id}/design-decisions.json", round_number, {"decisions": round_decisions}, findings)
         for chapter_id, finding_id in sorted(reopen.items()):
             if chapter_id not in rewritten:
@@ -8898,11 +8898,12 @@ def _hold_closed_contracts(
 
 def _write_book_design_outputs(
     root: Path, book_id: str, proposal: dict[str, object], *, reopened: set[str] | frozenset[str] = frozenset(), report_drift: bool = False
-) -> None:
+) -> dict[str, object]:
     """Rewrite the promoted design artifacts after a repair round or an import fill.
 
     Closed chapters keep their contracts (see `_hold_closed_contracts`); `reopened` names the
-    ones a repair round rewrites on purpose."""
+    ones a repair round rewrites on purpose. Returns the proposal as written, so the audit
+    that follows reads the closed chapters as they stand on disk."""
     live = _reader_state_is_live(root, book_id)
     proposal, kept = _hold_closed_contracts(root, book_id, proposal, set(reopened), report_drift)
     for path, value in _book_design_outputs(root, book_id, proposal).items():
@@ -8915,6 +8916,7 @@ def _write_book_design_outputs(
             value = _json_bytes(kept[chapter.group(1)])
         _write_bytes_atomic(root / path, value.encode() if isinstance(value, str) else value)
     rebuild_indexes(root)
+    return proposal
 
 
 def _parse_contract_json(text_value: str) -> dict[str, object]:
