@@ -8361,7 +8361,7 @@ def execute_book_design(project: Path | str, book_id: str, *, provider=None, cho
         if voices or eras:
             # The contracts are already on disk here, so the imports the fill just
             # added have to be written back before anything reads them again.
-            _write_book_design_outputs(root, book_id, proposal)
+            _write_book_design_outputs(root, book_id, proposal, report_drift=True)
         base_capsule, imports = _book_design_base_capsule(root, book_id)
         stored = _read_json(root / "books" / book_id / "design-audit.json") if (root / "books" / book_id / "design-audit.json").is_file() else {}
         if stored and stored.get("question") != _auditor_question_hash():
@@ -8797,7 +8797,7 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
         blocking_findings = [row for row in validate_book_design(root, book_id, proposal) if row["severity"] == "blocking"]
         if blocking_findings:
             raise BookForgeError(f"Repaired design has blocking findings: {json.dumps(blocking_findings, sort_keys=True)}")
-        _write_book_design_outputs(root, book_id, proposal)
+        _write_book_design_outputs(root, book_id, proposal, reopened=set(reopen))
         _record_decisions(root, f"books/{book_id}/design-decisions.json", round_number, {"decisions": round_decisions}, findings)
         for chapter_id, finding_id in sorted(reopen.items()):
             if chapter_id not in rewritten:
@@ -8851,12 +8851,68 @@ def _reopen_task(root: Path, task_id: str) -> None:
     render_plan(root)
 
 
-def _write_book_design_outputs(root: Path, book_id: str, proposal: dict[str, object]) -> None:
-    """Rewrite the promoted design artifacts after a repair round."""
+_CONTRACT_ONLY_FIELDS = frozenset({"schema", "book", "withheld"})
+
+
+def _hold_closed_contracts(
+    root: Path, book_id: str, proposal: dict[str, object], reopened: set[str], report_drift: bool
+) -> tuple[dict[str, object], dict[str, dict[str, object]]]:
+    """The proposal with each closed chapter's row set to its contract, and the contracts to write.
+
+    A closed chapter's prose was drafted from the contract on disk, so the contract keeps every
+    field it has and only its imports grow. Its outline row takes the contract's fields and keeps
+    what only the outline carries. A chapter in `reopened` is written from the proposal."""
+    chapters_dir = root / "books" / book_id / "chapters"
+    held = _closed_chapter_ids(root, book_id) - reopened
+    disk: dict[str, dict[str, object]] = {}
+    for chapter_id in sorted(held):
+        path = chapters_dir / f"{chapter_id}.json"
+        if path.is_file():
+            disk[chapter_id] = _read_json(path)
+    _, relation_imports = _book_obligations(root, book_id)
+    rows: list[dict[str, object]] = []
+    contracts: dict[str, dict[str, object]] = {}
+    drifted: list[str] = []
+    for row in proposal["chapters"]:
+        chapter_id = str(row.get("id"))
+        contract = disk.get(chapter_id)
+        if contract is None:
+            rows.append(row)
+            path = chapters_dir / f"{chapter_id}.json"
+            if report_drift and path.is_file():
+                other = _read_json(path)
+                if any(key != "imports" and key in other and other[key] != value for key, value in row.items()):
+                    drifted.append(chapter_id)
+            continue
+        on_disk = [value for value in contract.get("imports", []) if isinstance(value, str)]
+        added = sorted({*row.get("imports", []), *relation_imports} - set(on_disk))
+        kept = {**contract, "imports": on_disk + added}
+        contracts[chapter_id] = kept
+        synced = {key: value for key, value in row.items() if key not in _OUTLINE_SYNCED_FIELDS or key in kept}
+        synced.update({key: value for key, value in kept.items() if key not in _CONTRACT_ONLY_FIELDS})
+        rows.append(synced)
+    if drifted:
+        print(f"[designer] outline and contract disagreed for {', '.join(sorted(drifted))}; wrote the outline's", file=sys.stderr)
+    return {**proposal, "chapters": rows}, contracts
+
+
+def _write_book_design_outputs(
+    root: Path, book_id: str, proposal: dict[str, object], *, reopened: set[str] | frozenset[str] = frozenset(), report_drift: bool = False
+) -> None:
+    """Rewrite the promoted design artifacts after a repair round or an import fill.
+
+    Closed chapters keep their contracts (see `_hold_closed_contracts`); `reopened` names the
+    ones a repair round rewrites on purpose."""
     live = _reader_state_is_live(root, book_id)
+    proposal, kept = _hold_closed_contracts(root, book_id, proposal, set(reopened), report_drift)
     for path, value in _book_design_outputs(root, book_id, proposal).items():
         if live and path.endswith("/reader-state.md"):
             continue
+        chapter = re.fullmatch(rf"books/{re.escape(book_id)}/chapters/(CH-\d{{4}})\.json", path)
+        if chapter and chapter.group(1) in kept:
+            if _read_json(root / path) == kept[chapter.group(1)]:
+                continue
+            value = _json_bytes(kept[chapter.group(1)])
         _write_bytes_atomic(root / path, value.encode() if isinstance(value, str) else value)
     rebuild_indexes(root)
 

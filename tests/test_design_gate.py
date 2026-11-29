@@ -409,5 +409,73 @@ class ClosedChaptersTests(Project):
         self.assertEqual(json.loads((book / "state.yaml").read_text())["closed_chapters"], ["CH-0001"])
 
 
+class ClosedContractsSurviveTheWriteBackTests(Project):
+    """M113: the design stage writes the design back, and a closed chapter's contract is not part of it."""
+
+    def contract(self, chapter):
+        return json.loads((self.project / f"books/{self.book}/chapters/{chapter}.json").read_text())
+
+    def outline_row(self, chapter):
+        outline = json.loads((self.project / f"books/{self.book}/outline.yaml").read_text())
+        return next(row for row in outline["chapters"] if row["id"] == chapter)
+
+    def edit_outline(self, chapter, **fields):
+        path = self.project / f"books/{self.book}/outline.yaml"
+        outline = json.loads(path.read_text())
+        next(row for row in outline["chapters"] if row["id"] == chapter).update(fields)
+        path.write_text(json.dumps(outline))
+
+    def test_a_closed_chapter_keeps_its_beat_and_gains_the_era_and_the_outline_agrees(self):
+        self.with_timeline()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.design(Provider(self.bf, chapters=6))
+        self.close("CH-0003")
+        before = self.contract("CH-0003")
+        self.edit_outline("CH-0003", beats=["In August 2014 Mara walks the pier"])
+        self.audit_again()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.design(Provider(self.bf, chapters=6))
+        after = self.contract("CH-0003")
+        self.assertEqual({k: v for k, v in after.items() if k != "imports"}, {k: v for k, v in before.items() if k != "imports"})
+        self.assertEqual(after["imports"][: len(before["imports"])], before["imports"])
+        self.assertTrue(any(value.startswith("ERA-0003#") for value in after["imports"]), after["imports"])
+        row = self.outline_row("CH-0003")
+        self.assertEqual(row["beats"], before["beats"])
+        self.assertEqual(row["imports"], after["imports"])
+        self.assertNotIn("disagreed", err.getvalue())
+
+    def test_a_chapter_a_repair_round_reopens_is_written_from_the_repair(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.design(Provider(self.bf, chapters=6))
+        self.close("CH-0001", "CH-0002")
+        self.audit_again()
+        provider = Provider(
+            self.bf, chapters=6, audits=[[finding("CH-0001", "CH-0002")], []],
+            repaired={2: {"beats": ["Mara finds the pier rebuilt and says nothing"]}},
+        )
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.design(provider)
+        self.assertEqual(self.contract("CH-0002")["beats"], ["Mara finds the pier rebuilt and says nothing"])
+        self.assertEqual(self.outline_row("CH-0002")["beats"], self.contract("CH-0002")["beats"])
+
+    def test_an_open_chapters_disagreement_is_written_from_the_outline_and_printed(self):
+        self.with_timeline()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.design(Provider(self.bf, chapters=6))
+        self.close("CH-0001")
+        self.edit_outline("CH-0001", beats=["A closed chapter's outline beat"])
+        for chapter in ("CH-0004", "CH-0005"):
+            self.edit_outline(chapter, beats=["In August 2014 Mara walks the pier again"])
+        self.audit_again()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.design(Provider(self.bf, chapters=6))
+        for chapter in ("CH-0004", "CH-0005"):
+            self.assertEqual(self.contract(chapter)["beats"], ["In August 2014 Mara walks the pier again"])
+        self.assertIn("[designer] outline and contract disagreed for CH-0004, CH-0005; wrote the outline's", err.getvalue())
+        self.assertEqual(self.contract("CH-0001")["beats"], ["Mara walks the pier and the warden will not open the log"])
+
+
 if __name__ == "__main__":
     unittest.main()
