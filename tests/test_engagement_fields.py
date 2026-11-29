@@ -166,6 +166,13 @@ class BeatShapeTests(unittest.TestCase):
         )
         self.assertEqual(self.bf._beat_shape_problems([beat]), [])
 
+    def test_the_word_chorus_in_prose_is_not_bookkeeping(self):
+        beat = "Caleb sings the chorus with his eyes shut while Sloane counts the takes."
+        self.assertEqual(self.bf._beat_shape_problems([beat]), [])
+
+    def test_the_uppercase_chorus_label_is_still_bookkeeping(self):
+        self.assertTrue(self.bf._beat_shape_problems(["CHORUS wants a turn here"]))
+
 
 class PromptTests(unittest.TestCase):
     def setUp(self):

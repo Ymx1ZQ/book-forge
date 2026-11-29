@@ -5674,7 +5674,7 @@ _BEAT_BOOKKEEPING_PATTERNS = (
     re.compile(r"\bB[123]\s*Ch", re.IGNORECASE),
     re.compile(r"\bCh\.\s?\d", re.IGNORECASE),
     re.compile(r"writing-notes", re.IGNORECASE),
-    re.compile(r"\bCHORUS\b", re.IGNORECASE),
+    re.compile(r"\bCHORUS\b"),
 )
 
 _MAX_BEAT_CHARACTERS = 450
