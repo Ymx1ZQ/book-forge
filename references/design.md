@@ -21,6 +21,12 @@ Every chapter row of a new book carries `want` (what the POV character wants in 
 
 A beat is one thing that happens on the page, in one or two sentences, with a person as its subject, in plain active prose; what the character wants and what stands in the way live in `want` and `obstacle`, not in the beats, and a chapter whose beats use "want" more than once is refused. A beat longer than 450 characters is refused with `chapter.beat-too-long`, and bookkeeping is still refused by `_beat_shape_problems`, including its 900-character limit. A chapter may carry `new_terms`, an optional list of at most three `{"term":"...","definition":"one plain sentence"}` objects naming the coined words the chapter introduces; a value that is not a list, has more than three entries, or lacks a non-empty `term` and `definition` in an entry is refused with `chapter.new-terms`.
 
+## Eras, the timeline and closed chapters
+
+A chapter imports an era for every four-digit year its beats name, so a chapter set now that remembers an earlier year imports both eras. A year that a dated era covers, with no covering era imported, is `chapter.import-era`, naming the era; the design, the repair round and the design stage of a promoted book add the import themselves and print it.
+
+Every book audit pass reads `timeline` (each era's id, `when` and summary, each event's id, era and summary, in order) and each chapter's `dated_beats`, the beats that name a year, whatever its chapters import. The audit and the repair are told which chapters are closed (`state.yaml` `closed_chapters` and the manuscript). A contradiction between a closed chapter and an open one is repaired in the open one; a closed contract is never rewritten by the designer, and changes only by the era import its beats require. A finding that names closed chapters only reopens the latest of them: its contract is rewritten, its prose is reset as `reset --chapter` would, and the run prints `repair round N reopened CH-…`.
+
 ## Author brief is mandatory for books
 
 `design book` fails closed without `books/<book>/book-brief.json`. Create it

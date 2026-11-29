@@ -5807,6 +5807,97 @@ def _chapter_engagement_status(row: dict[str, object]) -> str:
     return "ok"
 
 
+# A year as the beats write it. Plain on purpose: a number no era covers asks
+# nothing, so "a 2000-metre dive" costs a finding only where an era spans 2000.
+_BEAT_YEAR = re.compile(r"(?<!\d)\d{4}(?!\d)")
+
+
+def _era_span(when: object) -> tuple[int, int] | None:
+    """The first and last year an era's `when` names, or None for an undated era.
+
+    A designer writes the date in words: `2009–2011`, `winter 2014-15`, `the
+    1990s`, `2087`."""
+    text = str(when or "")
+    years = [int(value) for value in _BEAT_YEAR.findall(text)]
+    for decade in re.findall(r"(?<!\d)(\d{3})0s\b", text):
+        years += [int(decade) * 10, int(decade) * 10 + 9]
+    for start, tail in re.findall(r"(?<!\d)(\d{4})\s*[–—-]\s*(\d{2})(?!\d)", text):
+        end = int(start) // 100 * 100 + int(tail)
+        years.append(end if end >= int(start) else end + 100)
+    return (min(years), max(years)) if years else None
+
+
+def _era_dates(root: Path) -> dict[str, str]:
+    """Each era's `when`, from the timeline, or from its canon block where the timeline has none."""
+    dates: dict[str, str] = {}
+    path = root / "universe" / "timeline" / "eras.yaml"
+    for row in _read_json(path).get("eras", []) if path.is_file() else []:
+        if not isinstance(row, dict):
+            continue
+        # Older timelines call it `span`.
+        when = row.get("when") or row.get("span")
+        if row.get("id") and str(when or "").strip():
+            dates[str(row["id"])] = str(when).strip()
+    for era_path in sorted((root / "universe" / "canon" / "eras").glob("ERA-*.md")):
+        if era_path.stem not in dates:
+            when = _canon_block_text(era_path, "when")
+            if when:
+                dates[era_path.stem] = when
+    return dates
+
+
+def _importable_era_spans(root: Path, known_blocks: set[str]) -> dict[str, tuple[int, int]]:
+    """The dated eras a chapter can import: an era with no canon block cannot be handed to anyone."""
+    owners = {value.split("#", 1)[0] for value in known_blocks if value.startswith("ERA-")}
+    spans = {era: _era_span(when) for era, when in _era_dates(root).items() if era in owners}
+    return {era: span for era, span in spans.items() if span}
+
+
+def _missing_eras(chapter: dict[str, object], spans: dict[str, tuple[int, int]]) -> list[dict[str, object]]:
+    """The eras a chapter's beats date it into and its imports leave out.
+
+    Chapters set in one year imported the era of five years before, so the writer,
+    the reviewers and the audit never saw the era that held the date they staged.
+    Every year a beat names needs an era that covers it, so a chapter set now that
+    remembers an earlier year imports both."""
+    beats = chapter.get("beats") if isinstance(chapter.get("beats"), list) else []
+    years = sorted({int(value) for beat in beats for value in _BEAT_YEAR.findall(str(beat))})
+    imported = {str(value).split("#", 1)[0] for value in chapter.get("imports", []) if isinstance(value, str)}
+    missing: dict[str, list[int]] = {}
+    for year in years:
+        covering = [era for era, (first, last) in spans.items() if first <= year <= last]
+        if not covering or imported & set(covering):
+            continue
+        # The narrowest era says the most about that year.
+        era = min(covering, key=lambda value: (spans[value][1] - spans[value][0], value))
+        missing.setdefault(era, []).append(year)
+    return [{"era": era, "years": years} for era, years in sorted(missing.items())]
+
+
+def _add_missing_era_imports(root: Path, proposal: dict[str, object]) -> list[str]:
+    """Give every chapter the eras its beats name, the way the repair drops unknown imports.
+
+    Which era covers a year is a lookup, not a design decision, so it is never a
+    reason to fail a round or to ask the designer again. The blocks added are the
+    ones the chapter already takes from its other era, or its summary and date."""
+    known = set(rebuild_indexes(root)["blocks"])
+    spans = _importable_era_spans(root, known)
+    added: list[str] = []
+    for chapter in proposal.get("chapters", []) if isinstance(proposal.get("chapters"), list) else []:
+        if not isinstance(chapter, dict):
+            continue
+        for row in _missing_eras(chapter, spans):
+            imports = [value for value in chapter.get("imports", []) if isinstance(value, str)]
+            suffixes = sorted({value.split("#", 1)[1] for value in imports if value.startswith("ERA-") and "#" in value}) or ["summary", "when"]
+            blocks = [f"{row['era']}#{suffix}" for suffix in suffixes if f"{row['era']}#{suffix}" in known]
+            blocks = blocks or sorted(value for value in known if value.startswith(f"{row['era']}#"))
+            chapter["imports"] = [*imports, *[value for value in blocks if value not in imports]]
+            added.append(f"{chapter.get('id')} {row['era']} ({', '.join(str(year) for year in row['years'])})")
+    if added:
+        print(f"[designer] gave chapters the era their beats name: {'; '.join(added)}", file=sys.stderr)
+    return added
+
+
 def validate_book_design(
     project: Path | str,
     book_id: str,
@@ -5866,6 +5957,8 @@ def validate_book_design(
     index = rebuild_indexes(root)
     known_blocks = set(index["blocks"])
     known_characters = {value.split("#", 1)[0] for value in known_blocks if value.startswith("CHR-")}
+    era_dates = _era_dates(root)
+    era_spans = _importable_era_spans(root, known_blocks)
     for chapter in chapters:
         imports = [str(value) for value in chapter.get("imports", []) if isinstance(value, str)]
         unknown = sorted(value for value in imports if value not in known_blocks)
@@ -5888,6 +5981,16 @@ def validate_book_design(
             findings.append({"code": "chapter.import-pov", "severity": "blocking", "chapter": chapter.get("id"), "missing": missing})
         if any(value.startswith("PLC-") for value in known_blocks) and not any(value.startswith("PLC-") for value in imports):
             findings.append({"code": "chapter.import-place", "severity": "blocking", "chapter": chapter.get("id")})
+        for row in _missing_eras(chapter, era_spans):
+            years = ", ".join(str(year) for year in row["years"])
+            findings.append({
+                "code": "chapter.import-era",
+                "severity": "blocking",
+                "chapter": chapter.get("id"),
+                "era": row["era"],
+                "years": row["years"],
+                "message": f"{chapter.get('id')} names {years} in its beats and imports no era that covers it; {row['era']} ({era_dates[row['era']]}) does",
+            })
     required, _ = _book_obligations(root, book_id)
     assigned: dict[str, list[str]] = {obligation_id: [] for obligation_id in required}
     for chapter in chapters:
@@ -7064,6 +7167,68 @@ def _auditor_question_hash() -> str:
         return ""
 
 
+def _audit_timeline(root: Path) -> dict[str, list[dict[str, object]]]:
+    """The universe's eras and events in the order they happen, compact.
+
+    A window used to read only the canon its chapters import, and chapters set in
+    one year imported the era of five years before: the timeline had a member join
+    a year before the chapters staged his first afternoon, and no pass could see
+    both. Every pass carries it now, whatever its chapters import."""
+    timeline = root / "universe" / "timeline"
+    eras_path, events_path = timeline / "eras.yaml", timeline / "events.yaml"
+    era_rows = [row for row in (_read_json(eras_path).get("eras", []) if eras_path.is_file() else []) if isinstance(row, dict) and row.get("id")]
+    event_rows = [row for row in (_read_json(events_path).get("events", []) if events_path.is_file() else []) if isinstance(row, dict) and row.get("id")]
+
+    def rank(row: dict[str, object], position: int) -> tuple[int, int]:
+        try:
+            return int(row.get("order") or 0), position
+        except (TypeError, ValueError):
+            return 0, position
+
+    era_rows = [row for _, row in sorted(enumerate(era_rows), key=lambda item: rank(item[1], item[0]))]
+    era_rank = {str(row["id"]): position for position, row in enumerate(era_rows)}
+    event_rows = [
+        row for _, row in sorted(
+            enumerate(event_rows),
+            key=lambda item: (era_rank.get(str(item[1].get("era")), len(era_rank)), *rank(item[1], item[0])),
+        )
+    ]
+    dates = _era_dates(root)
+    return {
+        "eras": [
+            {"id": str(row["id"]), "when": dates.get(str(row["id"]), ""), "summary": str(row.get("summary") or row.get("name") or "")}
+            for row in era_rows
+        ],
+        "events": [
+            {"id": str(row["id"]), "era": str(row.get("era") or ""), "summary": str(row.get("summary") or row.get("name") or row.get("invariant") or "")}
+            for row in event_rows
+        ],
+    }
+
+
+def _closed_chapter_ids(root: Path, book_id: str) -> set[str]:
+    """The chapters whose prose is promoted: recorded closed, or in the manuscript."""
+    book = root / "books" / book_id
+    state_path = book / "state.yaml"
+    closed = {str(value) for value in (_read_json(state_path).get("closed_chapters", []) if state_path.is_file() else [])}
+    closed.update(path.stem for path in (book / "manuscript" / "chapters").glob("CH-*.md"))
+    return closed
+
+
+def _audited_design(root: Path, book_id: str) -> str:
+    """What a book verdict judged: the design on disk and the timeline, as one hash.
+
+    A repair rewrote twenty-six contracts and its re-audit never landed, so the
+    stored verdict judged contracts no longer on disk, and the next design stage
+    would have repaired against it again. A verdict is reused only for the design
+    it read."""
+    try:
+        proposal = _book_proposal_from_artifacts(root, book_id)
+    except (BookForgeError, OSError, ValueError):
+        return ""
+    return _sha256_bytes(_json_bytes({"proposal": proposal, "timeline": _audit_timeline(root)}))
+
+
 def _design_audit_record(
     root: Path,
     task_id: str,
@@ -7081,6 +7246,16 @@ def _design_audit_record(
     # Every audit that failed took that path.
     if isinstance(scope.get("proposal"), dict):
         scope = {**scope, "proposal": _audit_proposal(scope["proposal"])}
+    book_id = str(scope["book"]) if scope.get("scope") == "book" and scope.get("book") else None
+    if book_id:
+        # Every pass copies the scope, so each one reads the timeline and knows which
+        # chapters are already written, whatever its own chapters import.
+        timeline = _audit_timeline(root)
+        if timeline["eras"] or timeline["events"]:
+            scope = {**scope, "timeline": timeline}
+        closed = sorted(_closed_chapter_ids(root, book_id))
+        if closed:
+            scope = {**scope, "closed_chapters": closed}
     chapters = [row for row in (scope.get("proposal") or {}).get("chapters", []) if isinstance(row, dict)]
     if len(chapters) > BOOK_AUDIT_SLICE_SIZE:
         claim, findings, results, envelope, unverifiable = _run_book_audit_chunked(root, task_id, scope, imports, runner)
@@ -7128,6 +7303,8 @@ def _design_audit_record(
         # conclusions rather than leaving them to be repaired against.
         "question": _auditor_question_hash(),
     }
+    if book_id:
+        record["design"] = _audited_design(root, book_id)
     _complete_model_task(root, task_id, claim, {output_path: _json_bytes(record)}, result, envelope)
     if record["state"] == "blocked":
         # The verdict is on disk, but the job is not done: a task left `succeeded`
@@ -7924,7 +8101,8 @@ def _book_design_base_capsule(
                         "imports": (
                             "the ids of the canon blocks this chapter depends on, taken from the context you were given: "
                             f"always {chapter_imports}, plus the POV character's #summary and #voice, plus every place the "
-                            "chapter is set in, plus the era it happens in. Whoever writes and whoever checks this chapter "
+                            "chapter is set in, plus the era of every year its beats name: a chapter set now that remembers "
+                            "an earlier year imports both eras. Whoever writes and whoever checks this chapter "
                             "sees only what you list here"
                         ),
                         "obligations": "identifiers taken from the task's obligations list and nothing else; empty when that list is empty. Your own setups go in plants and their payoffs in reveals",
@@ -7966,7 +8144,9 @@ def execute_book_design(project: Path | str, book_id: str, *, provider=None, cho
     design_task = next(task for task in plan["tasks"] if task["id"] == f"DESIGN-{book_id}")
     if design_task["state"] == "succeeded":
         proposal = _book_proposal_from_artifacts(root, book_id)
-        if _fill_missing_pov_voices(root, book_id, proposal, runner):
+        voices = _fill_missing_pov_voices(root, book_id, proposal, runner)
+        eras = _add_missing_era_imports(root, proposal)
+        if voices or eras:
             # The contracts are already on disk here, so the imports the fill just
             # added have to be written back before anything reads them again.
             _write_book_design_outputs(root, book_id, proposal)
@@ -7978,6 +8158,11 @@ def execute_book_design(project: Path | str, book_id: str, *, provider=None, cho
             # was recorded at all has no question and is stale by the same rule.
             print("[canon-auditor] the stored verdict was written under a different auditor; auditing again", file=sys.stderr)
             _reopen_task(root, f"AUDIT-{book_id}")
+            stored = {}
+        elif _blocking(stored) and stored.get("design") != _audited_design(root, book_id):
+            # Its findings name contracts that are no longer on disk: a repair round
+            # whose re-audit never landed left them standing over the repaired book.
+            print("[canon-auditor] the stored verdict judged a design that has changed since; auditing again", file=sys.stderr)
             stored = {}
         # A blocking verdict already on disk is the list to repair against. Auditing
         # first spends eleven calls to rediscover it, and the auditor does not name
@@ -8065,6 +8250,7 @@ def execute_book_design(project: Path | str, book_id: str, *, provider=None, cho
         # voice was never written cannot be imported by the book that needs it.
         # The hole is filled here, before the guard that now requires it.
         _fill_missing_pov_voices(root, book_id, proposal, runner)
+        _add_missing_era_imports(root, proposal)
         findings = validate_book_design(root, book_id, proposal)
         if any(row["severity"] == "blocking" for row in findings):
             _log_step(5, 7, "validate", "✗")
@@ -8127,12 +8313,20 @@ def _audit_proposal(proposal: dict[str, object]) -> dict[str, object]:
     they are the staging, and a contradiction between chapters lives in what each
     one plants, reveals and promises. An auditor that answers catches more than one
     that runs out of room.
+
+    A beat that names a year stays, as `dated_beats`: it is checked against the
+    timeline, and a date staged in a beat reached the page because no pass saw it.
     """
-    chapters = [
-        {key: value for key, value in chapter.items() if key not in AUDIT_CHAPTER_DROP}
-        for chapter in proposal.get("chapters", [])
-        if isinstance(chapter, dict)
-    ]
+    chapters = []
+    for chapter in proposal.get("chapters", []):
+        if not isinstance(chapter, dict):
+            continue
+        row = {key: value for key, value in chapter.items() if key not in AUDIT_CHAPTER_DROP}
+        beats = chapter.get("beats") if isinstance(chapter.get("beats"), list) else []
+        dated = [str(beat) for beat in beats if _BEAT_YEAR.search(str(beat))]
+        if dated:
+            row["dated_beats"] = dated
+        chapters.append(row)
     return {**proposal, "chapters": chapters}
 
 
@@ -8209,6 +8403,32 @@ def _repair_neighbourhood(proposal: dict[str, object], ids: list[str], findings:
     return _design_digest([row for row in chapters if str(row.get("id")) in wanted and str(row.get("id")) not in rewriting])
 
 
+def _repair_targets(
+    findings: list[dict[str, object]],
+    proposal: dict[str, object],
+    closed: set[str],
+) -> tuple[list[str], dict[str, str]]:
+    """The chapters a repair round rewrites, and the closed ones it must reopen.
+
+    A closed chapter's prose is on the page, so a contradiction between it and an
+    open chapter is resolved in the open one. A finding that names closed chapters
+    only has nowhere else to go: the latest of them is reopened, keyed to the
+    finding that needs it, and the earlier ones stand as the reader met them."""
+    orders = {str(row.get("id")): int(row.get("order") or 0) for row in proposal.get("chapters", []) if isinstance(row, dict)}
+    targets: set[str] = set()
+    reopen: dict[str, str] = {}
+    for finding in findings:
+        named = sorted({str(value) for value in finding.get("repair_scope", []) if str(value) in orders})
+        unwritten = [value for value in named if value not in closed]
+        if unwritten:
+            targets.update(unwritten)
+        elif named:
+            latest = max(named, key=lambda value: orders[value])
+            targets.add(latest)
+            reopen.setdefault(latest, str(finding.get("id")))
+    return sorted(targets), reopen
+
+
 def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports, runner):
     """Rewrite the chapters a blocking finding names, then audit again.
 
@@ -8227,13 +8447,12 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
         findings = _blocking(audit)
         if not findings:
             return proposal, audit
-        scope = sorted({str(row) for finding in findings for row in finding.get("repair_scope", []) if str(row).startswith("CH-")})
-        if not scope:
-            return proposal, audit
         chapters = {str(row["id"]): row for row in proposal.get("chapters", [])}
-        targets = [value for value in scope if value in chapters]
+        targets, reopen = _repair_targets(findings, proposal, _closed_chapter_ids(root, book_id))
         if not targets:
             return proposal, audit
+        # Written and staying written for this round: never asked for, never taken back.
+        closed = sorted(_closed_chapter_ids(root, book_id) - set(reopen))
         _log_step(7, 7, f"audit repair {round_number}/{MAX_DESIGN_REPAIR_ROUNDS} on {', '.join(targets)}", "→")
         round_dir = root / ".book-forge" / "repairs" / book_id / f"round-{round_number}"
         round_dir.mkdir(parents=True, exist_ok=True)
@@ -8253,13 +8472,18 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                 "rewrite_only": ids,
                 "decide": REPAIR_DECIDES,
             }
+            if closed:
+                repair_capsule["closed_chapters"] = closed
             if chunk.get("correction"):
                 repair_capsule["correction"] = chunk["correction"]
             capsule = {
                 **base_capsule,
                 "chunk": {"category": "repair", "part": slug},
                 "spine": spine,
-                "written_so_far": _repair_neighbourhood(proposal, ids, slice_findings),
+                "written_so_far": [
+                    {**row, "closed": True} if str(row.get("id")) in closed else row
+                    for row in _repair_neighbourhood(proposal, ids, slice_findings)
+                ],
                 "repair": repair_capsule,
                 "chapters_to_rewrite": [chapters[value] for value in ids],
             }
@@ -8282,6 +8506,11 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                 rows = {str(row["id"]): row for row in value.get("chapters", []) if isinstance(row, dict) and row.get("id")}
             except BookForgeError:
                 rows = {}
+            returned_closed = sorted(key for key in rows if key in closed)
+            if returned_closed:
+                for key in returned_closed:
+                    rows.pop(key)
+                print(f"[designer] repair {slug} returned closed {', '.join(returned_closed)}; kept as written", file=sys.stderr)
             if not rows:
                 halves = _halve_repair_slice(chunk)
                 if not halves:
@@ -8350,11 +8579,23 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             {"schema": 1, "book": book_id, "round": round_number, "advisors": advisors},
         )
         proposal = {**proposal, "chapters": [rewritten.get(str(row.get("id")), row) for row in proposal.get("chapters", [])]}
+        _add_missing_era_imports(root, proposal)
         blocking_findings = [row for row in validate_book_design(root, book_id, proposal) if row["severity"] == "blocking"]
         if blocking_findings:
             raise BookForgeError(f"Repaired design has blocking findings: {json.dumps(blocking_findings, sort_keys=True)}")
         _write_book_design_outputs(root, book_id, proposal)
         _record_decisions(root, f"books/{book_id}/design-decisions.json", round_number, {"decisions": round_decisions}, findings)
+        for chapter_id, finding_id in sorted(reopen.items()):
+            if chapter_id not in rewritten:
+                continue
+            # Its contract now says something its prose does not, so the prose goes and
+            # the chapter is drafted again from the repaired contract.
+            reset_book(root, book_id, scope="prose", chapter=chapter_id, confirm=True)
+            print(
+                f"[designer] repair round {round_number} reopened {chapter_id}: only its prose can answer "
+                f"{finding_id}, so it will be drafted again",
+                file=sys.stderr,
+            )
         # The proposal changed, so the audit that judged the old one is stale and the
         # task is genuinely due again — and what it was told is stale with it, or the
         # remembered verdict would answer a question the repair has just moved.
@@ -9177,6 +9418,9 @@ def draft_chapter(
         raise BookForgeError("Chapter contract identity mismatch")
     if contract.get("pivotal"):
         raise BookForgeError("Pivotal chapters must use the judge workflow")
+    _require_clean_design(root, book_id, provider)
+    # The design stage may have repaired this very contract.
+    contract = _read_json(contract_path)
     _ensure_draft_task(root, book_id, chapter_id)
     runner = provider or run_opencode_role
     last_error = ""
@@ -9913,6 +10157,62 @@ def _advance_needs_design(root: Path, book_id: str) -> bool:
     return _read_json(audit_path).get("state") != "design_clean"
 
 
+def _design_blocks_drafting(root: Path, book_id: str) -> bool:
+    """Whether the book has a design audit to wait for and it has not cleared the design.
+
+    Contracts written without the engine's design have no audit task and nothing
+    to wait for."""
+    tasks = {str(task["id"]) for task in _load_plan(root)["tasks"]}
+    return f"AUDIT-{book_id}" in tasks and _advance_needs_design(root, book_id)
+
+
+def _standing_findings(root: Path, book_id: str) -> str:
+    path = root / "books" / book_id / "design-audit.json"
+    rows = _blocking(_read_json(path)) if path.is_file() else []
+    return "; ".join(
+        f"{row.get('id')} ({', '.join(str(value) for value in row.get('repair_scope', [])) or 'no chapter'}): "
+        f"{str(row.get('issue', ''))[:160]}"
+        for row in rows
+    )
+
+
+def _require_clean_design(root: Path, book_id: str, provider=None) -> bool:
+    """Run the design stage before anything is drafted from a design the audit has not cleared.
+
+    `run --book` drafted, reviewed and promoted three chapters while the audit stood
+    blocked and its re-audit pending, because only `advance` asked whether the
+    design was clean. Every path that drafts for promotion asks here; a bake-off
+    promotes nothing and does not. What the stage cannot clear stops the command
+    with the findings that stand, and nothing is drafted. True when the stage ran
+    and cleared it."""
+    if not _design_blocks_drafting(root, book_id):
+        return False
+    standing = _standing_findings(root, book_id)
+    print(
+        f"[run] {book_id}: the design audit has not cleared the design"
+        + (f" ({standing.count('; ') + 1} blocking findings stand)" if standing else "")
+        + "; running the design stage before any chapter is drafted",
+        file=sys.stderr,
+    )
+    failure: BookForgeError | None = None
+    try:
+        execute_book_design(root, book_id, provider=provider)
+    except BookForgeError as exc:
+        # A limit, an unknown outcome or a context overflow says more than this would.
+        if type(exc) is not BookForgeError:
+            raise
+        failure = exc
+    if not _design_blocks_drafting(root, book_id):
+        return True
+    reason = str(failure or "")
+    # The audit's own refusal lists the findings as JSON; they are named below.
+    stopped = f" The design stage stopped: {reason[:400]}" if reason and not reason.startswith("Independent design audit found blocking issues") else ""
+    raise BookForgeError(
+        f"{book_id} is not drafted: its design audit has not cleared the design. "
+        f"Standing findings: {_standing_findings(root, book_id) or 'none recorded'}.{stopped}"
+    ) from failure
+
+
 def advance_book(
     project: Path | str,
     book_id: str,
@@ -10185,6 +10485,10 @@ def _run_next_step(
                 if _closed_style_pending(root, str(book["id"]), str(contract["id"])):
                     return recheck_style_closed_chapter(root, str(book["id"]), str(contract["id"]), contract, provider or run_opencode_role)
                 continue
+            if _require_clean_design(root, str(book["id"]), provider):
+                # The design stage may have repaired contracts and reopened a chapter
+                # before this one, so the book is read again from its first chapter.
+                return _run_next_step(root, book_id=book_id, task_id=task_id, provider=provider)
             if contract.get("pivotal") and not draft_path.exists():
                 return produce_pivotal_chapter(root, str(book["id"]), str(contract["id"]), provider=provider)
             if draft_path.exists():

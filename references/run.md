@@ -4,6 +4,7 @@ Use this route only for `run`.
 
 The helper selects the next unfinished chapter from stable chapter contracts.
 Before it starts, it reads the book's contracts; a contract without `want`, `obstacle` and `turn` (or a valid `chapter_kind` with an `exempt_reason`) stops the run and names the chapter and the missing fields until the contract is repaired.
+Nothing is drafted or reviewed from a design the audit has not cleared. While the book's `AUDIT-<book>` task has not succeeded with `design_clean`, `run`, `run --task DRAFT-…` and the chapter stage of `advance` first run the design stage (`design book`: re-audit, repair), then read the book again from its first chapter; when the stage cannot clear the design, the command stops and names each standing finding with its chapters. A stored blocking verdict is repaired against only while it judged the design now on disk. `bakeoff` promotes nothing and does not wait.
 For an ordinary chapter, the first unit drafts once and the next unit runs two
 independent reviews concurrently with the style reviewers, one reviser, and the
 sequence check, then promotes. A pivotal chapter runs two blind drafts, one
