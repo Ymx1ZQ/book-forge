@@ -27,6 +27,8 @@ A chapter imports an era for every four-digit year its beats name, so a chapter 
 
 Every book audit pass reads `timeline` (each era's id, `when` and summary, each event's id, era and summary, in order) and each chapter's `dated_beats`, the beats that name a year, whatever its chapters import. The audit and the repair are told which chapters are closed (`state.yaml` `closed_chapters` and the manuscript). A contradiction between a closed chapter and an open one is repaired in the open one; a closed contract is never rewritten by the designer, and changes only by the era import its beats require. A finding that names closed chapters only reopens the latest of them: its contract is rewritten, its prose is reset as `reset --chapter` would, and the run prints `repair round N reopened CH-…`.
 
+A blocking book-audit finding whose `repair_scope` names `ERA-` or `EVT-` rows is repaired in the same round, before the chapters: the designer is asked for those timeline rows alone (same ids, none added or removed), with the rest of the timeline and the closed chapters' contracts as facts that stand, so the timeline moves to match a closed chapter, and a closed chapter named beside a timeline row is not reopened. The answer is validated as a universe design, written to `universe/timeline/`, the rewritten eras' canon and `universe/design.json`, and its choices go to `universe/design-decisions.json`. The chapter repair and the re-audit then read the new timeline. The universe audit (`AUDIT-UNI-0001`) is due again, and the next `design universe` audits the rewritten timeline; `advance` and drafting wait only for the book's audit.
+
 ## Author brief is mandatory for books
 
 `design book` fails closed without `books/<book>/book-brief.json`. Create it

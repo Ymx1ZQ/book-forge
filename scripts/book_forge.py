@@ -7372,6 +7372,19 @@ def _auditor_question_hash() -> str:
         return ""
 
 
+TIMELINE_CATEGORIES = ("eras", "events")
+
+
+def _timeline_rows(root: Path) -> dict[str, list[dict[str, object]]]:
+    """The rows of `universe/timeline/eras.yaml` and `events.yaml`, as the book audit reads them."""
+    rows: dict[str, list[dict[str, object]]] = {}
+    for category in TIMELINE_CATEGORIES:
+        path = root / "universe" / "timeline" / f"{category}.yaml"
+        value = _read_json(path).get(category, []) if path.is_file() else []
+        rows[category] = [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+    return rows
+
+
 def _audit_timeline(root: Path) -> dict[str, list[dict[str, object]]]:
     """The universe's eras and events in the order they happen, compact.
 
@@ -7379,10 +7392,9 @@ def _audit_timeline(root: Path) -> dict[str, list[dict[str, object]]]:
     one year imported the era of five years before: the timeline had a member join
     a year before the chapters staged his first afternoon, and no pass could see
     both. Every pass carries it now, whatever its chapters import."""
-    timeline = root / "universe" / "timeline"
-    eras_path, events_path = timeline / "eras.yaml", timeline / "events.yaml"
-    era_rows = [row for row in (_read_json(eras_path).get("eras", []) if eras_path.is_file() else []) if isinstance(row, dict) and row.get("id")]
-    event_rows = [row for row in (_read_json(events_path).get("events", []) if events_path.is_file() else []) if isinstance(row, dict) and row.get("id")]
+    rows = _timeline_rows(root)
+    era_rows = [row for row in rows["eras"] if row.get("id")]
+    event_rows = [row for row in rows["events"] if row.get("id")]
 
     def rank(row: dict[str, object], position: int) -> tuple[int, int]:
         try:
@@ -7970,6 +7982,72 @@ def _record_decisions(root: Path, path: str, round_number: int, value: dict[str,
     _write_json(target, stored)
 
 
+def _ask_designer_for_rows(
+    root: Path,
+    proposal: dict[str, object],
+    capsule: dict[str, object],
+    scope: list[str],
+    round_dir: Path,
+    runner,
+    *,
+    label: str,
+    slug: str,
+    categories: tuple[str, ...] = UNIVERSE_REPAIR_CATEGORIES,
+    removable: bool = True,
+    tolerated: list[dict[str, object]] | None = None,
+) -> tuple[dict[str, object], dict[str, object], dict[str, object], dict[str, object]]:
+    """Ask the designer for the universe rows in `scope` and return the proposal with them in place.
+
+    Only rows of `categories` whose id is in `scope` are taken from the answer; a row it
+    adds is ignored, and `remove` is honoured only when `removable`. The result is checked
+    with `validate_universe_design`, and a refusal is sent back with the validator's words
+    until UNIVERSE_REPAIR_VALIDATION_ATTEMPTS answers have been refused. `tolerated` lists
+    blocking findings the proposal had before the repair, which the answer is not asked to
+    fix. Returns the proposal, the parsed answer, the raw answer and the envelope."""
+    tolerated = tolerated or []
+    validation_errors: list[object] = []
+    for attempt in range(UNIVERSE_REPAIR_VALIDATION_ATTEMPTS):
+        if validation_errors:
+            # The designer is told what the validator refused (a cast row over its
+            # word limit, say) and answers again, instead of the round being lost.
+            capsule["repair"] = {**capsule["repair"], "validation_errors": validation_errors}
+        envelope = build_envelope(
+            root, role="designer", task_capsule=capsule, imports=["UNI-0001#kernel"], state={}, tools=[], max_output_tokens=12288
+        )
+        _write_bytes_atomic(round_dir / f"envelope-{slug}.json", envelope["bytes"])
+        answer = runner("designer", envelope, round_dir)
+        _write_bytes_atomic(round_dir / f"raw-{slug}.txt", str(answer.get("text", "")).encode())
+        try:
+            value = _parse_chunked_contract(str(answer.get("text", "")), max_bytes=12288 * 4)
+        except BookForgeError as exc:
+            raise BookForgeError(f"{label} produced no usable answer: {exc}") from exc
+        removed = (
+            {str(v) for v in value.get("remove", []) if str(v) in scope}
+            if removable and isinstance(value.get("remove"), list) else set()
+        )
+        repaired = {
+            str(row["id"]): row
+            for category in categories
+            for row in value.get(category, []) if isinstance(row, dict) and str(row.get("id")) in scope
+        }
+        if not repaired and not removed:
+            raise BookForgeError(f"{label} named none of the rows it was asked to correct")
+        candidate = dict(proposal)
+        for category in categories:
+            candidate[category] = [
+                repaired.get(str(row.get("id")), row)
+                for row in proposal.get(category, []) if str(row.get("id")) not in removed
+            ]
+        blocking_findings = [
+            row for row in validate_universe_design(root, candidate)
+            if row["severity"] == "blocking" and row not in tolerated
+        ]
+        if not blocking_findings:
+            return candidate, value, answer, envelope
+        validation_errors = blocking_findings
+    raise BookForgeError(f"Repaired universe has blocking findings: {json.dumps(validation_errors, sort_keys=True)}")
+
+
 def _repair_blocked_universe(root, proposal, audit, runner):
     """Rewrite the canon rows a blocking finding names, then audit again.
 
@@ -8024,44 +8102,9 @@ def _repair_blocked_universe(root, proposal, audit, runner):
                 if isinstance(row, dict) and str(row.get("id")) in scope
             ],
         }
-        validation_errors: list[object] = []
-        for attempt in range(UNIVERSE_REPAIR_VALIDATION_ATTEMPTS):
-            if validation_errors:
-                # The designer is told what the validator refused (a cast row over its
-                # word limit, say) and answers again, instead of the round being lost.
-                capsule["repair"] = {**capsule["repair"], "validation_errors": validation_errors}
-            envelope = build_envelope(
-                root, role="designer", task_capsule=capsule, imports=["UNI-0001#kernel"], state={}, tools=[], max_output_tokens=12288
-            )
-            _write_bytes_atomic(round_dir / "envelope-repair.json", envelope["bytes"])
-            answer = runner("designer", envelope, round_dir)
-            _write_bytes_atomic(round_dir / "raw-repair.txt", str(answer.get("text", "")).encode())
-            try:
-                value = _parse_chunked_contract(str(answer.get("text", "")), max_bytes=12288 * 4)
-            except BookForgeError as exc:
-                raise BookForgeError(f"Universe repair produced no usable answer: {exc}") from exc
-            removed = {str(v) for v in value.get("remove", []) if str(v) in scope} if isinstance(value.get("remove"), list) else set()
-            repaired = {
-                str(row["id"]): row
-                for category in UNIVERSE_REPAIR_CATEGORIES
-                for row in value.get(category, []) if isinstance(row, dict) and str(row.get("id")) in scope
-            }
-            if not repaired and not removed:
-                raise BookForgeError("Universe repair named none of the rows it was asked to correct")
-            candidate = dict(proposal)
-            for category in UNIVERSE_REPAIR_CATEGORIES:
-                candidate[category] = [
-                    repaired.get(str(row.get("id")), row)
-                    for row in proposal.get(category, []) if str(row.get("id")) not in removed
-                ]
-            blocking_findings = [row for row in validate_universe_design(root, candidate) if row["severity"] == "blocking"]
-            if blocking_findings:
-                validation_errors = blocking_findings
-                if attempt + 1 == UNIVERSE_REPAIR_VALIDATION_ATTEMPTS:
-                    raise BookForgeError(f"Repaired universe has blocking findings: {json.dumps(blocking_findings, sort_keys=True)}")
-                continue
-            break
-        proposal = candidate
+        proposal, value, answer, envelope = _ask_designer_for_rows(
+            root, proposal, capsule, scope, round_dir, runner, label="Universe repair", slug="repair"
+        )
         _record_decisions(root, "universe/design-decisions.json", round_number, value, findings)
         for path, content in _universe_design_outputs(proposal).items():
             _write_bytes_atomic(root / path, content.encode() if isinstance(content, str) else content)
@@ -8619,26 +8662,127 @@ def _repair_targets(
     findings: list[dict[str, object]],
     proposal: dict[str, object],
     closed: set[str],
+    timeline: set[str] | frozenset[str] = frozenset(),
 ) -> tuple[list[str], dict[str, str]]:
     """The chapters a repair round rewrites, and the closed ones it must reopen.
 
     A closed chapter's prose is on the page, so a contradiction between it and an
     open chapter is resolved in the open one. A finding that names closed chapters
-    only has nowhere else to go: the latest of them is reopened, keyed to the
-    finding that needs it, and the earlier ones stand as the reader met them."""
+    and a timeline row in `timeline` is resolved in the timeline, which moves to
+    match the prose. A finding that names closed chapters only has nowhere else to
+    go: the latest of them is reopened, keyed to the finding that needs it, and the
+    earlier ones stand as the reader met them."""
     orders = {str(row.get("id")): int(row.get("order") or 0) for row in proposal.get("chapters", []) if isinstance(row, dict)}
     targets: set[str] = set()
     reopen: dict[str, str] = {}
     for finding in findings:
-        named = sorted({str(value) for value in finding.get("repair_scope", []) if str(value) in orders})
+        scope = {str(value) for value in finding.get("repair_scope", [])}
+        named = sorted(value for value in scope if value in orders)
         unwritten = [value for value in named if value not in closed]
         if unwritten:
             targets.update(unwritten)
-        elif named:
+        elif named and not scope & set(timeline):
             latest = max(named, key=lambda value: orders[value])
             targets.add(latest)
             reopen.setdefault(latest, str(finding.get("id")))
     return sorted(targets), reopen
+
+
+def _timeline_repair_scope(root: Path, findings: list[dict[str, object]]) -> list[str]:
+    """The `ERA-` and `EVT-` rows a book-audit round's findings name, among those the timeline holds."""
+    rows = _timeline_rows(root)
+    known = {str(row["id"]) for category in TIMELINE_CATEGORIES for row in rows[category] if row.get("id")}
+    return sorted({str(value) for finding in findings for value in finding.get("repair_scope", []) if str(value) in known})
+
+
+# What a closed chapter's contract tells the timeline repair: where it sits and what it stages.
+_TIMELINE_CLOSED_FIELDS = ("id", "order", "title", "pov", "beats", "plants", "reveals")
+
+
+def _repair_timeline_rows(root, book_id, round_number, round_dir, findings, scope, runner) -> dict[str, object]:
+    """Rewrite the eras and events a book-audit finding names, and nothing else.
+
+    Since the book audit reads the timeline (M109) it blocks on findings whose
+    `repair_scope` names only `EVT-` rows: every event assigned to the first era, two
+    events in the opposite order to a closed chapter. The chapter repair could not
+    reach those rows, so the design halted blocked after its last round. The designer
+    is asked for the named rows alone, with the same ids, none added and none removed,
+    and is given the rest of the timeline and the closed chapters' contracts as facts
+    that stand: a closed chapter's prose is on the page, so the timeline moves to match it.
+
+    The rows come from `universe/timeline/`, which is what the audit read, inside the
+    proposal of `universe/design.json`. Only the timeline files, the canon of the eras
+    the repair rewrote and `design.json` are written: canon the author edited after the
+    universe was designed stays as it is. A blocking universe finding the proposal had
+    before the repair does not refuse the answer. The universe audit judged the old
+    timeline, so it is due again; the book stage does not wait for it.
+
+    Returns the call's telemetry row."""
+    design_path = root / "universe" / "design.json"
+    design = _read_json(design_path) if design_path.is_file() else {}
+    proposal = {**{key: value for key, value in design.items() if key != "schema"}, **_timeline_rows(root)}
+    tolerated = [row for row in validate_universe_design(root, proposal) if row["severity"] == "blocking"]
+    chapters_dir = root / "books" / book_id / "chapters"
+    closed = []
+    for chapter_id in sorted(_closed_chapter_ids(root, book_id)):
+        path = chapters_dir / f"{chapter_id}.json"
+        if not path.is_file():
+            continue
+        contract = _read_json(path)
+        row = {key: contract[key] for key in _TIMELINE_CLOSED_FIELDS if key in contract}
+        row["eras"] = sorted({str(value).split("#", 1)[0] for value in contract.get("imports", []) if str(value).startswith("ERA-")})
+        closed.append(row)
+    capsule = {
+        "scope": "universe",
+        "chunk": {"category": "repair", "part": "timeline"},
+        "repair": {
+            "reason": f"the independent audit of {book_id} found blocking contradictions in the timeline",
+            "findings": [row for row in findings if {str(v) for v in row.get("repair_scope", [])} & set(scope)],
+            "rewrite_only": scope,
+            "decide": REPAIR_DECIDES,
+            "closed_chapters_stand": (
+                "closed_chapters are written and their prose is on the page; where the timeline and a closed "
+                "chapter disagree, change the timeline so that it agrees with the chapter"
+            ),
+            "answer": (
+                "one JSON object {\"eras\": [...], \"events\": [...]} holding the corrected rows with the SAME ids; "
+                "never add an id and never remove one; also list under \"decisions\" each choice you made ({finding, choice, rows})"
+            ),
+        },
+        "world": {
+            category: _brief_rows(
+                [row for row in proposal[category] if str(row.get("id")) not in scope],
+                ("id", "name", "when", "era", "order", "summary"),
+            )
+            for category in TIMELINE_CATEGORIES
+        },
+        "closed_chapters": closed,
+        "rows_to_rewrite": [
+            row for category in TIMELINE_CATEGORIES for row in proposal[category] if str(row.get("id")) in scope
+        ],
+    }
+    candidate, value, answer, envelope = _ask_designer_for_rows(
+        root, proposal, capsule, scope, round_dir, runner,
+        label="Timeline repair", slug="repair-timeline", categories=TIMELINE_CATEGORIES, removable=False, tolerated=tolerated,
+    )
+    # `_universe_design_outputs` needs every category; a project whose universe was not
+    # designed by the engine has only the timeline, and only the timeline is written.
+    outputs = _universe_design_outputs({"kernel": [], "places": [], "factions": [], "characters": [], "style": {}, **candidate})
+    written = [
+        "universe/timeline/eras.yaml",
+        "universe/timeline/events.yaml",
+        *(f"universe/canon/eras/{row_id}.md" for row_id in scope if row_id.startswith("ERA-")),
+    ]
+    if design_path.is_file():
+        written.append("universe/design.json")
+    for path in written:
+        content = outputs[path]
+        _write_bytes_atomic(root / path, content.encode() if isinstance(content, str) else content)
+    _record_decisions(root, "universe/design-decisions.json", round_number, value, findings)
+    rebuild_indexes(root)
+    _reopen_task(root, "AUDIT-UNI-0001")
+    print(f"[designer] repair round {round_number} rewrote timeline rows {', '.join(scope)}", file=sys.stderr)
+    return {"role": "designer", "slice": "timeline", **_chorus_telemetry(answer, envelope)}
 
 
 def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports, runner):
@@ -8654,26 +8798,36 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
     findings that name its chapters; a slice that comes back unusable is halved and
     asked again, and one that cannot be halved raises rather than returning as
     though the repair had nothing to do — which is how the empty answer was read.
+
+    A finding that names `ERA-` or `EVT-` rows has them rewritten first, in the same
+    round (`_repair_timeline_rows`), so the chapter repair and the re-audit read the
+    corrected timeline; a round whose findings name only timeline rows runs too. A
+    finding that names neither a chapter nor a timeline row is left for the caller.
     """
     for round_number in range(1, MAX_DESIGN_REPAIR_ROUNDS + 1):
         findings = _blocking(audit)
         if not findings:
             return proposal, audit
         chapters = {str(row["id"]): row for row in proposal.get("chapters", [])}
-        targets, reopen = _repair_targets(findings, proposal, _closed_chapter_ids(root, book_id))
-        if not targets:
+        timeline_scope = _timeline_repair_scope(root, findings)
+        targets, reopen = _repair_targets(findings, proposal, _closed_chapter_ids(root, book_id), set(timeline_scope))
+        if not targets and not timeline_scope:
             return proposal, audit
         # Written and staying written for this round: never asked for, never taken back.
         closed = sorted(_closed_chapter_ids(root, book_id) - set(reopen))
         # What the design wrote before this round is its own commit; the round is the next.
         _commit_step_so_far()
-        _log_step(7, 7, f"audit repair {round_number}/{MAX_DESIGN_REPAIR_ROUNDS} on {', '.join(targets)}", "→")
+        _log_step(7, 7, f"audit repair {round_number}/{MAX_DESIGN_REPAIR_ROUNDS} on {', '.join([*timeline_scope, *targets])}", "→")
         round_dir = root / ".book-forge" / "repairs" / book_id / f"round-{round_number}"
         round_dir.mkdir(parents=True, exist_ok=True)
         spine = {key: value for key, value in proposal.items() if key != "chapters"}
         rewritten: dict[str, object] = {}
         advisors: list[dict[str, object]] = []
         round_decisions: list[object] = []
+        if timeline_scope:
+            advisors.append(_repair_timeline_rows(root, book_id, round_number, round_dir, findings, timeline_scope, runner))
+        # The chapters are rewritten against the timeline as it now stands, as the audit reads it.
+        timeline = _audit_timeline(root)
         pending = _repair_slices(targets)
         while pending:
             chunk = pending.pop(0)
@@ -8701,6 +8855,8 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                 "repair": repair_capsule,
                 "chapters_to_rewrite": [chapters[value] for value in ids],
             }
+            if timeline["eras"] or timeline["events"]:
+                capsule["timeline"] = timeline
             repair_envelope = build_envelope(
                 root, role="designer", task_capsule=capsule, imports=imports, state={}, tools=[], max_output_tokens=12288
             )
@@ -8793,11 +8949,14 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             {"schema": 1, "book": book_id, "round": round_number, "advisors": advisors},
         )
         proposal = {**proposal, "chapters": [rewritten.get(str(row.get("id")), row) for row in proposal.get("chapters", [])]}
-        _add_missing_era_imports(root, proposal)
+        eras = _add_missing_era_imports(root, proposal)
         blocking_findings = [row for row in validate_book_design(root, book_id, proposal) if row["severity"] == "blocking"]
         if blocking_findings:
             raise BookForgeError(f"Repaired design has blocking findings: {json.dumps(blocking_findings, sort_keys=True)}")
-        proposal = _write_book_design_outputs(root, book_id, proposal, reopened=set(reopen))
+        if rewritten or eras:
+            # A round that rewrote only the timeline leaves the book's files as they are,
+            # unless a date it moved gives a chapter an era to import.
+            proposal = _write_book_design_outputs(root, book_id, proposal, reopened=set(reopen))
         _record_decisions(root, f"books/{book_id}/design-decisions.json", round_number, {"decisions": round_decisions}, findings)
         for chapter_id, finding_id in sorted(reopen.items()):
             if chapter_id not in rewritten:
@@ -8819,13 +8978,22 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             for row in proposal.get("chapters", [])
             if str(row.get("id")) in rewritten
         )
-        forgotten = _forget_task_calls(root, f"AUDIT-{book_id}", touching=touched)
-        if forgotten:
-            print(
-                f"[designer] repair round {round_number}: forgot {forgotten} audit passes that chapters "
-                f"{', '.join(str(order) for order in touched)} can reach",
-                file=sys.stderr,
-            )
+        if timeline_scope:
+            # Every pass carries the timeline, so no remembered pass was asked today's question.
+            forgotten = _forget_task_calls(root, f"AUDIT-{book_id}")
+            if forgotten:
+                print(
+                    f"[designer] repair round {round_number}: forgot {forgotten} audit passes, all of which read the timeline",
+                    file=sys.stderr,
+                )
+        else:
+            forgotten = _forget_task_calls(root, f"AUDIT-{book_id}", touching=touched)
+            if forgotten:
+                print(
+                    f"[designer] repair round {round_number}: forgot {forgotten} audit passes that chapters "
+                    f"{', '.join(str(order) for order in touched)} can reach",
+                    file=sys.stderr,
+                )
         audit = _design_audit_record(
             root,
             f"AUDIT-{book_id}",
