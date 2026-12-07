@@ -6930,3 +6930,10 @@ Seen 2026-12-07: a book audited clean before the audit read the timeline (M109) 
 
 - [x] Test first: a stored verdict whose `question` differs from `_auditor_question_hash()`, or that records none, makes `_advance_needs_design` true. `advance --until design` then runs the design stage, which audits again, and `run --book` runs it before drafting, as for a blocked verdict.
   Result: `_advance_needs_design` returns true for a `design_clean` verdict whose `question` is not `_auditor_question_hash()`, or that has none, so `advance --until design` dispatches the design stage and the drafting gate holds drafting until it has audited again. `tests/test_advance.py` (2 new tests); test fixtures that write a clean verdict by hand now record the current auditor; 1,436 tests pass.
+
+### M117 — The public repository names the author's own projects 📋
+
+Seen 2026-12-07: comments in `scripts/book_forge.py`, docstrings in 22 test modules and many devplan entries name the projects the engine was run on (one pilot book by title, another by its working name), about 340 occurrences. The repository is public and is installed by other people, so an incident is described by what happened, not by the project it happened in.
+
+- [ ] Replace each project name with a neutral description of the incident ("a design re-audit", "one pilot's runtime sync"), keeping the observed numbers. Test-fixture strings that use a common word as a chapter title stay when the word names no project.
+- [ ] A test fails when a tracked file holds a name from a deny-list kept outside the repository (`BOOK_FORGE_PRIVATE_NAMES`, a path to a file of names, skipped when unset), so a new incident note cannot bring a name back.
