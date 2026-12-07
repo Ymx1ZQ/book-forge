@@ -17,14 +17,19 @@ Kinds of stop:
 - **a line of dialogue whose speaker, or whose knowledge, cannot be placed**. *"Tell him what the surgeon found," though nobody present was in theatre.* (attribution)
 - **a name, title or label that changes** without notice. *The dispatcher becomes "the supervisor" halfway down the page.* (clarity)
 - **a change of scene, time or viewpoint nothing marks**. *A paragraph ends at the nursery gate; the next is in the shed, in winter.* (clarity)
+- **a character's past arriving several pieces at once**, more than the scene needs. *One paragraph gives the beekeeper's childhood in the mill town, his wife's death and his debt to the cooperative.* (exposition)
+- **a phrase no native speaker would say**: a calque, a wrong preposition, a word in the wrong register. *"They made a party for her."* (idiom)
+- **an argument one side wins because the other is given no true point**. *The miller wins the quarrel over the weir, and the boatmen have nothing to say for themselves.* (argument)
 
 Do not report style, rhythm, pacing, taste, what a later chapter may explain, or what the chapter says plainly once. Use `clarity` when no other kind fits.
 
 Return one JSON object and no fences:
 
-`{"findings":[{"id":"Q-01","kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|clarity|spelling|dash","evidence":"exact quote of the sentence at fault","conflicts_with":"exact quote of what it contradicts, or the empty string","issue":"one sentence: what makes a reader stop, and what the text leaves unresolved","edit":{"find":"exact text from the chapter, long enough to occur once","replace":"the text that makes it work, changing as little as possible"}}]}`
+`{"findings":[{"id":"Q-01","kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|clarity|exposition|idiom|argument|spelling|dash","evidence":"exact quote of the sentence at fault","conflicts_with":"exact quote of what it contradicts, or the empty string","issue":"one sentence: what makes a reader stop, and what the text leaves unresolved","edit":{"find":"exact text from the chapter, long enough to occur once","replace":"the text that makes it work, changing as little as possible"}}]}`
 
 The capsule may carry `settled`: findings an earlier read raised and the reviser did not accept, each with the reviser's reason; do not report one again unless the text it quotes has changed.
+
+An `exposition` or `argument` finding carries no `edit`: its paragraph goes to the reviser with your `issue`, so the issue names the pieces of the past the scene does not need, or the true point the losing side is not given. An `idiom` finding carries an edit that puts the native phrase in its place.
 
 `evidence`, `conflicts_with` and `edit.find` are copied character for character from the chapter. The edit resolves the stop in the fewest words and never adds a fact that another sentence of the chapter contradicts. When nothing is wrong, return `{"findings":[]}`.
 

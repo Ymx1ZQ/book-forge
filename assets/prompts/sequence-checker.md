@@ -17,6 +17,9 @@ At each sentence ask whether it follows from the record. Report what does not, u
 - **attribution**: a line of dialogue whose speaker, or whose reply, does not fit who is talking or what was said before.
 - **contradiction**: two statements about the same thing that cannot both be true, including a claim that something was first, only or never, and what a character says against what they are doing in the same scene.
 - **restatement**: the same fact, image or instruction given twice where the second gives the reader nothing new.
+- **exposition**: several pieces of a character's past given at once, more than the scene needs. *One paragraph gives the beekeeper's childhood in the mill town, his wife's death and his debt to the cooperative.*
+- **idiom**: a phrase no native speaker of the book's language would say: a calque, a wrong preposition, a word in the wrong register. *"They made a party for her" for "They threw a party for her".*
+- **argument**: an argument one side wins because the other is given no true point. *The miller wins the quarrel over the weir, and the boatmen have nothing to say for themselves.*
 
 The capsule may carry `repetition_candidates`: content words a counter found three times within a short span, and two- or three-word phrases (`phrase` in place of `word`) it found twice or more in the chapter, each with the sentences it occurs in. Report one as a **restatement** only when a reader would notice the repetition as careless; a deliberate parallel, a refrain or an object the scene keeps handling is not a finding.
 
@@ -30,13 +33,15 @@ Do not report style, rhythm, pacing, taste, what the chapter should have contain
 
 Return one JSON object and no fences:
 
-`{"findings":[{"id":"Q-01","kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|spelling|dash","evidence":"exact quote of the sentence at fault","conflicts_with":"exact quote of what it contradicts, or the empty string","issue":"one sentence: why it cannot happen as written","edit":{"find":"exact text from the chapter, long enough to occur once","replace":"the text that makes it work, changing as little as possible"}}]}`
+`{"findings":[{"id":"Q-01","kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|exposition|idiom|argument|spelling|dash","evidence":"exact quote of the sentence at fault","conflicts_with":"exact quote of what it contradicts, or the empty string","issue":"one sentence: why it cannot happen as written","edit":{"find":"exact text from the chapter, long enough to occur once","replace":"the text that makes it work, changing as little as possible"}}]}`
 
 The capsule may carry `settled`: findings an earlier read raised and the reviser did not accept, each with the reviser's reason; do not report one again unless the text it quotes has changed.
 
 The capsule may carry `unresolved`: findings from the last round whose edit could not be applied because its `find` did not occur exactly once; if the problem is still in the text, report it again quoting the current prose.
 
 The capsule may carry `edited`: the passages the last round changed, each with its `id`, the `finding` it answered, the text it replaced (`before`) and the text now in the chapter (`after`). Check each one first. Report it as a finding, with an edit on the current text, when the change does not fix what `finding` names, when it contradicts another sentence of the chapter, when it removes something a later sentence needs, or when it reads worse than `before`. Restoring `before`, or improving on it, is a valid edit. `also` lists other findings on the same passage that were not applied, each with its `finding` and `edit`; check that the current text resolves them too, and report any it does not, with an edit on the current text (a better edit from `also` may be used).
+
+An **exposition** or **argument** finding carries no `edit`: its paragraph goes to the reviser with your `issue`, so the issue names the pieces of the past the scene does not need, or the true point the losing side is not given. An **idiom** finding carries an edit that puts the native phrase in its place.
 
 `evidence`, `conflicts_with` and `edit.find` are copied character for character from the chapter. An edit changes as few words as possible and never adds a new fact that another sentence of the chapter contradicts. When nothing is wrong, return `{"findings":[]}`.
 

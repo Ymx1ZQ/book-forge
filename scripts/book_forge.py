@@ -10934,8 +10934,12 @@ def recheck_style_closed_chapter(
     promote_task(root, claim["attempt"], claim["fence"])
     _sequence_rejected_path(root, book_id, chapter_id).unlink(missing_ok=True)
     _note_written(_sequence_rejected_path(root, book_id, chapter_id))
-    calls = 4 + sum(len(row["calls"]) for row in sequence_record["rounds"])
-    return {"state": "style_revised", "book": book_id, "chapter": chapter_id, "calls": calls, "findings": len(style_findings), "receipt": receipt["attempt"]}
+    passages = _revise_sequence_notes(root, book_id, chapter_id, sequence_record, runner)
+    calls = 4 + sum(len(row["calls"]) for row in sequence_record["rounds"]) + int((passages or {}).get("calls") or 0)
+    return {
+        "state": "style_revised", "book": book_id, "chapter": chapter_id, "calls": calls, "findings": len(style_findings),
+        "receipt": receipt["attempt"], **({"passages": passages} if passages else {}),
+    }
 
 
 # The calls this review pass makes, as (key, role, task prefix, output).
@@ -12468,6 +12472,21 @@ SEQUENCE_LATER_READS: tuple[tuple[str, str, int], ...] = (("checker", SEQUENCE_P
 # The engine's invariant: never more than two subagents at once.
 SEQUENCE_READ_WORKERS = 2
 SEQUENCE_FINDING_FIELDS = ("id", "kind", "evidence", "issue", "edit")
+# The kinds no span edit can fix (M115): several pieces of a character's past packed
+# into one paragraph, and an argument that grants the other side no true point. They
+# carry no edit; once the chapter is promoted, each paragraph goes to the passage
+# reviser with this note, and the technical editor rules the rewrite as it rules an
+# editor's note.
+SEQUENCE_NOTE_KINDS = {
+    "exposition": (
+        "Several pieces of a character's past arrive in this paragraph at once: {issue} Keep the piece the scene "
+        "needs and take the others out of this paragraph, unless a beat of the contract asks for one here."
+    ),
+    "argument": (
+        "The argument grants the other side no true point: {issue} Give that side its strongest true point, and let "
+        "the side the scene favours concede what is true in it; the paragraph's dialogue may change for this."
+    ),
+}
 
 
 def _sequence_reads(number: int) -> tuple[tuple[str, str, int], ...]:
@@ -12512,9 +12531,10 @@ def _sequence_findings(
         if not isinstance(row, dict):
             set_aside.append({"position": position, "why": "the finding is not an object", "finding": row})
             continue
-        missing = [field for field in SEQUENCE_FINDING_FIELDS if field not in row]
+        noted = row.get("kind") in SEQUENCE_NOTE_KINDS
+        missing = [field for field in SEQUENCE_FINDING_FIELDS if field not in row and not (noted and field == "edit")]
         edit = row.get("edit")
-        if not missing and not (isinstance(edit, dict) and isinstance(edit.get("find"), str) and isinstance(edit.get("replace"), str)):
+        if not missing and not noted and not (isinstance(edit, dict) and isinstance(edit.get("find"), str) and isinstance(edit.get("replace"), str)):
             missing.append("edit.find and edit.replace")
         if missing:
             set_aside.append({"position": position, "id": row.get("id"), "why": f"missing {', '.join(missing)}", "finding": row})
@@ -12532,7 +12552,8 @@ def _sequence_findings(
             "evidence": str(row["evidence"]),
             "conflicts_with": str(row.get("conflicts_with") or ""),
             "issue": str(row["issue"]),
-            "edit": {"find": edit["find"], "replace": edit["replace"]},  # type: ignore[index]
+            # An edit beside a kind no edit can fix is never applied, so it is not kept.
+            **({} if noted else {"edit": {"find": edit["find"], "replace": edit["replace"]}}),  # type: ignore[index]
         })
     if rows and not usable:
         raise MalformedAnswer("sequence-checker answer has findings and none of them can be acted on")
@@ -12742,7 +12763,9 @@ def _sequence_check(
     nothing. A finding that quotes what a `settled` row quotes was put to the
     reviser, who did not accept it: it is set aside. An edit whose text overlaps one of
     the chapter's kept sentences (M114) is skipped, set aside and listed under the
-    round's `kept`. Each round after the first is
+    round's `kept`. An `exposition` or `argument` finding is never applied as an edit
+    (M115): it is listed under the round's `notes`, and the record's `notes` carry
+    them as passage notes on their paragraphs, for `_revise_sequence_notes`. Each round after the first is
     handed `edited`, the edits the round before applied with the text each replaced,
     and checks them first: an edit can invent a fact, leave its defect in place or
     remove what a later sentence needs, and a finding on it takes the same path as
@@ -12771,6 +12794,8 @@ def _sequence_check(
     unresolved: list[dict[str, object]] = []
     # The edits the round before applied, which the next round checks first.
     edited: list[dict[str, object]] = []
+    # The findings that go to the passage reviser, with the paragraph each was read in.
+    noted: list[dict[str, object]] = []
     for number in range(1, SEQUENCE_ROUNDS + 1):
         several = len(_sequence_reads(number)) > 1
         capsule: dict[str, object] = {
@@ -12810,11 +12835,20 @@ def _sequence_check(
         superseded: list[dict[str, str]] = []
         still: list[dict[str, object]] = []
         skipped: list[str] = []
+        noted_ids: list[str] = []
         # What each applied edit left, and the span each wrote, to tell which edit
         # already changed a passage a later finding of the round quotes.
         history: list[tuple[str, str]] = []
         written: list[tuple[str, int, int]] = []
         for finding in findings:
+            if finding["kind"] in SEQUENCE_NOTE_KINDS:
+                paragraph = _note_paragraph(start, str(finding["evidence"]))
+                if paragraph is None:
+                    set_aside.append({"id": finding["id"], "why": "its quote is not in one paragraph of the chapter as read", "finding": finding})
+                else:
+                    noted.append({**finding, "paragraph": paragraph})
+                    noted_ids.append(str(finding["id"]))
+                continue
             edit = finding["edit"]  # type: ignore[assignment]
             find, replace = str(edit["find"]), str(edit["replace"])  # type: ignore[index]
             if find.strip() and start.count(find) == 1:
@@ -12867,6 +12901,7 @@ def _sequence_check(
             "unresolved": [str(row["id"]) for row in still],
             "set_aside": set_aside,
             **({"kept": skipped} if skipped else {}),
+            **({"notes": noted_ids} if noted_ids else {}),
             "model": calls[0]["model"] if calls else None,
             "variant": calls[0]["variant"] if calls else None,
             "cost": round(sum(costs), 6) if costs else None,
@@ -12878,6 +12913,7 @@ def _sequence_check(
             f"[sequence-checker] {chapter_id} round {number}: {len(findings)} finding(s), "
             f"{len(applied)} applied, {len(still)} unresolved"
             + (f", {len(superseded)} superseded" if superseded else "")
+            + (f", {len(noted_ids)} for the reviser" if noted_ids else "")
             + (f", {len(set_aside)} set aside" if set_aside else ""),
             file=sys.stderr,
         )
@@ -12888,7 +12924,71 @@ def _sequence_check(
     record: dict[str, object] = {"schema": 1, "chapter": chapter_id, "after": parent_task, "check": check, "rounds": rounds, "open": unresolved}
     if settled_rows:
         record["settled"] = settled_rows
+    notes = _sequence_notes(noted, working)
+    if notes:
+        record["notes"] = notes
     return working, record
+
+
+def _note_paragraph(text: str, quote: str) -> int | None:
+    """The first body paragraph of `text` that holds `quote`, whitespace aside."""
+    parts = _split_paragraphs(text)
+    needle = _quoted(quote)
+    return next((number for number in _body_paragraphs(parts) if needle and needle in _quoted(parts[number - 1])), None)
+
+
+def _sequence_notes(findings: list[dict[str, object]], text: str) -> list[dict[str, object]]:
+    """The check's `exposition` and `argument` findings as passage notes, one per paragraph of `text` (M115).
+
+    A finding is placed by its quote in the text the check leaves, or in the paragraph
+    it was read in when a later edit changed the quoted words. A kind already noted on
+    a paragraph, as when both reads of round 1 report it, is not asked twice.
+    """
+    body = set(_body_paragraphs(_split_paragraphs(text)))
+    by_paragraph: dict[int, dict[str, object]] = {}
+    asked: set[tuple[int, str]] = set()
+    for finding in findings:
+        number = _note_paragraph(text, str(finding["evidence"])) or int(finding["paragraph"])  # type: ignore[arg-type]
+        kind = str(finding["kind"])
+        if number not in body or (number, kind) in asked:
+            continue
+        asked.add((number, kind))
+        issue = str(finding["issue"]).strip()
+        line = SEQUENCE_NOTE_KINDS[kind].format(issue=issue if issue.endswith((".", "!", "?")) else f"{issue}.")
+        if number in by_paragraph:
+            by_paragraph[number]["note"] = f"{by_paragraph[number]['note']} {line}"
+        else:
+            by_paragraph[number] = {"id": str(finding["id"]), "note": line, "paragraphs": [number]}
+    return [by_paragraph[number] for number in sorted(by_paragraph)]
+
+
+def _revise_sequence_notes(
+    root: Path, book_id: str, chapter_id: str, record: dict[str, object], runner,
+) -> dict[str, object] | None:
+    """Send a promoted chapter's `exposition` and `argument` findings to the passage reviser (M115).
+
+    A span edit cannot move a character's past or give the other side its point, so
+    each paragraph is rewritten as an editor's note rewrites it (`revise_passages`),
+    and ruled the same way. A revision that fails is reported and leaves the chapter
+    as the check left it. When the chapter is the last one closed, the tail the next
+    chapter is drafted from is taken again from the revised text.
+    """
+    notes = [row for row in record.get("notes") or [] if isinstance(row, dict)]
+    if not notes:
+        return None
+    try:
+        report = revise_passages(root, book_id, chapter_id, notes, runner, origin="sequence")
+    except BookForgeError as failed:
+        print(f"[reviser] {chapter_id}: the line read's notes were not revised: {str(failed)[:160]}", file=sys.stderr)
+        return {"state": "failed", "why": str(failed)[:300]}
+    state_path = root / "books" / book_id / "state.yaml"
+    state = _read_json(state_path)
+    closed = [str(item) for item in state.get("closed_chapters", [])]
+    if report["changed"] and closed and closed[-1] == chapter_id:
+        manuscript = root / "books" / book_id / "manuscript" / "chapters" / f"{chapter_id}.md"
+        state["previous_chapter_tail"] = manuscript.read_text(encoding="utf-8").rstrip()[-2000:]
+        _write_json(state_path, state)
+    return report
 
 
 def _sequence_settled(findings: list[dict[str, object]], dispositions: object) -> list[dict[str, object]]:
@@ -13209,8 +13309,13 @@ def review_and_close_chapter(
     machine_state["source_language"] = _read_json(root / "book-forge.yaml")["source_language"]
     _write_json(root / ".book-forge" / "state.json", machine_state)
     _ensure_artifact(root, *_source_chapter_artifact(root, book_id, chapter_id))
+    passages = _revise_sequence_notes(root, book_id, chapter_id, sequence_record, runner)
+    calls += int((passages or {}).get("calls") or 0)
     _auto_ledger(root, book_id, provider, f"closing {chapter_id}")
-    return {"state": "closed", "book": book_id, "chapter": chapter_id, "calls": calls, "receipts": receipts}
+    return {
+        "state": "closed", "book": book_id, "chapter": chapter_id, "calls": calls, "receipts": receipts,
+        **({"passages": passages} if passages else {}),
+    }
 
 
 def produce_pivotal_chapter(
@@ -18355,6 +18460,8 @@ def revise_passages(
         "state": "revised" if kept else "unchanged",
         "book": book_id,
         "chapter": chapter_id,
+        # The reviser, its one repair and the technical editor; translations report their own.
+        "calls": 1 + int(dashes is not None or held is not None) + int(bool(changes)),
         "changed": sorted(changed_numbers),
         "reverted": [{"n": change["n"], "why": change["why"]} for change in changes if not change["ok"]],
         "refused": refused,
@@ -18707,9 +18814,10 @@ def sequence_check_chapter(project: Path | str, book_id: str, chapter_id: str, *
     each edit journalled with its old and new text in
     `.book-forge/sequence-repairs.jsonl`, the source chapter adopted, its
     translations made stale. Each round is written and journalled before the next
-    is asked, so a failure in a later round keeps what the earlier ones applied. No
-    reviser follows on this path, so what stays open after the last round is
-    reported by name and the chapter keeps the edits made so far.
+    is asked, so a failure in a later round keeps what the earlier ones applied. Its
+    `exposition` and `argument` findings then go to the passage reviser as notes
+    (M115). No reviser follows for the others, so what stays open after the last
+    round is reported by name and the chapter keeps the edits made so far.
     """
     root = _project_root(project)
     runner = provider or run_opencode_role
@@ -18763,6 +18871,7 @@ def sequence_check_chapter(project: Path | str, book_id: str, chapter_id: str, *
         if not record["open"]:
             # What a failed revision left open is answered by this check.
             _sequence_passed(root, book_id, chapter_id, list(record.get("settled") or []))  # type: ignore[arg-type]
+        passages = _revise_sequence_notes(root, book_id, chapter_id, record, runner)
     open_findings = [
         {key: row.get(key) for key in ("id", "kind", "evidence", "issue", "why")}
         for row in record["open"]  # type: ignore[union-attr]
@@ -18774,7 +18883,7 @@ def sequence_check_chapter(project: Path | str, book_id: str, chapter_id: str, *
     skipped = [f"{row['round']}:{identifier}" for row in record["rounds"] for identifier in row.get("kept") or []]  # type: ignore[union-attr]
     return {
         "book": book_id, "chapter": chapter_id, "rounds": len(record["rounds"]),  # type: ignore[arg-type]
-        "applied": applied, "open": open_findings, "skipped": skipped, "stale": stale,
+        "applied": applied, "open": open_findings, "skipped": skipped, "stale": stale, "passages": passages,
     }
 
 

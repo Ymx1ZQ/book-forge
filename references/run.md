@@ -22,7 +22,10 @@ The reviser's chapter is read once more before it is promoted, by the
 sequence-checker (`openrouter/google/gemini-4-hydrogen` at `high` unless
 `roles.sequence-checker` names another pin). It reports what cannot happen as
 written: order of events, staging, timeline, plausibility, who knows what,
-dialogue attribution, contradictions, and restatements. Content words that a
+dialogue attribution, contradictions, restatements, a phrase no native speaker
+would say (`idiom`), a character's past given several pieces at once
+(`exposition`), and an argument whose losing side is given no true point
+(`argument`). Content words that a
 counter found three times within 80 words, and two- or three-word phrases found
 twice or more in the chapter, are handed to it as candidates; it reports one
 only when the repetition reads as careless. When the book's style directives
@@ -59,6 +62,20 @@ reports it again if the current text does not resolve it. Each round is recorded
 tail the next chapter is drafted from, carry the edited text. A clean chapter
 costs two calls, and a check at most four. The same check runs when a style re-revision of a closed chapter
 is promoted.
+
+An `exposition` or `argument` finding carries no edit, because no span edit
+gives a scene one piece of a past or the other side its point, and it never
+keeps a chapter open. It is placed in the paragraph that holds its quote; one
+whose quote is not in the chapter is set aside. Once the chapter is promoted,
+each such paragraph goes to the passage reviser with the finding as its note,
+one note per paragraph, each kind asked once, and the technical editor rules
+the rewrite as it rules a note given to `revise --note`: a paragraph it does
+not pass keeps the checked text. That costs at most three more calls: the
+reviser, one repair and the technical editor. The notes are recorded under `notes` in `sequence.json`
+and, with `origin: sequence`, in `books/<book>/feedback/<ch>.json`; when the
+chapter is the last one closed, the tail the next chapter is drafted from is
+taken from the revised text. `revise --sequence` sends them the same way. An
+`idiom` finding is a span edit like the others.
 
 A finding still open after the third round is not promoted. The findings go to
 `books/<book>/work/<ch>/sequence-rejected.json`, the revision fails without

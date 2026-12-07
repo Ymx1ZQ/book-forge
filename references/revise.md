@@ -3,7 +3,8 @@
 Two commands change a chapter that is already promoted without redrafting it.
 `revise --note` and `humanize` change whole paragraphs, and every paragraph they
 do not name stays byte-identical, in the source and in every translation.
-`revise --sequence` changes only the exact spans its edits name.
+`revise --sequence` changes the exact spans its edits name, and sends its
+`exposition` and `argument` findings through `revise` as notes.
 
 ```text
 book-forge revise --book <id> --chapter <ch> --note "<what to change>" [--anchor "<words of the passage>"]
@@ -69,9 +70,11 @@ promoted: up to three rounds, each edit applied only when its text occurs once
 in the chapter, changes something and stays small. The manuscript is edited in place, each
 edit is recorded with its old and new text in `.book-forge/sequence-repairs.jsonl`,
 and the chapter is adopted as its current version, which marks its translations
-stale. No reviser follows on this path: a finding still open after the last
-round is reported by id with its reason, and the chapter keeps the edits made
-so far. It takes the book's advance lock, so it does not run beside `advance`.
+stale. An `exposition` or `argument` finding carries no edit: its paragraph then
+goes to the passage reviser with the finding as its note (origin `sequence`),
+and the report's `passages` is that revision's report. No reviser follows for
+the other findings: one still open after the last round is reported by id with
+its reason, and the chapter keeps the edits made so far. It takes the book's advance lock, so it does not run beside `advance`.
 
 Report which edits were applied, which findings stayed open, and which
 translations are now stale.
