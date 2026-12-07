@@ -6970,3 +6970,18 @@ Seen 2026-12-07: `./install.sh --force` ran while a design audit was in progress
 - [x] The new copy, its `INSTALL-MANIFEST.json` included, is complete before it replaces the old one. Where `mv --exchange` is available the two directories are swapped in one rename and the old copy is deleted afterwards; elsewhere the old copy is renamed aside and the new one renamed in, so the gap is two renames, not a recursive delete. `tests/test_install.sh` reads a prompt in a loop while installing three times and fails on any missing read where the exchange is available.
 
 Result: `bash tests/test_install.sh` passes; with the previous installer the same test fails with `a prompt was missing 2 times during reinstall`.
+
+### M122 — `revise` reports a declined author's note as if the chapter were revised ✅
+
+Seen 2026-12-07: of six notes on a chapter, the reviser declined one, because carrying it out meant removing two paragraphs, and applied the other five. The command printed `"state": "revised"` with empty `refused` and `reverted`. The decline was recorded only in `feedback/<chapter>.json` and in the reviser's dispositions, so an author reading the command's answer took the note as applied.
+
+- [x] `revise` answers with `not_applied`: one row for each note that changed none of its paragraphs, holding the note's id, the start of its text and the reason: the technical editor's reason when the change was reverted, otherwise the reviser's own disposition. It prints one stderr line per such note. `tests/test_passages.py` covers a declined note and a reverted one.
+- [x] `references/revise.md` names `not_applied` and says a paragraph cannot be removed.
+
+Result: the four passage-revision test modules pass (`test_passages`, `test_author_notes_outrank`, `test_kept_sentences`, `test_dash_allowance`).
+
+### M123 — A passage note cannot remove a paragraph 📋
+
+The passage reviser may only rewrite the paragraphs a note names, one for one, so a line edit that merges two lines of dialogue or cuts an exchange has to be phrased as a rewrite of each paragraph. Removing a paragraph shifts the numbering every translation of the chapter is aligned on, which is why it is not allowed today.
+
+- [ ] A note may remove a paragraph it names: the reviser answers with an empty text for it, the engine drops it from the source and from every translation in the same promotion, and the translations stay aligned by paragraph. The reviser's prompt says when removal is the right edit.

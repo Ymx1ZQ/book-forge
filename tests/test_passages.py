@@ -181,6 +181,38 @@ class ReviseOnePassageTests(PassageFixture):
         self.assertEqual(feedback["notes"][0]["changed"], [3])
 
 
+class NotAppliedTests(PassageFixture):
+    """M122: a note that changed nothing is named in the command's answer."""
+
+    def test_a_declined_note_is_reported_with_the_revisers_reason(self):
+        reviser = {
+            "paragraphs": [{"n": 3, "text": P3_NEW}],
+            "dispositions": [
+                {"note": "N-1", "action": "repaired", "paragraphs": [3], "why": "dropped the negation"},
+                {"note": "N-2", "action": "declined", "paragraphs": [], "why": "it would remove a paragraph"},
+            ],
+        }
+        report = self.bf.revise_passages(
+            self.project, self.book, "CH-0001",
+            [{"note": "Drop the negation.", "paragraphs": [3]}, {"note": "Cut the barge paragraph.", "paragraphs": [4]}],
+            Provider(reviser=reviser),
+        )
+        self.assertEqual(report["state"], "revised")
+        self.assertEqual(report["not_applied"], [{"note": "N-2", "text": "Cut the barge paragraph.", "why": "it would remove a paragraph"}])
+
+    def test_a_reverted_change_is_reported_with_the_editors_reason(self):
+        report = self.bf.revise_passages(
+            self.project, self.book, "CH-0001", [{"note": "Drop the negation.", "paragraphs": [3]}], Provider(verdict=False),
+        )
+        self.assertEqual(report["not_applied"], [{"note": "N-1", "text": "Drop the negation.", "why": "a fact moved"}])
+
+    def test_every_applied_note_leaves_the_list_empty(self):
+        report = self.bf.revise_passages(
+            self.project, self.book, "CH-0001", [{"note": "Drop the negation.", "paragraphs": [3]}], Provider(),
+        )
+        self.assertEqual(report["not_applied"], [])
+
+
 class RevisePromptAndCliTests(PassageFixture):
     def test_a_cut_for_effect_keeps_the_facts_in_every_prompt(self):
         prompts = Path(__file__).parents[1] / "assets" / "prompts"

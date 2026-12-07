@@ -18874,6 +18874,10 @@ def revise_passages(
     feedback_rel = f"books/{book_id}/feedback/{chapter_id}.json"
     feedback = _read_json(root / feedback_rel) if (root / feedback_rel).is_file() else {"schema": 1, "chapter": chapter_id, "notes": []}
     changed_numbers = {int(change["n"]) for change in kept}
+    # A note that changed nothing is named in the answer with its reason (M122):
+    # "revised" alone read as every note applied when the reviser had declined one.
+    reasons = {str(row.get("note")): str(row.get("why") or "") for row in dispositions}
+    not_applied: list[dict[str, str]] = []
     for row in rows:
         touched = sorted(changed_numbers & set(row["paragraphs"])) if row["paragraphs"] else sorted(changed_numbers)
         feedback["notes"].append({
@@ -18881,6 +18885,11 @@ def revise_passages(
             "status": "applied" if touched else "not applied", "changed": touched,
             "revised": [new_parts[number - 1].strip() for number in touched],
         })
+        if not touched:
+            reverted = [str(change["why"]) for change in changes if not change["ok"] and int(change["n"]) in set(row["paragraphs"])]
+            why = (reverted[0] if reverted else reasons.get(str(row["id"]))) or "the reviser changed none of its paragraphs"
+            not_applied.append({"note": str(row["id"]), "text": str(row["note"])[:120], "why": why[:300]})
+            print(f"[reviser] {chapter_id}: note {row['id']} not applied: {why[:300]}", file=sys.stderr)
     receipt = _complete_model_task(
         root, task_id, claim,
         {source_rel: "\n\n".join(new_parts), record_rel: _json_bytes(record), feedback_rel: _json_bytes(feedback)},
@@ -18906,6 +18915,7 @@ def revise_passages(
         "changed": sorted(changed_numbers),
         "reverted": [{"n": change["n"], "why": change["why"]} for change in changes if not change["ok"]],
         "refused": refused,
+        "not_applied": not_applied,
         "locales": locales,
         "receipt": receipt["attempt"],
     }

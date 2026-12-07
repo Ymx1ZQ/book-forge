@@ -34,7 +34,14 @@ engine promotes has its spaced em dashes closed up (`word—word`).
 
 An anchor the chapter does not contain is refused before any call. The heading
 cannot change. A note that would change a beat of the chapter's contract is
-declined: contracts are not versioned yet.
+declined: contracts are not versioned yet. A paragraph cannot be removed, so a
+cut that spans paragraphs is phrased as a rewrite of each one.
+
+A note that changed none of its paragraphs is listed in `not_applied`, with
+the reason: the technical editor's when its change reverted, otherwise the
+reviser's own. Each one also prints a line on stderr. `state` is `revised`
+as soon as one note changed the chapter, so read `not_applied` before taking
+every note as done.
 
 ## Kept sentences
 
