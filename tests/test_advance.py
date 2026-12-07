@@ -461,8 +461,20 @@ class BlockedAuditStageTests(unittest.TestCase):
         self.assertTrue(self.bf._advance_needs_design(self.project, self.book))
 
     def test_a_clean_verdict_lets_the_stage_go(self):
-        self.audit.write_text(json.dumps({"schema": 1, "state": "design_clean", "findings": []}))
+        self.audit.write_text(json.dumps({"schema": 1, "state": "design_clean", "findings": [],
+                                          "question": self.bf._auditor_question_hash()}))
         self.assertFalse(self.bf._advance_needs_design(self.project, self.book))
+
+    def test_a_clean_verdict_from_an_earlier_auditor_keeps_the_stage_due(self):
+        """M116. A book audited clean before the audit read the timeline reported
+        `stages none · ready to write`, and the drafting gate would have let it draft."""
+        self.audit.write_text(json.dumps({"schema": 1, "state": "design_clean", "findings": [],
+                                          "question": "an-earlier-auditor"}))
+        self.assertTrue(self.bf._advance_needs_design(self.project, self.book))
+
+    def test_a_clean_verdict_that_names_no_auditor_keeps_the_stage_due(self):
+        self.audit.write_text(json.dumps({"schema": 1, "state": "design_clean", "findings": []}))
+        self.assertTrue(self.bf._advance_needs_design(self.project, self.book))
 
     def test_a_missing_verdict_keeps_the_stage_due(self):
         self.assertTrue(self.bf._advance_needs_design(self.project, self.book))

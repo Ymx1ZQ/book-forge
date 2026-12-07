@@ -10427,7 +10427,11 @@ def _advance_needs_design(root: Path, book_id: str) -> bool:
     audit_path = root / "books" / book_id / "design-audit.json"
     if not audit_path.is_file():
         return True
-    return _read_json(audit_path).get("state") != "design_clean"
+    # A clean verdict counts only when today's auditor wrote it. One written before
+    # the audit read the timeline reported "ready to write" for a design that
+    # `design book` would have audited again.
+    verdict = _read_json(audit_path)
+    return verdict.get("state") != "design_clean" or verdict.get("question") != _auditor_question_hash()
 
 
 def _design_blocks_drafting(root: Path, book_id: str) -> bool:

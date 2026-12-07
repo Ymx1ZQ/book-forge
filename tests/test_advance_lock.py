@@ -100,7 +100,8 @@ class AdvanceReceiptTests(unittest.TestCase):
         self._design(2)
         self.bf._write_json(
             self.root / "books" / self.book / "design-audit.json",
-            {"schema": 1, "state": "design_clean", "findings": [{"id": "F-0002", "severity": "warning", "issue": "A minor clash."}]},
+            {"schema": 1, "state": "design_clean", "findings": [{"id": "F-0002", "severity": "warning", "issue": "A minor clash."}],
+             "question": self.bf._auditor_question_hash()},
         )
         receipt = self.bf._advance_receipt(self.root, self.book)
         self.assertTrue(receipt["ready_to_write"])
@@ -127,7 +128,8 @@ class AdvanceReceiptTests(unittest.TestCase):
         self.bf._save_plan(self.root, plan)
         # An absent verdict is not a clean one, so readiness needs the record.
         self.bf._write_json(self.root / "books" / self.book / "design-audit.json",
-                            {"schema": 1, "state": "design_clean", "findings": []})
+                            {"schema": 1, "state": "design_clean", "findings": [],
+                             "question": self.bf._auditor_question_hash()})
 
         receipt = self.bf._advance_receipt(self.root, self.book)
 
@@ -281,7 +283,8 @@ class UnauditedDesignTests(unittest.TestCase):
 
     def audit_record(self, findings):
         self.bf._write_json(self.root / "books" / self.book / "design-audit.json",
-                            {"schema": 1, "state": "design_clean" if not findings else "blocked", "findings": findings})
+                            {"schema": 1, "state": "design_clean" if not findings else "blocked", "findings": findings,
+                             "question": self.bf._auditor_question_hash()})
 
     def test_contracts_on_disk_with_a_pending_audit_still_need_the_design_stage(self):
         self.assertTrue(self.bf._advance_needs_design(self.root, self.book))
