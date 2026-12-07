@@ -95,7 +95,7 @@ book-forge reset --book <id> [--scope <prose|design>] --yes
 book-forge audit [--book <id>|--relation <id>|--continuity <id>] [--max-jobs <n>]
 book-forge translate <add|next|run|status> <book> <locale> [--accept-flags]  # run|next refuse a chapter with open continuity flags on it or an earlier one
 book-forge export <book> --lang <tag> --format <epub|pdf|all>
-book-forge revise --book <id> --chapter <ch> (--note <text> [--anchor <words>] | --sequence)  # --sequence: order, staging, timeline and local repetition, read and edited on a promoted chapter
+book-forge revise --book <id> --chapter <ch> (--note <text> [--anchor <words>] | --notes <file> | --sequence) [--keep <file>]  # --sequence: order, staging, timeline and local repetition, read and edited on a promoted chapter; --keep: sentences every later revision keeps word for word
 book-forge humanize --book <id> [--chapter <ch>]
 ```
 

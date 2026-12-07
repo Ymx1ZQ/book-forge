@@ -8,6 +8,8 @@ do not name stays byte-identical, in the source and in every translation.
 ```text
 book-forge revise --book <id> --chapter <ch> --note "<what to change>" [--anchor "<words of the passage>"]
 book-forge revise --book <id> --chapter <ch> --notes <notes.json>   # [{"note": "...", "anchor": "..."}, ...]
+book-forge revise --book <id> --chapter <ch> --notes <notes.json>   # {"notes": [...], "keep": ["sentence", ...]}
+book-forge revise --book <id> --chapter <ch> --keep <keep.json>     # ["sentence", ...]; with or without notes
 book-forge revise --book <id> --chapter <ch> --sequence
 book-forge humanize --book <id> [--chapter <ch>]
 ```
@@ -32,6 +34,33 @@ engine promotes has its spaced em dashes closed up (`word—word`).
 An anchor the chapter does not contain is refused before any call. The heading
 cannot change. A note that would change a beat of the chapter's contract is
 declined: contracts are not versioned yet.
+
+## Kept sentences
+
+An editor can ask that some sentences of a chapter stay as written: a `keep`
+list in the notes file, or `--keep <file>` naming a JSON list of sentences, with
+or without notes. They are recorded once, in `books/<book>/feedback/<ch>.json`
+under `keep`, and every later revision of the chapter reads them there. A
+sentence is matched word for word, runs of whitespace counting as one space,
+and must stand inside one paragraph; one the chapter does not contain is
+refused before any call, with the sentence quoted, and nothing is recorded.
+
+- `revise --note` tells the reviser the kept sentences. A rewritten paragraph
+  that held one and no longer holds it is asked once to put it back, in the
+  same call that rewrites the dashes over the allowance; a paragraph still
+  without it reverts, and `reverted` quotes the sentence.
+- `revise --sequence` and the continuity repair skip an edit whose text
+  overlaps a kept sentence and report it: `skipped` in the sequence report,
+  a line on stderr for both. A skipped sequence edit does not keep the
+  chapter open; the continuity flag it answered stays open.
+- `humanize` skips a note whose quote overlaps a kept sentence and reports it
+  under `skipped`.
+- The style re-revision of a closed chapter tells the reviser the kept
+  sentences, and a revision that drops one is refused: the chapter keeps its
+  prose and the task blocks with the sentence quoted.
+
+A kept sentence the chapter no longer holds, after a reset or a hand edit, is
+named on stderr and no longer kept. Remove one from the file by hand.
 
 ## revise --sequence
 
@@ -74,7 +103,7 @@ read-back of the chapter in its language.
 - `books/<book>/reviews/<ch>/passages.json`: every revision, with notes,
   before and after of each paragraph, verdicts, refused answers, dispositions.
 - `books/<book>/feedback/<ch>.json`: each note with its status and the
-  paragraphs it changed.
+  paragraphs it changed, and `keep`, the kept sentences.
 
 Report to the user which paragraphs changed, which reverted and why, and the
 state of each translation.

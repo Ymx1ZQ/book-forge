@@ -10835,7 +10835,9 @@ def recheck_style_closed_chapter(
     runner,
 ) -> dict[str, object]:
     """Style-check a closed chapter (advisory). If findings surface, re-revise
-    the manuscript prose with the reviser; never re-opens state.yaml/reader-state."""
+    the manuscript prose with the reviser; never re-opens state.yaml/reader-state.
+    The reviser is told the chapter's kept sentences (M114), and a revision that
+    drops one is refused: the chapter keeps its prose."""
     ms_path = root / "books" / book_id / "manuscript" / "chapters" / f"{chapter_id}.md"
     if not ms_path.is_file():
         raise BookForgeError(f"No manuscript prose for closed chapter {chapter_id}")
@@ -10878,10 +10880,14 @@ def recheck_style_closed_chapter(
         )
     else:
         _declare_sequence_output(root, reviser_id, sequence_output)
+    keep = _kept_sentences(root, book_id, chapter_id, prose)
     envelope = build_envelope(
         root,
         role="reviser",
-        task_capsule={"book": book_id, "chapter": chapter_id, "contract": contract, "draft": prose, "findings": style_findings, "mode": "style-only"},
+        task_capsule={
+            "book": book_id, "chapter": chapter_id, "contract": contract, "draft": prose, "findings": style_findings,
+            "mode": "style-only", **({"keep": keep} if keep else {}),
+        },
         imports=list(contract.get("imports", [])),
         state={},
         tools=[],
@@ -10900,6 +10906,9 @@ def recheck_style_closed_chapter(
     try:
         value = _parse_contract_json(str(result["text"]))
         validated = _validate_revision(contract, value, style_findings, [], baseline_prose=prose)
+        lost = [sentence for sentence in keep if _quoted(sentence) not in _quoted(validated["prose_markdown"])]
+        if lost:
+            raise BookForgeError(f"The style revision of {chapter_id} drops a kept sentence: {_quoted_sentences(lost)}")
     except BookForgeError as exc:
         _set_attempt_failure(root, claim["attempt"], block=True, reason=str(exc))
         raise
@@ -12731,7 +12740,9 @@ def _sequence_check(
     same passage, and it is neither applied nor left open. An edit whose result fails the reviser's prose gate (`gate_contract`,
     measured as the reviser's prose was) is reverted and set aside, and blocks
     nothing. A finding that quotes what a `settled` row quotes was put to the
-    reviser, who did not accept it: it is set aside. Each round after the first is
+    reviser, who did not accept it: it is set aside. An edit whose text overlaps one of
+    the chapter's kept sentences (M114) is skipped, set aside and listed under the
+    round's `kept`. Each round after the first is
     handed `edited`, the edits the round before applied with the text each replaced,
     and checks them first: an edit can invent a fact, leave its defect in place or
     remove what a later sentence needs, and a finding on it takes the same path as
@@ -12755,6 +12766,7 @@ def _sequence_check(
     working = prose
     problem = _prose_gate_problem(gate, working)
     american = _asks_american_spelling(_project_config(root))
+    keep = _kept_sentences(root, book_id, chapter_id, prose)
     rounds: list[dict[str, object]] = []
     unresolved: list[dict[str, object]] = []
     # The edits the round before applied, which the next round checks first.
@@ -12797,6 +12809,7 @@ def _sequence_check(
         changed: list[dict[str, object]] = []
         superseded: list[dict[str, str]] = []
         still: list[dict[str, object]] = []
+        skipped: list[str] = []
         # What each applied edit left, and the span each wrote, to tell which edit
         # already changed a passage a later finding of the round quotes.
         history: list[tuple[str, str]] = []
@@ -12818,6 +12831,12 @@ def _sequence_check(
             why = _sequence_edit_refusal(working, edit, start=start)  # type: ignore[arg-type]
             if why is not None:
                 still.append({**finding, "why": why})
+                continue
+            held = _kept_overlap(working, find, keep)
+            if held is not None:
+                set_aside.append({"id": finding["id"], "why": f"the edit touches a kept sentence: \"{_quoted(held)}\"", "finding": finding})
+                skipped.append(str(finding["id"]))
+                print(f"[sequence-checker] {chapter_id}: {finding['id']} is skipped, its edit touches a kept sentence: \"{_quoted(held)[:80]}\"", file=sys.stderr)
                 continue
             at = working.find(find)
             candidate = working[:at] + replace + working[at + len(find):]
@@ -12847,6 +12866,7 @@ def _sequence_check(
             "superseded": superseded,
             "unresolved": [str(row["id"]) for row in still],
             "set_aside": set_aside,
+            **({"kept": skipped} if skipped else {}),
             "model": calls[0]["model"] if calls else None,
             "variant": calls[0]["variant"] if calls else None,
             "cost": round(sum(costs), 6) if costs else None,
@@ -17764,6 +17784,83 @@ def _ensure_open_task(root: Path, task_id: str, role: str, **kwargs) -> None:
         add_task(root, task_id, role, **kwargs)
 
 
+# Sentences an editor asked to keep as written (M114). They live beside the notes in
+# `feedback/<ch>.json`, under `keep`, and every revision of the chapter reads them
+# there. A sentence is matched word for word, runs of whitespace counting as one space.
+
+
+def _feedback_path(root: Path, book_id: str, chapter_id: str) -> Path:
+    return root / "books" / book_id / "feedback" / f"{chapter_id}.json"
+
+
+def _kept_sentences(root: Path, book_id: str, chapter_id: str, text: str | None = None) -> list[str]:
+    """The chapter's kept sentences; with `text`, only those it still holds.
+
+    One the chapter no longer holds (it was reset and drafted again, or edited by
+    hand) cannot be kept, and is named on stderr.
+    """
+    path = _feedback_path(root, book_id, chapter_id)
+    if not path.is_file():
+        return []
+    rows = [str(row).strip() for row in _read_json(path).get("keep") or [] if str(row).strip()]
+    if text is None:
+        return rows
+    held = [row for row in rows if any(_quoted(row) in _quoted(part) for part in _split_paragraphs(text))]
+    for row in rows:
+        if row not in held:
+            print(f"[reviser] {chapter_id}: a kept sentence is no longer in the chapter: \"{_quoted(row)[:120]}\"", file=sys.stderr)
+    return held
+
+
+def keep_sentences(project: Path | str, book_id: str, chapter_id: str, sentences: list[str]) -> dict[str, object]:
+    """Record sentences that every later revision of a promoted chapter keeps word for word.
+
+    Each must stand inside one paragraph of the chapter. One that does not is refused
+    with the sentence quoted, and nothing is recorded.
+    """
+    root = _project_root(project)
+    source = root / "books" / book_id / "manuscript" / "chapters" / f"{chapter_id}.md"
+    if not source.is_file():
+        raise BookForgeError(f"{chapter_id} has no promoted prose to keep sentences of")
+    rows = [str(row).strip() for row in sentences if str(row).strip()]
+    parts = _split_paragraphs(source.read_text(encoding="utf-8"))
+    missing = [row for row in rows if not any(_quoted(row) in _quoted(part) for part in parts)]
+    if missing:
+        raise BookForgeError(f"{chapter_id} does not contain {'these sentences' if len(missing) > 1 else 'this sentence'} to keep: {_quoted_sentences(missing)}")
+    path = _feedback_path(root, book_id, chapter_id)
+    feedback = _read_json(path) if path.is_file() else {"schema": 1, "chapter": chapter_id, "notes": []}
+    keep = [str(row) for row in feedback.get("keep") or []]
+    added = [row for row in rows if _quoted(row) not in {_quoted(item) for item in keep}]
+    if added:
+        feedback["keep"] = keep + added
+        _write_json(path, feedback)
+    return {"book": book_id, "chapter": chapter_id, "keep": keep + added, "added": added}
+
+
+def _kept_overlap(text: str, span: str, keep: list[str]) -> str | None:
+    """The kept sentence that `span`, where it stands in `text`, overlaps, or None."""
+    flat, needle = _quoted(text), _quoted(span)
+    if not needle:
+        return None
+    spans = [(match.start(), match.end()) for match in re.finditer(re.escape(needle), flat)]
+    for sentence in keep:
+        for match in re.finditer(re.escape(_quoted(sentence)), flat):
+            if any(lo < match.end() and match.start() < hi for lo, hi in spans):
+                return sentence
+    return None
+
+
+def _passage_keep_dropped(changes: list[dict[str, object]], keep: list[str]) -> dict[int, list[str]]:
+    """Each rewritten paragraph that held a kept sentence and no longer holds it, with those sentences."""
+    dropped: dict[int, list[str]] = {}
+    for change in changes:
+        before, after = _quoted(change["before"]), _quoted(change["after"])
+        lost = [sentence for sentence in keep if _quoted(sentence) in before and _quoted(sentence) not in after]
+        if lost:
+            dropped[int(change["n"])] = lost
+    return dropped
+
+
 def _resolve_passage_notes(
     notes: list[dict[str, object]], parts: list[str]
 ) -> tuple[list[dict[str, object]], list[int]]:
@@ -17875,46 +17972,61 @@ def _quoted_sentences(sentences: list[str]) -> str:
     return "; ".join(f'"{" ".join(sentence.split())}"' for sentence in sentences)
 
 
-def _repair_passage_dashes(
+def _repair_passages(
     root: Path, book_id: str, chapter_id: str, contract: dict[str, object],
-    parts: list[str], changes: list[dict[str, object]], runner,
-) -> dict[str, object] | None:
-    """Ask the reviser once to rewrite without the dash the sentences of its rewrite
-    that take the chapter past its dash allowance (M108), and take its answer into
-    `changes`. A note revision runs no sequence check, so this is the one place its
-    dashes are counted; a paragraph still over after it reverts in the caller.
+    parts: list[str], changes: list[dict[str, object]], keep: list[str], runner,
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    """Ask the reviser once to repair what its rewrite broke, and take its answer into
+    `changes`: the sentences that take the chapter past its dash allowance (M108), to
+    be rewritten without the dash, and the kept sentences it dropped (M114), to be put
+    back word for word. A note revision runs no sequence check, so this is the one
+    place either is counted; a paragraph still broken after it reverts in the caller.
+    Returns what was asked about the dashes and about the kept sentences, each None
+    when there was nothing to ask.
     """
     allowance, over = _passage_dashes_over(parts, changes)
-    if not over:
-        return None
+    dropped = _passage_keep_dropped(changes, keep)
+    if not over and not dropped:
+        return None, None
+    notes: list[dict[str, object]] = []
     sentences = [sentence for number in sorted(over) for sentence in over[number]]
+    if over:
+        notes.append({"id": "DASHES", "anchor": "", "paragraphs": sorted(over), "note": (
+            f"In narration these sentences of your rewrite take the chapter past its allowance of {allowance} "
+            f"em dash{'' if allowance == 1 else 'es'} (one per 1,000 words): {_quoted_sentences(sentences)}. "
+            "Rewrite only these sentences, without the dash; a comma, a colon, parentheses or a full stop does "
+            "the same work. Change no other word."
+        )})
+    lost = list(dict.fromkeys(sentence for number in sorted(dropped) for sentence in dropped[number]))
+    if dropped:
+        notes.append({"id": "KEEP", "anchor": "", "paragraphs": sorted(dropped), "note": (
+            f"The editor asked that these sentences stay as written, and your rewrite dropped or changed them: "
+            f"{_quoted_sentences(lost)}. Put each back word for word where it stood; the rest of your rewrite stays."
+        )})
+    wanted = sorted(set(over) | set(dropped))
     revised = list(parts)
     for change in changes:
         revised[int(change["n"]) - 1] = _replace_paragraph(parts[int(change["n"]) - 1], str(change["after"]))
-    note = (
-        f"In narration these sentences of your rewrite take the chapter past its allowance of {allowance} "
-        f"em dash{'' if allowance == 1 else 'es'} (one per 1,000 words): {_quoted_sentences(sentences)}. "
-        "Rewrite only these sentences, without the dash; a comma, a colon, parentheses or a full stop does "
-        "the same work. Change no other word."
-    )
     capsule = {
         "book": book_id, "chapter": chapter_id, "contract": contract, "paragraphs": _numbered(revised),
-        "notes": [{"id": "DASHES", "note": note, "anchor": "", "paragraphs": sorted(over)}], "allowed": sorted(over),
+        "notes": notes, "allowed": wanted, **({"keep": keep} if keep else {}),
     }
     try:
         value = _ask_for_paragraphs(
-            root, f"REVISE-PASSAGE-DASH-{book_id}-{chapter_id}", "reviser", "passage-reviser", capsule,
-            min(ROLE_BUDGETS["reviser"][1], 800 + PASSAGE_TOKENS_PER_PARAGRAPH * len(over)), runner,
+            root, f"REVISE-PASSAGE-REPAIR-{book_id}-{chapter_id}", "reviser", "passage-reviser", capsule,
+            min(ROLE_BUDGETS["reviser"][1], 800 + PASSAGE_TOKENS_PER_PARAGRAPH * len(wanted)), runner,
             chapter_order=int(contract.get("order", 0)),
         )
     except BookForgeError as exc:
-        print(f"[reviser] {chapter_id}: the dashes were not rewritten: {str(exc)[:160]}", file=sys.stderr)
+        print(f"[reviser] {chapter_id}: the repair was not answered: {str(exc)[:160]}", file=sys.stderr)
         value = {}
-    answers = _paragraph_answers(value, sorted(over))
+    answers = _paragraph_answers(value, wanted)
     for change in changes:
         if int(change["n"]) in answers:
             change["after"] = answers[int(change["n"])]
-    return {"allowance": allowance, "sentences": sentences, "rewritten": sorted(answers)}
+    dashes = {"allowance": allowance, "sentences": sentences, "rewritten": sorted(set(answers) & set(over))} if over else None
+    kept = {"sentences": lost, "rewritten": sorted(set(answers) & set(dropped))} if dropped else None
+    return dashes, kept
 
 
 def _check_passages(
@@ -18132,9 +18244,11 @@ def revise_passages(
     The reviser answers by paragraph number and the engine splices, so the rest
     of the chapter is byte-identical. The technical editor rules each rewritten
     paragraph and a paragraph it does not pass reverts. Sentences that take the
-    narration past its dash allowance go back to the reviser once, and a paragraph
-    still past it reverts (M108). Each translation of the
-    chapter then translates again only the paragraphs whose source changed.
+    narration past its dash allowance (M108), and the chapter's kept sentences a
+    rewrite dropped (M114), go back to the reviser once, in one call, and a
+    paragraph still past the allowance or still without its kept sentence reverts.
+    Each translation of the chapter then translates again only the paragraphs whose
+    source changed.
     """
     root = _project_root(project)
     runner = provider or run_opencode_role
@@ -18146,6 +18260,7 @@ def revise_passages(
     before_text = source_path.read_text(encoding="utf-8")
     parts = _split_paragraphs(before_text)
     rows, allowed = _resolve_passage_notes(notes, parts)
+    keep = _kept_sentences(root, book_id, chapter_id, before_text)
     order = int(contract.get("order", 0))
     task_id = f"REVISE-PASSAGE-{book_id}-{chapter_id}"
     _ensure_open_task(root, task_id, "reviser", priority=70, chapter_order=order)
@@ -18156,6 +18271,7 @@ def revise_passages(
         task_capsule={
             "book": book_id, "chapter": chapter_id, "contract": contract,
             "paragraphs": _numbered(parts), "notes": rows, "allowed": allowed,
+            **({"keep": keep} if keep else {}),
         },
         imports=[],
         state={},
@@ -18177,7 +18293,7 @@ def revise_passages(
         raise
     changes, refused = _passage_changes(answer, parts, allowed)
     # Before the technical editor, so that it rules on the text that would be kept.
-    dashes = _repair_passage_dashes(root, book_id, chapter_id, contract, parts, changes, runner) if changes else None
+    dashes, held = _repair_passages(root, book_id, chapter_id, contract, parts, changes, keep, runner) if changes else (None, None)
     verdicts = _check_passages(root, book_id, chapter_id, contract, rows, changes, runner) if changes else {}
     for change in changes:
         change["ok"], change["why"] = verdicts.get(int(change["n"]), (False, "no verdict"))
@@ -18188,6 +18304,12 @@ def revise_passages(
             change["why"] = (
                 f"adds an em dash past the chapter's allowance of {allowance}: {_quoted_sentences(over[int(change['n'])])}"
             )
+            print(f"[reviser] {chapter_id}: paragraph {change['n']} reverts, {change['why']}", file=sys.stderr)
+    dropped = _passage_keep_dropped([change for change in changes if change["ok"]], keep)
+    for change in changes:
+        if int(change["n"]) in dropped:
+            change["ok"] = False
+            change["why"] = f"drops a kept sentence: {_quoted_sentences(dropped[int(change['n'])])}"
             print(f"[reviser] {chapter_id}: paragraph {change['n']} reverts, {change['why']}", file=sys.stderr)
     kept = [change for change in changes if change["ok"]]
     new_parts = list(parts)
@@ -18200,6 +18322,7 @@ def revise_passages(
         "origin": origin, "attempt": claim["attempt"], "notes": rows,
         "changes": changes, "refused": refused, "dispositions": dispositions,
         **({"dashes": dashes} if dashes else {}),
+        **({"keep": held} if held else {}),
     })
     # The notes themselves, kept per chapter so that a later pass can read what
     # the author asked and what became of it.
@@ -18245,7 +18368,8 @@ def humanize_chapter(project: Path | str, book_id: str, chapter_id: str, provide
 
     The reader is the cold reader, which did not write the chapter, given the
     scanner's hits and the catalogue in its prompt. Its notes name one paragraph
-    each and go to `revise_passages`; a chapter with none is left as it is.
+    each and go to `revise_passages`; a chapter with none is left as it is. A note
+    whose quote overlaps a kept sentence (M114) is skipped and reported.
     """
     root = _project_root(project)
     runner = provider or run_opencode_role
@@ -18286,7 +18410,9 @@ def humanize_chapter(project: Path | str, book_id: str, chapter_id: str, provide
             except BookForgeError:
                 pass
         raise
+    keep = _kept_sentences(root, book_id, chapter_id, text)
     notes: list[dict[str, object]] = []
+    skipped: list[dict[str, object]] = []
     by_paragraph: dict[int, dict[str, object]] = {}
     for row in (value.get("notes") or [])[:HUMANIZE_MAX_NOTES]:
         if not isinstance(row, dict):
@@ -18302,28 +18428,56 @@ def humanize_chapter(project: Path | str, book_id: str, chapter_id: str, provide
             number = found[0] if found else 0
         if number not in body:
             continue
+        held = _kept_overlap(parts[number - 1], quote, keep) if quote else None
+        if held is not None:
+            skipped.append({"n": number, "quote": quote, "kept": held})
+            print(f"[cold-reader] {chapter_id}: the note on paragraph {number} is skipped, it would rewrite a kept sentence: \"{_quoted(held)[:80]}\"", file=sys.stderr)
+            continue
         line = f"Shape {row.get('shape', '?')}: {str(row.get('note') or '').strip()} (\"{quote}\")"
         if number in by_paragraph:
             by_paragraph[number]["note"] = f"{by_paragraph[number]['note']} {line}"
             continue
         by_paragraph[number] = {"id": f"H-{len(notes) + 1}", "note": line, "paragraphs": [number]}
         notes.append(by_paragraph[number])
+    reported = {"skipped": skipped} if skipped else {}
     if not notes:
-        return {"state": "clean", "book": book_id, "chapter": chapter_id, "notes": 0, "changed": []}
+        return {"state": "unchanged" if skipped else "clean", "book": book_id, "chapter": chapter_id, "notes": 0, "changed": [], **reported}
     report = revise_passages(root, book_id, chapter_id, notes, runner, origin="humanize")
-    return {**report, "notes": len(notes)}
+    return {**report, "notes": len(notes), **reported}
+
+
+def _notes_file(path: Path | str) -> tuple[list[dict[str, object]], list[str]]:
+    """A notes file: a JSON list of {note, anchor}, or an object with `notes` and `keep` (M114)."""
+    value = json.loads(Path(path).read_text(encoding="utf-8"))
+    notes, keep = (value.get("notes", []), value.get("keep", [])) if isinstance(value, dict) else (value, [])
+    if not isinstance(notes, list) or not all(isinstance(row, dict) for row in notes):
+        raise BookForgeError("--notes must name a JSON list of {note, anchor} objects, or an object with `notes` and `keep`")
+    if not isinstance(keep, list) or not all(isinstance(row, str) for row in keep):
+        raise BookForgeError("`keep` in the notes file must be a list of sentences")
+    return notes, keep
 
 
 def _cli_notes(args) -> list[dict[str, object]]:
-    """The notes of `revise`: one from --note/--anchor, or a list from --notes."""
+    """The notes of `revise`: one from --note/--anchor, a list from --notes, or none beside --keep."""
     if args.notes:
-        notes = json.loads(Path(args.notes).read_text(encoding="utf-8"))
-        if not isinstance(notes, list) or not all(isinstance(row, dict) for row in notes):
-            raise BookForgeError("--notes must name a JSON list of {note, anchor} objects")
-        return notes
-    if not args.note:
-        raise BookForgeError("revise needs --note or --notes")
-    return [{"note": args.note, **({"anchor": args.anchor} if args.anchor else {})}]
+        return _notes_file(args.notes)[0]
+    if args.note:
+        return [{"note": args.note, **({"anchor": args.anchor} if args.anchor else {})}]
+    if getattr(args, "keep", None):
+        return []
+    raise BookForgeError("revise needs --note, --notes or --keep")
+
+
+def _cli_keep(args) -> list[str]:
+    """The sentences `revise` records as kept: the notes file's `keep`, and the list --keep names."""
+    keep = list(_notes_file(args.notes)[1]) if args.notes else []
+    if getattr(args, "keep", None):
+        value = json.loads(Path(args.keep).read_text(encoding="utf-8"))
+        rows = value.get("keep") if isinstance(value, dict) else value
+        if not isinstance(rows, list) or not all(isinstance(row, str) for row in rows):
+            raise BookForgeError("--keep must name a JSON list of sentences")
+        keep.extend(rows)
+    return keep
 
 
 def humanize_book(project: Path | str, book_id: str, chapter_id: str | None = None, provider=None) -> dict[str, object]:
@@ -18472,7 +18626,8 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
     translated, so no translation has to be patched; a chapter that already has
     translations is adopted without `--keep-translations`, which marks them stale.
     Each edit is journalled with its old and new text. A flag whose answer is not
-    safe stays open, and the gate on `translate` is what stops the book.
+    safe, or touches a kept sentence (M114), stays open, and the gate on `translate`
+    is what stops the book.
     """
     manuscript = root / "books" / book_id / "manuscript" / "chapters"
     journal = root / ".book-forge" / "continuity-repairs.jsonl"
@@ -18502,6 +18657,14 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
             edits = _validated_edits(flag, texts, value)
             if edits is None:
                 print(f"[continuity-reviser] {flag['id']}: the answer named no edit that applies safely; the flag stays open", file=sys.stderr)
+                continue
+            held = next((
+                (edit["chapter"], sentence) for edit in edits
+                for sentence in [_kept_overlap(texts[edit["chapter"]], edit["old"], _kept_sentences(root, book_id, edit["chapter"]))]
+                if sentence is not None
+            ), None)
+            if held is not None:
+                print(f"[continuity-reviser] {flag['id']}: an edit touches a kept sentence of {held[0]}: \"{_quoted(held[1])[:80]}\"; the flag stays open", file=sys.stderr)
                 continue
             for edit in edits:
                 path = manuscript / f"{edit['chapter']}.md"
@@ -18608,9 +18771,10 @@ def sequence_check_chapter(project: Path | str, book_id: str, chapter_id: str, *
         print(f"[sequence-checker] {chapter_id}: {row['id']} stays open ({row['why']}): {row['issue']}", file=sys.stderr)
     if stale:
         print(f"[sequence-checker] translations now stale: {', '.join(stale)}", file=sys.stderr)
+    skipped = [f"{row['round']}:{identifier}" for row in record["rounds"] for identifier in row.get("kept") or []]  # type: ignore[union-attr]
     return {
         "book": book_id, "chapter": chapter_id, "rounds": len(record["rounds"]),  # type: ignore[arg-type]
-        "applied": applied, "open": open_findings, "stale": stale,
+        "applied": applied, "open": open_findings, "skipped": skipped, "stale": stale,
     }
 
 
@@ -18831,7 +18995,8 @@ def build_parser() -> argparse.ArgumentParser:
     revise.add_argument("--chapter", required=True)
     revise.add_argument("--note", help="What to change; or use --notes")
     revise.add_argument("--anchor", help="Words of the passage the note is about")
-    revise.add_argument("--notes", type=Path, help="JSON list of {note, anchor?} for several notes in one call")
+    revise.add_argument("--notes", type=Path, help="JSON list of {note, anchor?} for several notes in one call, or {\"notes\": [...], \"keep\": [sentences]}")
+    revise.add_argument("--keep", type=Path, help="JSON list of sentences every later revision of the chapter keeps word for word")
     revise.add_argument("--sequence", action="store_true", help="Read the chapter for order, staging, timeline and local repetition, and apply the checker's edits")
     humanize = commands.add_parser("humanize", help="Revise the passages of promoted chapters that read as generated prose")
     humanize.add_argument("--book", required=True)
@@ -19019,9 +19184,16 @@ def _run_command(args: argparse.Namespace) -> int:
         elif args.command == "revise" and args.sequence:
             if args.note or args.notes or args.anchor:
                 raise BookForgeError("revise --sequence takes no --note, --notes or --anchor")
+            if args.keep:
+                keep_sentences(args.project, args.book, args.chapter, _cli_keep(args))
             print(json.dumps(sequence_check_chapter(args.project, args.book, args.chapter), sort_keys=True))
         elif args.command == "revise":
-            print(json.dumps(revise_passages(args.project, args.book, args.chapter, _cli_notes(args)), sort_keys=True))
+            notes, keep = _cli_notes(args), _cli_keep(args)
+            # Recorded first, so a sentence the chapter lacks is refused before any call.
+            recorded = keep_sentences(args.project, args.book, args.chapter, keep) if keep else None
+            if not notes and recorded is None:
+                raise BookForgeError("revise needs a note or a sentence to keep")
+            print(json.dumps(revise_passages(args.project, args.book, args.chapter, notes) if notes else recorded, sort_keys=True))
         elif args.command == "humanize":
             print(json.dumps(humanize_book(args.project, args.book, args.chapter), sort_keys=True))
         elif args.command == "add-book":
