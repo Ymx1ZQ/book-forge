@@ -6937,3 +6937,9 @@ Seen 2026-12-07: comments in `scripts/book_forge.py`, docstrings in 22 test modu
 
 - [ ] Replace each project name with a neutral description of the incident ("a design re-audit", "one pilot's runtime sync"), keeping the observed numbers. Test-fixture strings that use a common word as a chapter title stay when the word names no project.
 - [ ] A test fails when a tracked file holds a name from a deny-list kept outside the repository (`BOOK_FORGE_PRIVATE_NAMES`, a path to a file of names, skipped when unset), so a new incident note cannot bring a name back.
+
+### M118 — A book-audit finding about the timeline has no repair path 🔄
+
+Seen 2026-12-07: a book audit that reads the timeline (M109) blocked on two findings whose `repair_scope` names only `EVT-` rows: every event assigned to the first era although their summaries run from the second era to the last, and two events in the opposite order to a closed chapter's prose. `_repair_targets` keeps only chapter ids, so the book repair rewrote two chapters, left the timeline as it was, and the design would halt blocked after its last round with nothing a rerun could change. `_repair_blocked_universe` already rewrites `eras` and `events` rows from findings, but only for universe-audit findings.
+
+- [~] Test first: a blocking book-audit finding whose `repair_scope` names `EVT-` or `ERA-` rows is repaired in the same round as the chapter findings. The designer is asked for those timeline rows alone (same ids, none added), with the rest of the timeline, the findings and the closed chapters' contracts as facts that stand. The answer is validated with `validate_universe_design`, written through `_universe_design_outputs`, recorded in `universe/design-decisions.json`, and the book audit runs again on the new timeline. A round with only timeline findings runs too. A finding naming a row that is neither a chapter nor a timeline row is left for the caller to halt on, as before.
