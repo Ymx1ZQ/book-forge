@@ -72,7 +72,12 @@ edit is recorded with its old and new text in `.book-forge/sequence-repairs.json
 and the chapter is adopted as its current version, which marks its translations
 stale. An `exposition` or `argument` finding carries no edit: its paragraph then
 goes to the passage reviser with the finding as its note (origin `sequence`),
-and the report's `passages` is that revision's report. No reviser follows for
+and the report's `passages` is that revision's report. A note on a paragraph an
+author's note revised is not sent: the author's note outranks the line read, so
+the note is listed under `passages.set_aside` with the author's note it yields to,
+and named on stderr. The paragraph is found by the text the author's note wrote
+(`revised` in the feedback file), so the link holds when the paragraphs are
+renumbered or a span edit changes a few of its words. No reviser follows for
 the other findings: one still open after the last round is reported by id with
 its reason, and the chapter keeps the edits made so far. It takes the book's advance lock, so it does not run beside `advance`.
 
@@ -105,8 +110,9 @@ read-back of the chapter in its language.
 
 - `books/<book>/reviews/<ch>/passages.json`: every revision, with notes,
   before and after of each paragraph, verdicts, refused answers, dispositions.
-- `books/<book>/feedback/<ch>.json`: each note with its status and the
-  paragraphs it changed, and `keep`, the kept sentences.
+- `books/<book>/feedback/<ch>.json`: each note with its origin (`author` for
+  `revise --note`), its status, the paragraphs it changed and their text as it
+  left them (`revised`), and `keep`, the kept sentences.
 
 Report to the user which paragraphs changed, which reverted and why, and the
 state of each translation.

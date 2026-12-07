@@ -74,7 +74,10 @@ not pass keeps the checked text. That costs at most three more calls: the
 reviser, one repair and the technical editor. The notes are recorded under `notes` in `sequence.json`
 and, with `origin: sequence`, in `books/<book>/feedback/<ch>.json`; when the
 chapter is the last one closed, the tail the next chapter is drafted from is
-taken from the revised text. `revise --sequence` sends them the same way. An
+taken from the revised text. `revise --sequence` sends them the same way. A note
+on a paragraph that an author's note (`revise --note`, origin `author`) revised is
+set aside instead, recorded under `set_aside` in `sequence.json` with the author's
+note, and named on stderr. An
 `idiom` finding is a span edit like the others.
 
 A finding still open after the third round is not promoted. The findings go to

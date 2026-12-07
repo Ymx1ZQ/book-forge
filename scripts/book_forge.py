@@ -1453,6 +1453,21 @@ def _note_written(path: Path | str) -> None:
             _STEP_FRAMES[-1]["paths"].add(os.path.abspath(path))  # type: ignore[union-attr]
 
 
+def _append_journal(path: Path, rows: list[dict[str, object]]) -> None:
+    """Append rows to a journal under the project, one JSON object a line, for the open step's commit.
+
+    The one append the engine makes (M120). `adopted.jsonl` and
+    `sequence-repairs.jsonl` were appended in place and never noted, so the step
+    that wrote them left them untracked."""
+    if not rows:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+    _note_written(path)
+
+
 def _git(root: Path, args: list[str], paths: list[str] | None = None) -> subprocess.CompletedProcess:
     """Run git in the project; `paths` go on standard input, NUL-separated."""
     return subprocess.run(
@@ -4182,8 +4197,7 @@ def adopt_artifact(project: Path | str, artifact_id: str, reason: str = "", keep
                 if registry["artifacts"][name].get("kind") == "translation-chapter":
                     carries.append({"at": row["at"], "source": artifact_id, "translation": name, "old_hash": old_hash, "new_hash": new_hash, "reason": reason, "changes": changes})
             _write_json(_carries_path(root), {"schema": 1, "carries": carries})
-        with journal.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row, sort_keys=True) + "\n")
+        _append_journal(journal, [row])
     stale = reconcile_artifacts(root)
     return {"artifact": artifact_id, "old_hash": old_hash, "new_hash": new_hash, "stale": stale}
 
@@ -9793,8 +9807,11 @@ def _set_attempt_failure(root: Path, attempt_id: str, *, block: bool, reason: st
             _write_json(run_path, run)
 
 
-def _release_claim(root: Path, attempt_id: str, *, note: str) -> None:
-    """Hand a claim back after the work under it was done.
+def _release_claim(
+    root: Path, attempt_id: str, *, note: str,
+    result: dict[str, object] | None, envelope: dict[str, object] | None,
+) -> None:
+    """Hand a claim back after the work under it was done, with the receipt of its call.
 
     A stage that runs several calls under one task id — the reviser over five
     slices, the reader over the same five, the critic over a chapter it then
@@ -9808,9 +9825,24 @@ def _release_claim(root: Path, attempt_id: str, *, note: str) -> None:
     The note goes in its own field. `failure` is what a later capsule may be
     handed as repair context, and `passage revised` is not something a model
     should ever be told went wrong with its last answer.
+
+    A call the provider answered was paid for, so its receipt is written here, in
+    the attempt's directory, as `record_execution` writes one for promoted work,
+    with the outcome `released` (M120). Without it `status` counted no tokens or
+    cost for these calls and reported each as `accepted_call_unattributed`: every
+    passage check, every ledger call, every locale read. `result` and `envelope`
+    are the call's answer and what it was asked; None for a claim no provider
+    answered, which has no receipt to write.
     """
     plan = _load_plan(root)
     attempt = _attempt(plan, attempt_id)
+    if attempt.get("provider_accepted") and result is not None and envelope is not None:
+        receipt = _attempt_dir(root, attempt) / "execution-receipt.json"
+        if not receipt.exists():
+            _write_json(receipt, {
+                "schema": 1, "attempt": attempt_id, "task": attempt["task"], "fence": attempt["fence"],
+                "outcome": "released", **_chorus_telemetry(result, envelope),
+            })
     attempt["state"] = "released"
     attempt["note"] = note
     task = next(row for row in plan["tasks"] if row["id"] == attempt["task"])
@@ -10079,7 +10111,7 @@ def rewrite_bakeoff(  # noqa: PLR0913 - a comparison names its book, chapter, lo
                             piece = passage
                         attempt_changed = answer.get("changed") or []
                         attempt_cost = float(result.get("cost") or 0.0)
-                        _release_claim(root, claim["attempt"], note="bake-off passage")
+                        _release_claim(root, claim["attempt"], note="bake-off passage", result=result, envelope=envelope)
                         pieces.append(piece)
                         changed.extend(attempt_changed)
                         cost += attempt_cost
@@ -11350,8 +11382,12 @@ def _chorus_telemetry(result: dict[str, object], envelope: dict[str, object]) ->
     `_provider_telemetry` indexes the provider's answer and is right to: a promoted
     task must account for itself. A chorus advisor is advisory, and the run already
     refuses to die on a malformed one — so it must not die on a missing telemetry
-    field either. Whatever the provider reported is recorded, the rest is None."""
+    field either. Whatever the provider reported is recorded, the rest is None. The
+    receipt of a released claim (M120) is written from it too."""
     telemetry = {key: result.get(key) for key in ("provider", "model", "variant", "session_id", "tokens", "cost", "latency_ms", "finish")}
+    for key in ("stepped_from", "fell_back_from"):
+        if result.get(key):
+            telemetry[key] = result[key]
     telemetry.update({"envelope_hash": envelope["hash"], "estimated_input_tokens": envelope["estimated_input_tokens"]})
     return telemetry
 
@@ -13259,6 +13295,97 @@ def _sequence_notes(findings: list[dict[str, object]], text: str) -> list[dict[s
     return [by_paragraph[number] for number in sorted(by_paragraph)]
 
 
+# How much of a paragraph an author's note wrote must still stand, word for word and
+# in order (difflib's ratio over the words), for the paragraph to be that note's. A
+# span edit of the line read changes a few words and keeps the link; an unrelated
+# paragraph shares a fraction of this.
+AUTHOR_PARAGRAPH_LIKENESS = 0.6
+
+
+def _author_notes(root: Path, book_id: str, chapter_id: str) -> list[tuple[dict[str, object], list[str]]]:
+    """The author's notes that revised the chapter, each with the paragraph texts it wrote.
+
+    The notes in the chapter's feedback file with origin `author` that changed a
+    paragraph. A note records the text it wrote under `revised`; one recorded before
+    that field existed takes it from its revision in `passages.json`, by attempt, and
+    one whose revision is not there either has none and is matched by its anchor."""
+    path = _feedback_path(root, book_id, chapter_id)
+    if not path.is_file():
+        return []
+    notes = [
+        row for row in _read_json(path).get("notes") or []
+        if isinstance(row, dict) and row.get("origin") == "author" and row.get("status") == "applied"
+    ]
+    revisions: dict[str, dict[str, object]] | None = None
+    found: list[tuple[dict[str, object], list[str]]] = []
+    for note in notes:
+        texts = [str(text) for text in note.get("revised") or [] if str(text).strip()]
+        if not texts:
+            if revisions is None:
+                passages = root / "books" / book_id / "reviews" / chapter_id / "passages.json"
+                rows = (_read_json(passages).get("revisions") or []) if passages.is_file() else []
+                revisions = {str(row.get("attempt")): row for row in rows if isinstance(row, dict)}
+            changed = {str(number) for number in note.get("changed") or []}
+            texts = [
+                str(change.get("after") or "") for change in (revisions.get(str(note.get("attempt"))) or {}).get("changes") or []
+                if isinstance(change, dict) and change.get("ok") and str(change.get("n")) in changed and str(change.get("after") or "").strip()
+            ]
+        found.append((note, texts))
+    return found
+
+
+def _author_note_on(paragraph: str, authored: list[tuple[dict[str, object], list[str]]]) -> dict[str, object] | None:
+    """The latest author's note that wrote `paragraph`, matched by its text, or None."""
+    words = _quoted(paragraph).split()
+    for note, texts in reversed(authored):
+        for text in texts:
+            wrote = _quoted(text).split()
+            if wrote == words or difflib.SequenceMatcher(a=wrote, b=words, autojunk=False).ratio() >= AUTHOR_PARAGRAPH_LIKENESS:
+                return note
+        anchor = _quoted(note.get("anchor"))
+        if not texts and anchor and anchor in _quoted(paragraph):
+            return note
+    return None
+
+
+def _outranked_by_author(
+    root: Path, book_id: str, chapter_id: str, notes: list[dict[str, object]],
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """The line read's passage notes to send, and those set aside because an author's note revised their paragraph.
+
+    An author's note asked that a childhood memory stay whole as its paragraph's
+    centre; an `exposition` note on the same paragraph then had the passage reviser
+    cut it. What the author decided for a paragraph outranks what the line read
+    asks of it, so a note on such a paragraph is not sent, and stderr names the
+    author's note. The paragraph is found by its text in the chapter as it stands,
+    since numbers shift with later edits."""
+    authored = _author_notes(root, book_id, chapter_id)
+    source = root / "books" / book_id / "manuscript" / "chapters" / f"{chapter_id}.md"
+    if not authored or not source.is_file():
+        return notes, []
+    parts = _split_paragraphs(source.read_text(encoding="utf-8"))
+    send: list[dict[str, object]] = []
+    set_aside: list[dict[str, object]] = []
+    for row in notes:
+        numbers = [int(number) for number in row.get("paragraphs") or [] if 1 <= int(number) <= len(parts)]
+        held = next(((number, note) for number in numbers for note in [_author_note_on(parts[number - 1], authored)] if note), None)
+        if held is None:
+            send.append(row)
+            continue
+        number, note = held
+        author = {key: note.get(key) for key in ("id", "attempt", "note")}
+        set_aside.append({
+            "id": row.get("id"), "paragraphs": numbers, "note": row.get("note"), "author_note": author,
+            "why": f"the author's note {author['id']} revised paragraph {number}, and an author's note outranks the line read",
+        })
+        print(
+            f"[reviser] {chapter_id}: the line read's note {row.get('id')} on paragraph {number} is set aside: "
+            f"the author's note {author['id']} revised that paragraph (\"{_quoted(author['note'])[:100]}\")",
+            file=sys.stderr,
+        )
+    return send, set_aside
+
+
 def _revise_sequence_notes(
     root: Path, book_id: str, chapter_id: str, record: dict[str, object], runner,
 ) -> dict[str, object] | None:
@@ -13269,15 +13396,29 @@ def _revise_sequence_notes(
     and ruled the same way. A revision that fails is reported and leaves the chapter
     as the check left it. When the chapter is the last one closed, the tail the next
     chapter is drafted from is taken again from the revised text.
+
+    A note on a paragraph an author's note revised is set aside (M120): it goes
+    under `set_aside` in the record, and in `sequence.json` when the record is the
+    one stored there, and in the returned report.
     """
     notes = [row for row in record.get("notes") or [] if isinstance(row, dict)]
     if not notes:
         return None
+    notes, set_aside = _outranked_by_author(root, book_id, chapter_id, notes)
+    if set_aside:
+        record["set_aside"] = set_aside
+        stored = root / "books" / book_id / "reviews" / chapter_id / "sequence.json"
+        if stored.is_file() and _read_json(stored).get("check") == record.get("check"):
+            _write_json(stored, record)
+    aside = {"set_aside": set_aside} if set_aside else {}
+    if not notes:
+        return {"state": "unchanged", "book": book_id, "chapter": chapter_id, "calls": 0, "changed": [], **aside}
     try:
         report = revise_passages(root, book_id, chapter_id, notes, runner, origin="sequence")
     except BookForgeError as failed:
         print(f"[reviser] {chapter_id}: the line read's notes were not revised: {str(failed)[:160]}", file=sys.stderr)
-        return {"state": "failed", "why": str(failed)[:300]}
+        return {"state": "failed", "why": str(failed)[:300], **aside}
+    report = {**report, **aside}
     state_path = root / "books" / book_id / "state.yaml"
     state = _read_json(state_path)
     closed = [str(item) for item in state.get("closed_chapters", [])]
@@ -15068,7 +15209,7 @@ def _read_one_slice(  # noqa: PLR0913 - one call over one run of paragraphs
                 f"[locale-reader] {chapter_id}: {len(findings)} stumble(s) a reader without the source hit",
                 file=sys.stderr,
             )
-        _release_claim(root, claim["attempt"], note="advisory pass complete")
+        _release_claim(root, claim["attempt"], note="advisory pass complete", result=result, envelope=envelope)
         return findings
     except Exception as unread:
         # Broad on purpose. This pass advises and nothing downstream needs it, so it
@@ -15349,7 +15490,7 @@ def _revision_moved_meaning(
             for row in rows
             if isinstance(row, dict) and str(row.get("after") or "").strip()
         ]
-        _release_claim(root, claim["attempt"], note="revision checked")
+        _release_claim(root, claim["attempt"], note="revision checked", result=result, envelope=envelope)
         return moved
     except Exception as unread:
         if claim is not None:
@@ -15425,7 +15566,7 @@ def _revise_one_slice(  # noqa: PLR0913 - one rewrite over one run of paragraphs
                     f"of {len(passage.split(chr(10) + chr(10)))}"
                 )
             rewrites = answer.get("changed") if isinstance(answer.get("changed"), list) else []
-            _release_claim(root, claim["attempt"], note="passage revised")
+            _release_claim(root, claim["attempt"], note="passage revised", result=result, envelope=envelope)
             return revised, [row for row in rewrites if isinstance(row, dict)], True
         except ProviderLimitReached:
             # Not this slice's failure and not survivable by asking again: every
@@ -16187,7 +16328,7 @@ def _repair_translation(
                 return None
             _wait_before_retry("translation-critic", f"{chapter_id} repair", attempt_number, exc, runner)
             continue
-        _release_claim(root, claim["attempt"], note="repair merged into the translation")
+        _release_claim(root, claim["attempt"], note="repair merged into the translation", result=result, envelope=envelope)
         return repaired
     return None
 
@@ -16355,7 +16496,7 @@ def _translate_one(
             continue
         if must_review and attempt_number == 1:
             previous_output = value
-            _release_claim(root, claim["attempt"], note="pivotal-review-requested")
+            _release_claim(root, claim["attempt"], note="pivotal-review-requested", result=result, envelope=envelope)
             continue
         if _translation_review_enabled(_read_json(root / "book-forge.yaml")):
             value, review = _read_revise_and_review(
@@ -18464,7 +18605,7 @@ def _check_passages(
         )
         mark_provider_accepted(root, claim["attempt"], str(result.get("session_id") or ""))
         value = _parse_contract_json(str(result["text"]))
-        _release_claim(root, claim["attempt"], note="passages ruled")
+        _release_claim(root, claim["attempt"], note="passages ruled", result=result, envelope=envelope)
     except BookForgeError as exc:
         if claim is not None:
             try:
@@ -18501,7 +18642,7 @@ def _ask_for_paragraphs(
         result = _ask_past_empty(runner, role, envelope, attempt_dir, *_role_ladder(root, role), asks=2, only_lower=True)
         mark_provider_accepted(root, claim["attempt"], str(result.get("session_id") or ""))
         value = _parse_contract_json(str(result["text"]))
-        _release_claim(root, claim["attempt"], note=f"{prompt_role} answered")
+        _release_claim(root, claim["attempt"], note=f"{prompt_role} answered", result=result, envelope=envelope)
         return value
     except BookForgeError as exc:
         if claim is not None:
@@ -18727,7 +18868,9 @@ def revise_passages(
         **({"keep": held} if held else {}),
     })
     # The notes themselves, kept per chapter so that a later pass can read what
-    # the author asked and what became of it.
+    # the author asked and what became of it. `revised` is the text of each changed
+    # paragraph as the note left it: paragraph numbers shift with later edits, and a
+    # line-read note on a paragraph an author's note wrote is set aside (M120).
     feedback_rel = f"books/{book_id}/feedback/{chapter_id}.json"
     feedback = _read_json(root / feedback_rel) if (root / feedback_rel).is_file() else {"schema": 1, "chapter": chapter_id, "notes": []}
     changed_numbers = {int(change["n"]) for change in kept}
@@ -18736,6 +18879,7 @@ def revise_passages(
         feedback["notes"].append({
             **row, "origin": origin, "scope": "chapter", "attempt": claim["attempt"],
             "status": "applied" if touched else "not applied", "changed": touched,
+            "revised": [new_parts[number - 1].strip() for number in touched],
         })
     receipt = _complete_model_task(
         root, task_id, claim,
@@ -18806,7 +18950,7 @@ def humanize_chapter(project: Path | str, book_id: str, chapter_id: str, provide
         result = _ask_past_empty(runner, "cold-reader", envelope, attempt_dir, *_role_ladder(root, "cold-reader"), asks=2, only_lower=True)
         mark_provider_accepted(root, claim["attempt"], str(result.get("session_id") or ""))
         value = _parse_contract_json(str(result["text"]))
-        _release_claim(root, claim["attempt"], note="humanize read")
+        _release_claim(root, claim["attempt"], note="humanize read", result=result, envelope=envelope)
     except BookForgeError as exc:
         if claim is not None:
             try:
@@ -18966,7 +19110,7 @@ def _ledger_call(root: Path, task_id: str, role: str, capsule: dict[str, object]
         result = _ask_past_empty(runner, role, envelope, attempt_dir, *_role_ladder(root, role), asks=2, only_lower=True)
         mark_provider_accepted(root, claim["attempt"], str(result.get("session_id") or ""))
         value = _parse_contract_json(str(result["text"]))
-        _release_claim(root, claim["attempt"], note="advisory pass complete")
+        _release_claim(root, claim["attempt"], note="advisory pass complete", result=result, envelope=envelope)
         return value
     except Exception as failed:
         if claim is not None:
@@ -19074,9 +19218,7 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
                 path = manuscript / f"{edit['chapter']}.md"
                 path.write_text(path.read_text(encoding="utf-8").replace(edit["old"], edit["new"], 1), encoding="utf-8")
                 _note_written(path)
-                journal.parent.mkdir(parents=True, exist_ok=True)
-                with journal.open("a", encoding="utf-8") as handle:
-                    handle.write(json.dumps({"flag": flag["id"], "book": book_id, **edit, "when": time.time()}, ensure_ascii=False, sort_keys=True) + "\n")
+                _append_journal(journal, [{"flag": flag["id"], "book": book_id, **edit, "when": time.time()}])
                 touched.add(edit["chapter"])
                 try:
                     outcome = adopt_artifact(root, f"SOURCE-{book_id}-{edit['chapter']}", reason=f"continuity repair {flag['id']}")
@@ -19133,21 +19275,21 @@ def sequence_check_chapter(project: Path | str, book_id: str, chapter_id: str, *
         if not row["applied"]:
             return
         _write_bytes_atomic(path, _house_dashes(root, _with_contract_heading(text, contract)).encode("utf-8"))
-        journal.parent.mkdir(parents=True, exist_ok=True)
-        with journal.open("a", encoding="utf-8") as handle:
-            for finding in row["findings"]:  # type: ignore[union-attr]
-                if finding["id"] not in row["applied"]:  # type: ignore[operator]
-                    continue
-                applied.append(f"{row['round']}:{finding['id']}")
-                handle.write(json.dumps({
-                    "book": book_id, "chapter": chapter_id, "round": row["round"], "finding": finding["id"],
-                    "kind": finding["kind"], "issue": finding["issue"],
-                    "old": finding["edit"]["find"], "new": finding["edit"]["replace"], "when": time.time(),
-                }, ensure_ascii=False, sort_keys=True) + "\n")
-                print(
-                    f"[sequence-checker] {chapter_id}: {finding['edit']['find'][:60]!r} -> {finding['edit']['replace'][:60]!r}",
-                    file=sys.stderr,
-                )
+        rows: list[dict[str, object]] = []
+        for finding in row["findings"]:  # type: ignore[union-attr]
+            if finding["id"] not in row["applied"]:  # type: ignore[operator]
+                continue
+            applied.append(f"{row['round']}:{finding['id']}")
+            rows.append({
+                "book": book_id, "chapter": chapter_id, "round": row["round"], "finding": finding["id"],
+                "kind": finding["kind"], "issue": finding["issue"],
+                "old": finding["edit"]["find"], "new": finding["edit"]["replace"], "when": time.time(),
+            })
+            print(
+                f"[sequence-checker] {chapter_id}: {finding['edit']['find'][:60]!r} -> {finding['edit']['replace'][:60]!r}",
+                file=sys.stderr,
+            )
+        _append_journal(journal, rows)
 
     with _advance_lock(root, book_id):
         before = path.read_text(encoding="utf-8")
