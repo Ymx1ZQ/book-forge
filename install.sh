@@ -147,11 +147,24 @@ done
 find "$STAGING" -type f -name '*.pyc' -delete
 find "$STAGING" -type d -name __pycache__ -prune -exec rm -rf -- {} +
 
+printf '{\n  "schema": 1,\n  "source_commit": "%s"\n}\n' "$SOURCE_COMMIT" >"$STAGING/INSTALL-MANIFEST.json"
+
+# A run that is reading the engine's prompts must find a complete copy at every
+# moment: the new copy is finished before it replaces the old one, and the old
+# one is deleted only once it is out of the way.
 if [ -d "$DEST" ]; then
-    rm -rf "$DEST"
+    if mv --exchange -T "$STAGING" "$DEST" 2>/dev/null; then
+        OLD="$STAGING"
+    else
+        OLD="$(mktemp -d "$(dirname "$DEST")/.book-forge-old-XXXXXX")"
+        rmdir "$OLD"
+        mv "$DEST" "$OLD"
+        mv "$STAGING" "$DEST"
+    fi
+    rm -rf "$OLD"
+else
+    mv "$STAGING" "$DEST"
 fi
-mv "$STAGING" "$DEST"
-printf '{\n  "schema": 1,\n  "source_commit": "%s"\n}\n' "$SOURCE_COMMIT" >"$DEST/INSTALL-MANIFEST.json"
 mkdir -p "$(dirname "$GLOBAL_AGENT")" "$(dirname "$GLOBAL_COMMAND")"
 install -m 0644 "$SRC_ROOT/assets/opencode/book-forge-orchestrator.md" "$GLOBAL_AGENT"
 install -m 0644 "$SRC_ROOT/assets/opencode/book-forge-command.md" "$GLOBAL_COMMAND"

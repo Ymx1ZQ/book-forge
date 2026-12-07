@@ -39,3 +39,28 @@ grep -q "DRIFT" "$TMP_ROOT/check.out"
 "$ROOT/install.sh" --check
 
 echo "install tests passed"
+
+# M121: a run reading a prompt while the engine is reinstalled always finds it.
+probe="$TMP_ROOT/probe"
+if mkdir -p "$probe/a" "$probe/b" && mv --exchange -T "$probe/a" "$probe/b" 2>/dev/null; then
+    missing="$TMP_ROOT/missing"
+    : >"$missing"
+    (
+        while [ ! -e "$TMP_ROOT/stop" ]; do
+            cat "$DEST/assets/prompts/canon-auditor.md" >/dev/null 2>&1 || echo miss >>"$missing"
+        done
+    ) &
+    reader=$!
+    for _ in 1 2 3; do
+        "$ROOT/install.sh" --force >/dev/null
+    done
+    touch "$TMP_ROOT/stop"
+    wait "$reader"
+    if [ -s "$missing" ]; then
+        echo "a prompt was missing $(wc -l <"$missing") times during reinstall" >&2
+        exit 1
+    fi
+fi
+"$ROOT/install.sh" --check
+test -z "$(find "$BOOK_FORGE_CONFIG_HOME/skills" -maxdepth 1 -name '.book-forge-*')"
+echo "test_install.sh: ok"
