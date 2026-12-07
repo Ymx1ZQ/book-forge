@@ -137,11 +137,11 @@ class Project(unittest.TestCase):
     def design(self, provider):
         return self.bf.execute_book_design(self.project, self.book, provider=provider, no_chorus=True, no_post_chorus=True)
 
-    def blocked_book(self):
-        """A design whose audit still blocks when its repair rounds are spent."""
+    def blocked_book(self, chapter="CH-0002"):
+        """A design whose audit still blocks on `chapter` when its repair rounds are spent."""
         with self.assertRaises(self.bf.BookForgeError):
             with contextlib.redirect_stderr(io.StringIO()):
-                self.design(Provider(self.bf, audits=[[finding("CH-0002")]] * 3))
+                self.design(Provider(self.bf, audits=[[finding(chapter)]] * 3))
         plan = self.bf._load_plan(self.project)
         self.assertEqual(next(t for t in plan["tasks"] if t["id"] == f"AUDIT-{self.book}")["state"], "pending")
 
@@ -172,19 +172,21 @@ class Project(unittest.TestCase):
 
 class DraftingWaitsForACleanDesignTests(Project):
     def test_run_does_not_draft_while_the_audit_blocks_and_names_what_stands(self):
-        self.blocked_book()
-        provider = Provider(self.bf, audits=[[finding("CH-0002")]] * 3)
+        # The finding names the chapter `run` would draft; one naming only later
+        # chapters does not hold it (M119, test_chapter_gate.py).
+        self.blocked_book("CH-0001")
+        provider = Provider(self.bf, audits=[[finding("CH-0001")]] * 3)
         with self.assertRaises(self.bf.BookForgeError) as caught:
             with contextlib.redirect_stderr(io.StringIO()):
                 self.bf.run_next(self.project, book_id=self.book, provider=provider)
         self.assertNotIn("writer", provider.calls)
         self.assertIn("designer", provider.calls, "the design stage ran before giving up")
         self.assertIn("F-0001", str(caught.exception))
-        self.assertIn("CH-0002", str(caught.exception))
+        self.assertIn("CH-0001", str(caught.exception))
         self.assertFalse((self.project / f"books/{self.book}/work/CH-0001/draft.md").exists())
 
     def test_run_drafts_once_the_design_stage_clears_the_audit(self):
-        self.blocked_book()
+        self.blocked_book("CH-0001")
         provider = Provider(self.bf, audits=[[]])
         with contextlib.redirect_stderr(io.StringIO()):
             result = self.bf.run_next(self.project, book_id=self.book, provider=provider)
@@ -194,8 +196,8 @@ class DraftingWaitsForACleanDesignTests(Project):
         self.assertEqual(record["state"], "design_clean")
 
     def test_draft_chapter_asks_the_same_question(self):
-        self.blocked_book()
-        provider = Provider(self.bf, audits=[[finding("CH-0002")]] * 3)
+        self.blocked_book("CH-0001")
+        provider = Provider(self.bf, audits=[[finding("CH-0001")]] * 3)
         with self.assertRaises(self.bf.BookForgeError):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.bf.draft_chapter(self.project, self.book, "CH-0001", provider=provider)

@@ -9859,7 +9859,7 @@ def draft_chapter(
         raise BookForgeError("Chapter contract identity mismatch")
     if contract.get("pivotal"):
         raise BookForgeError("Pivotal chapters must use the judge workflow")
-    _require_clean_design(root, book_id, provider)
+    _require_clean_design(root, book_id, chapter_id, provider)
     # The design stage may have repaired this very contract.
     contract = _read_json(contract_path)
     _ensure_draft_task(root, book_id, chapter_id)
@@ -10602,13 +10602,92 @@ def _advance_needs_design(root: Path, book_id: str) -> bool:
     return verdict.get("state") != "design_clean" or verdict.get("question") != _auditor_question_hash()
 
 
-def _design_blocks_drafting(root: Path, book_id: str) -> bool:
+def _design_blocks_drafting(root: Path, book_id: str, chapter_id: str | None = None) -> bool:
     """Whether the book has a design audit to wait for and it has not cleared the design.
 
     Contracts written without the engine's design have no audit task and nothing
-    to wait for."""
+    to wait for. Asked about one chapter, the answer is whether the audit holds that
+    chapter (`_drafting_holds`)."""
+    if chapter_id is not None:
+        return chapter_id in _drafting_holds(root, book_id)
     tasks = {str(task["id"]) for task in _load_plan(root)["tasks"]}
     return f"AUDIT-{book_id}" in tasks and _advance_needs_design(root, book_id)
+
+
+def _chapter_orders(root: Path, book_id: str) -> dict[str, int]:
+    """Each chapter's place in the book: its contract's `order`, or its outline row's when it has no contract."""
+    book = root / "books" / book_id
+    outline = book / "outline.yaml"
+    rows = list(_read_json(outline).get("chapters", [])) if outline.is_file() else []
+    rows += [_read_json(path) for path in sorted((book / "chapters").glob("CH-*.json"))]
+    orders: dict[str, int] = {}
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        try:
+            orders[str(row["id"])] = int(row.get("order") or 0)
+        except (TypeError, ValueError):
+            orders[str(row["id"])] = 0
+    return orders
+
+
+TIMELINE_ROW_PREFIXES = ("ERA-", "EVT-")
+
+
+def _drafting_holds(root: Path, book_id: str) -> dict[str, list[str]]:
+    """The chapters the design audit holds from drafting, each with the blocking findings that hold it.
+
+    A 36-chapter design still blocked after two repair rounds, each re-read of a window
+    raising findings in different chapters between 13 and 24, and chapters 2 and 3,
+    which no finding named, waited for a whole-book verdict that did not converge. A
+    closed chapter is never rewritten by a later repair (M113), so a chapter that comes
+    before every chapter a blocking finding names is drafted from a contract that stands.
+
+    A blocking finding holds the chapters from the earliest one its `repair_scope` names,
+    in the book's order, to the last. One that names an `ERA-` or `EVT-` row, or no
+    chapter of the book, holds every chapter. Every chapter is held, with no finding to
+    name, while there is no verdict to read this way: none, one from an earlier auditor
+    (M116), one that judged a design that has changed since, a clean one whose audit is
+    due again, or a design that has not finished. Ordered as the book reads."""
+    states = {str(task["id"]): str(task["state"]) for task in _load_plan(root)["tasks"]}
+    if f"AUDIT-{book_id}" not in states or not _advance_needs_design(root, book_id):
+        return {}
+    orders = dict(sorted(_chapter_orders(root, book_id).items(), key=lambda item: (item[1], item[0])))
+    path = root / "books" / book_id / "design-audit.json"
+    verdict = _read_json(path) if path.is_file() else {}
+    findings = _blocking(verdict)
+    if (
+        states.get(f"DESIGN-{book_id}") != "succeeded"
+        or verdict.get("state") != "blocked"
+        or not findings
+        or verdict.get("question") != _auditor_question_hash()
+        or verdict.get("design") != _audited_design(root, book_id)
+    ):
+        return {chapter: [] for chapter in orders}
+    first = min(orders.values(), default=0)
+    holds: dict[str, list[str]] = {}
+    for finding in findings:
+        scope = finding.get("repair_scope") or []
+        scope = [str(scope)] if isinstance(scope, str) else [str(value) for value in scope]
+        named = [orders[value] for value in scope if value in orders]
+        whole = not named or any(value.startswith(TIMELINE_ROW_PREFIXES) for value in scope)
+        start = first if whole else min(named)
+        for chapter in (chapter for chapter, order in orders.items() if order >= start):
+            held = holds.setdefault(chapter, [])
+            if str(finding.get("id")) not in held:
+                held.append(str(finding.get("id")))
+    return {chapter: holds[chapter] for chapter in orders if chapter in holds}
+
+
+def _held_summary(holds: dict[str, list[str]]) -> str:
+    """`3 chapters from CH-0004 (F-0001, F-0002)`, for a log line."""
+    if not holds:
+        return "no chapter"
+    ids = sorted({value for values in holds.values() for value in values})
+    return (
+        f"{len(holds)} chapter{'s' if len(holds) != 1 else ''} from {next(iter(holds))} "
+        f"({', '.join(ids) if ids else 'until the design is audited again'})"
+    )
 
 
 def _standing_findings(root: Path, book_id: str) -> str:
@@ -10621,22 +10700,32 @@ def _standing_findings(root: Path, book_id: str) -> str:
     )
 
 
-def _require_clean_design(root: Path, book_id: str, provider=None) -> bool:
-    """Run the design stage before anything is drafted from a design the audit has not cleared.
+class DesignHoldsChapter(BookForgeError):
+    """The design audit still holds a chapter after the design stage ran for it."""
+
+
+def _require_clean_design(root: Path, book_id: str, chapter_id: str, provider=None) -> bool:
+    """Run the design stage before a chapter is drafted from a design the audit holds it on.
 
     `run --book` drafted, reviewed and promoted three chapters while the audit stood
     blocked and its re-audit pending, because only `advance` asked whether the
     design was clean. Every path that drafts for promotion asks here; a bake-off
-    promotes nothing and does not. What the stage cannot clear stops the command
+    promotes nothing and does not. A chapter the audit does not hold
+    (`_drafting_holds`) is drafted at once, the design stage left for the first
+    chapter it holds. The stage repairs every blocking finding, not only those that
+    hold this chapter. What the stage leaves holding the chapter stops the command
     with the findings that stand, and nothing is drafted. True when the stage ran
-    and cleared it."""
-    if not _design_blocks_drafting(root, book_id):
+    and released the chapter."""
+    holds = _drafting_holds(root, book_id)
+    if chapter_id not in holds:
+        if holds:
+            print(f"[run] {book_id}: drafting {chapter_id}; the design audit holds {_held_summary(holds)}", file=sys.stderr)
         return False
     standing = _standing_findings(root, book_id)
     print(
-        f"[run] {book_id}: the design audit has not cleared the design"
+        f"[run] {book_id}: the design audit holds {chapter_id}"
         + (f" ({standing.count('; ') + 1} blocking findings stand)" if standing else "")
-        + "; running the design stage before any chapter is drafted",
+        + "; running the design stage before it is drafted",
         file=sys.stderr,
     )
     failure: BookForgeError | None = None
@@ -10647,13 +10736,15 @@ def _require_clean_design(root: Path, book_id: str, provider=None) -> bool:
         if type(exc) is not BookForgeError:
             raise
         failure = exc
-    if not _design_blocks_drafting(root, book_id):
+    holds = _drafting_holds(root, book_id)
+    if chapter_id not in holds:
         return True
     reason = str(failure or "")
     # The audit's own refusal lists the findings as JSON; they are named below.
     stopped = f" The design stage stopped: {reason[:400]}" if reason and not reason.startswith("Independent design audit found blocking issues") else ""
-    raise BookForgeError(
-        f"{book_id} is not drafted: its design audit has not cleared the design. "
+    held_by = f"held by {', '.join(holds[chapter_id])}" if holds[chapter_id] else "held until the design is audited again"
+    raise DesignHoldsChapter(
+        f"{book_id} {chapter_id} is not drafted: its design audit has not cleared it ({held_by}). "
         f"Standing findings: {_standing_findings(root, book_id) or 'none recorded'}.{stopped}"
     ) from failure
 
@@ -10698,6 +10789,7 @@ def advance_book(
         and nothing said about what to do next.
         """
         last = ""
+        failure: BookForgeError | None = None
         for attempt in range(MAX_STAGE_ATTEMPTS):
             guard()
             try:
@@ -10710,6 +10802,7 @@ def advance_book(
                 raise
             except BookForgeError as exc:
                 last = str(exc)
+                failure = exc
                 state = recover_before_dispatch(root)
                 _halt_if_a_person_is_needed(state, context=f"{name} failed: {last}")
                 # Recovery is not the licence to retry — a healthy run is. A failure
@@ -10727,12 +10820,20 @@ def advance_book(
         raise AdvanceHalted(
             f"{name} failed {MAX_STAGE_ATTEMPTS} times in a row: {last}. "
             "Read the attempt's raw output before spending another call."
-        )
+        ) from failure
 
     if "design" in wanted and _advance_needs_design(root, book_id):
-        _log_step(1, len(wanted), "design", "→")
-        stage("design", lambda: execute_book_design(root, book_id, provider=runner))
-        done["stages"].append("design")
+        # A design whose audit blocks only on later chapters goes to the chapters at
+        # once: the repair rounds are spent when the chapter stage reaches a chapter
+        # the audit holds. Contracts with no engine audit get the design stage as before.
+        upcoming = _next_chapter_to_draft(root, book_id) if "chapters" in wanted else None
+        holds = _drafting_holds(root, book_id) if upcoming else {}
+        if upcoming and holds and upcoming not in holds:
+            print(f"[advance] {book_id}: drafting from {upcoming} first; the design audit holds {_held_summary(holds)}", file=sys.stderr)
+        else:
+            _log_step(1, len(wanted), "design", "→")
+            stage("design", lambda: execute_book_design(root, book_id, provider=runner))
+            done["stages"].append("design")
 
     if "chapters" in wanted:
         for step in range(max_steps):
@@ -10740,6 +10841,12 @@ def advance_book(
                 stage("chapters", lambda: run_next(root, book_id=book_id, provider=runner))
             except AdvanceHalted as exc:
                 if "No ordinary chapter draft is ready" in str(exc):
+                    break
+                if isinstance(exc.__cause__, DesignHoldsChapter):
+                    # The design stage ran for this chapter and the audit still holds
+                    # it: the chapters before it are drafted and the receipt names
+                    # what is held and why.
+                    done["halted"] = str(exc.__cause__)
                     break
                 raise
             done["chapters"] = int(done["chapters"]) + 1
@@ -10749,6 +10856,9 @@ def advance_book(
         done["stages"].append("chapters")
 
     targets = list(locales or [])
+    if done["halted"]:
+        # A book with chapters held is not translated or exported.
+        wanted = [name for name in wanted if name in {"design", "chapters"}]
     if "translate" in wanted and targets:
         for locale in targets:
             _log_step(3, len(wanted), f"translate {locale}", "→")
@@ -10808,7 +10918,21 @@ def _advance_receipt(root: Path, book_id: str) -> dict[str, object]:
             {"id": row.get("id"), "issue": str(row.get("issue", ""))[:200], "chapters": row.get("repair_scope", [])}
             for row in blocking
         ]
+    closed = _closed_chapter_ids(root, book_id)
+    held = {chapter: ids for chapter, ids in _drafting_holds(root, book_id).items() if chapter not in closed}
+    if held:
+        receipt["held"] = held
     return receipt
+
+
+def _next_chapter_to_draft(root: Path, book_id: str) -> str | None:
+    """The chapter `run --book` would draft next: the first contract, as it reads them, with no prose on the page."""
+    book = root / "books" / book_id
+    for contract_path in sorted((book / "chapters").glob("CH-*.json")):
+        chapter_id = str(_read_json(contract_path).get("id") or contract_path.stem)
+        if not (book / "manuscript" / "chapters" / f"{chapter_id}.md").exists():
+            return chapter_id
+    return None
 
 
 def _log_receipt(done: dict[str, object]) -> None:
@@ -10820,7 +10944,8 @@ def _log_receipt(done: dict[str, object]) -> None:
         f"manuscript {ready.get('manuscript_chapters', 0)} · "
         f"cost ${ready.get('cost', 0)} · "
         f"{'ready to write' if ready.get('ready_to_write') else 'NOT ready to write'}"
-        + (f" — design audit blocking on {', '.join(str(row['id']) for row in ready.get('blocked_by', []))}" if ready.get("blocked_by") else ""),
+        + (f" — design audit blocking on {', '.join(str(row['id']) for row in ready.get('blocked_by', []))}" if ready.get("blocked_by") else "")
+        + (f" — holds {_held_summary(ready['held'])}" if ready.get("held") else ""),
         file=sys.stderr,
     )
 
@@ -10931,7 +11056,7 @@ def _run_next_step(
                 if _closed_style_pending(root, str(book["id"]), str(contract["id"])):
                     return recheck_style_closed_chapter(root, str(book["id"]), str(contract["id"]), contract, provider or run_opencode_role)
                 continue
-            if _require_clean_design(root, str(book["id"]), provider):
+            if _require_clean_design(root, str(book["id"]), str(contract["id"]), provider):
                 # The design stage may have repaired contracts and reopened a chapter
                 # before this one, so the book is read again from its first chapter.
                 return _run_next_step(root, book_id=book_id, task_id=task_id, provider=provider)

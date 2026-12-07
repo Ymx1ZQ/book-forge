@@ -4,7 +4,7 @@ Use this route only for `run`.
 
 The helper selects the next unfinished chapter from stable chapter contracts.
 Before it starts, it reads the book's contracts; a contract without `want`, `obstacle` and `turn` (or a valid `chapter_kind` with an `exempt_reason`) stops the run and names the chapter and the missing fields until the contract is repaired.
-Nothing is drafted or reviewed from a design the audit has not cleared. While the book's `AUDIT-<book>` task has not succeeded with `design_clean`, `run`, `run --task DRAFT-…` and the chapter stage of `advance` first run the design stage (`design book`: re-audit, repair), then read the book again from its first chapter; when the stage cannot clear the design, the command stops and names each standing finding with its chapters. A stored blocking verdict is repaired against only while it judged the design now on disk. `bakeoff` promotes nothing and does not wait.
+Nothing is drafted or reviewed from a design the audit has not cleared for that chapter. While the book's `AUDIT-<book>` task has not succeeded with `design_clean`, a chapter is held when the stored verdict is missing, was written by an earlier auditor or judged a design that has changed since, or blocks on a finding whose `repair_scope` names that chapter or one before it in the book's order, an `ERA-` or `EVT-` row, or no chapter of the book. A chapter no finding holds is drafted without the design stage, since a later repair never rewrites a closed chapter. Before a held chapter, `run`, `run --task DRAFT-…` and the chapter stage of `advance` run the design stage (`design book`: re-audit, repair of every blocking finding), then read the book again from its first chapter; when the stage leaves the chapter held, the command stops and names each standing finding with its chapters. A stored blocking verdict is repaired against only while it judged the design now on disk. `bakeoff` promotes nothing and does not wait.
 For an ordinary chapter, the first unit drafts once and the next unit runs two
 independent reviews concurrently with the style reviewers, one reviser, and the
 sequence check, then promotes. A pivotal chapter runs two blind drafts, one
@@ -123,6 +123,8 @@ It halts on exactly two things, and both are reported by name:
 
 - **An unknown outcome.** The provider accepted the call and we do not know whether it finished, so a retry may pay for it twice. That is a judgement about money: resolve it with `resume --resolve-unknown TASK:retry|abandon`.
 - **An exhausted retry budget.** A task failed the same way three times running. Read its last failure before spending a fourth call.
+
+With `--until chapters` or later, a book whose design audit blocks only on later chapters goes to the chapter stage with no repair round first. When the chapter stage reaches a chapter the audit still holds after the design stage has run for it on each of the stage's three attempts, the driver returns without translating or exporting: `halted` says why, and the receipt's `held` maps each open chapter still held to the findings that hold it. `--until design` and `design book` still finish only on a whole-book `design_clean`.
 
 Report the receipt it returns — stages completed, chapter steps taken, editions written — rather than summarizing it.
 
