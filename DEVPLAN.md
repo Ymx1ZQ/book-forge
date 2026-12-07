@@ -6901,3 +6901,23 @@ Seen 2026-11-29: the design stage of a book with three closed chapters added era
 
 - [x] Test first: whenever the design is written back (`_write_book_design_outputs`), a closed chapter's contract keeps every field as it is on disk, and its imports only grow, so an era import is still added. A chapter that a repair round reopens is written from the repaired proposal. The outline row of a closed chapter is written from its contract, so the two agree. Where an open chapter's outline row and contract disagree on anything but imports, the proposal is written as now and the command prints which chapters were out of step.
   Result: `_write_book_design_outputs` holds every closed chapter (`_closed_chapter_ids`) except those named in its `reopened` argument, which `_repair_blocked_design` passes as `set(reopen)`. A held chapter's contract keeps every field as on disk (`withheld` included); its `imports` are the on-disk list in its order plus the proposal's or relation imports it lacked, sorted, and it is not rewritten when nothing changed. Its outline row takes the contract's fields (an outline-only field such as a title the contract dropped stays; a synced field the contract lacks is removed), so outline, contract and `continuity.yaml` obligation targets agree. In the design stage's write-back, an open chapter whose outline row differs from its contract on a field both carry (imports aside) is written from the outline as before and one stderr line names it: `[designer] outline and contract disagreed for CH-0007, CH-0009; wrote the outline's`. A missing contract, a book with no closed chapters and a fresh design write as before. The function returns the proposal as written. The design stage and the repair loop audit that proposal, so the audit after a write-back reads the closed chapters as they stand on disk. `tests/test_design_gate.py` (4 new tests); 1,410 tests pass.
+
+### M114 — An editor's protected sentences survive every revision 🔄
+
+Seen 2026-12-07: an editor's report on a promoted chapter asked that five sentences stay as written. The same report asked for fixes in the paragraphs holding three of them. `revise --note` rewrites whole paragraphs, so nothing kept the reviser from rewording a sentence the editor had protected.
+
+- [~] Test first: a chapter's kept sentences are recorded once under the book, from a `keep` list in the notes file or `revise --keep <file>`, and every later revision of that chapter honours them. The note reviser and the passage reviser are told the kept sentences. A rewritten paragraph that held one and no longer holds it verbatim is asked once to restore it, and reverts if it still does not. A sequence edit whose `find` overlaps a kept sentence is skipped and reported, and so is a `humanize` note that would rewrite one. A kept sentence the chapter does not contain is refused before any call.
+
+### M115 — The draft and the line read handle packed backstory, unidiomatic phrasing and a one-sided argument 🔄
+
+Seen 2026-12-07: the same report asked for three things the engine neither prevents in the draft nor finds in the read:
+- one paragraph carried six separate pieces of the narrator's past: family, plans, a war, photographs, a childhood memory and a vocation;
+- several phrases were not idiomatic English;
+- the debate the chapter stages was won by a case that granted nothing true to the other side.
+
+- [ ] Test first: the writer's rules cover all three. A character's past arrives one piece at a time, where the scene needs it. Every phrase is one a native speaker of the book's language would say. When characters argue a position, each side gets its strongest true point, and the side the scene favours concedes what is true in the other's. The line read reports three new kinds, each counted within `answer_bound`:
+  - `exposition`: a paragraph that delivers several separate pieces of a character's past at once;
+  - `idiom`: a phrase a native speaker would not say, such as a calque, a wrong preposition or a word in the wrong register;
+  - `argument`: a case the chapter lets win or lose while it grants the other side no true point.
+
+  An `idiom` finding is a small span edit like the others. `exposition` and `argument` findings, which a span edit cannot fix, reach the reviser as notes on their paragraph.
