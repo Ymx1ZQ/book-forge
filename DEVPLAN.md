@@ -6921,3 +6921,9 @@ Seen 2026-12-07: the same report asked for three things the engine neither preve
   - `argument`: a case the chapter lets win or lose while it grants the other side no true point.
 
   An `idiom` finding is a small span edit like the others. `exposition` and `argument` findings, which a span edit cannot fix, reach the reviser as notes on their paragraph.
+
+### M116 — A clean verdict from an earlier auditor does not clear the design for drafting 📋
+
+Seen 2026-12-07: a book audited clean before the audit read the timeline (M109) reported `stages none · ready to write` from `advance --until design`. The drafting gate would have let `run --book` draft on that verdict. `design book` audits again when the stored verdict's `question` is not today's auditor's, but `_advance_needs_design`, which both `advance` and the drafting gate ask, reads only the task state and `design_clean`.
+
+- [ ] Test first: a stored verdict whose `question` differs from `_auditor_question_hash()`, or that records none, makes `_advance_needs_design` true. `advance --until design` then runs the design stage, which audits again, and `run --book` runs it before drafting, as for a blocked verdict.
