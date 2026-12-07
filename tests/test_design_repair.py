@@ -500,3 +500,53 @@ class OrderIsFixedTests(unittest.TestCase):
         prompt = (Path(__file__).parents[1] / "assets" / "prompts" / "designer.md").read_text()
         self.assertIn("keeps the `id` and the `order` it was given", prompt)
         self.assertIn("move the **event**, not the chapter", prompt)
+
+
+class RepairedContractChecksTests(unittest.TestCase):
+    """M124: a repaired chapter that fails a contract check is asked again in place.
+
+    A round rewrote five chapters and one used "want" twice in its beats; the
+    check ran only once the whole round was back, raised, and all five rewrites
+    were lost."""
+
+    setUp = OrderIsFixedTests.setUp
+
+    def _provider(self, slips):
+        """A designer whose repair beats use "want" twice, `slips` times, before it answers cleanly."""
+        provider = RepairProvider(self.bf)
+        original = provider.__call__
+        state = {"left": slips, "corrections": []}
+
+        def slipping(role, envelope, attempt_dir):
+            task = envelope["payload"]["task"]
+            chunk = task.get("chunk") or {}
+            if chunk.get("category") == "repair":
+                state["corrections"].append(task["repair"].get("correction"))
+                result = original(role, envelope, attempt_dir)
+                if state["left"] > 0:
+                    state["left"] -= 1
+                    value = json.loads(result["text"])
+                    value["chapters"][0]["beats"].append("Mara says she wants the log and the warden wants her gone")
+                    return {**result, "text": json.dumps(value)}
+                return result
+            return original(role, envelope, attempt_dir)
+
+        return provider, state, slipping
+
+    def test_a_chapter_that_fails_a_check_is_asked_again_with_the_check_quoted(self):
+        _, state, slipping = self._provider(slips=1)
+        result = self.bf.execute_book_design(self.project, self.book, provider=slipping, no_chorus=True, no_post_chorus=True)
+        self.assertEqual(result["state"], "design_clean")
+        self.assertEqual(len(state["corrections"]), 2)
+        self.assertIsNone(state["corrections"][0])
+        self.assertTrue(any("want" in line for line in state["corrections"][1]["problem"]))
+        outline = json.loads((self.project / f"books/{self.book}/outline.yaml").read_text())["chapters"]
+        self.assertIn("the drowned girl", outline[1]["beats"][0])
+
+    def test_failing_a_check_twice_names_the_chapter_and_the_check(self):
+        _, _, slipping = self._provider(slips=2)
+        with self.assertRaises(self.bf.BookForgeError) as caught:
+            self.bf.execute_book_design(self.project, self.book, provider=slipping, no_chorus=True, no_post_chorus=True)
+        self.assertIn("failed the contract checks twice", str(caught.exception))
+        self.assertIn("CH-0002", str(caught.exception))
+        self.assertIn("want", str(caught.exception))

@@ -239,6 +239,22 @@ class RunTests(GateProject):
         self.assertIn("F-0001", str(caught.exception))
         self.assertFalse(self.drafted("CH-0002"))
 
+    def test_a_design_stage_that_stops_says_why_before_the_released_chapter_is_drafted(self):
+        """M124: the stage failed after its audit released the chapter, and `run` drafted in silence."""
+        self.close("CH-0001")
+        self.blocked_on(finding("CH-0002"))
+
+        def stops(project, book_id, provider=None, **kwargs):
+            self.blocked_on(finding("CH-0005"))
+            raise self.bf.BookForgeError("Repaired design has blocking findings: CH-0005 uses want 2 times in its beats")
+
+        self.bf.execute_book_design = stops
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            result = self.bf.run_next(self.project, book_id=self.book, provider=self.provider())
+        self.assertEqual((result["state"], result["chapter"]), ("drafted", "CH-0002"))
+        self.assertIn("the design stage stopped: Repaired design has blocking findings", err.getvalue())
+
     def test_a_pivotal_chapter_no_finding_holds_goes_to_its_own_workflow(self):
         pivotal = {"reason": "The choice the book turns on."}
         outline_path = self.project / f"books/{self.book}/outline.yaml"

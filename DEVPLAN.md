@@ -6985,3 +6985,12 @@ Result: the four passage-revision test modules pass (`test_passages`, `test_auth
 The passage reviser may only rewrite the paragraphs a note names, one for one, so a line edit that merges two lines of dialogue or cuts an exchange has to be phrased as a rewrite of each paragraph. Removing a paragraph shifts the numbering every translation of the chapter is aligned on, which is why it is not allowed today.
 
 - [ ] A note may remove a paragraph it names: the reviser answers with an empty text for it, the engine drops it from the source and from every translation in the same promotion, and the translations stay aligned by paragraph. The reviser's prompt says when removal is the right edit.
+
+### M124 — One repaired chapter that fails a contract check throws away the whole repair round, and `run` does not say so ✅
+
+Seen 2026-12-07: a design repair round rewrote five chapters for four blocking audit findings. One rewritten chapter used "want" twice in its beats, which `validate_book_design` blocks, so the round raised `Repaired design has blocking findings` after every slice had been paid for, and none of the five rewrites reached disk. `run --book` had started the design stage for a held chapter; the fresh verdict released that chapter, so `run` drafted it and printed nothing about the failed round. The findings stood, and the only trace was a `(stopped)` commit.
+
+- [x] Each repair slice's chapters are checked with the contract checks of `validate_book_design` as soon as they come back. A slice whose chapters fail one is asked again once, in place, with a `correction` that quotes each failed check; a second failure raises with the chapters and the checks named, as the renumbering and long-beat corrections do. `tests/test_design_repair.py` covers a slice corrected on the second ask and one that fails twice.
+- [x] When the design stage stops and `run` goes on to draft a chapter the stage released, it prints `[run] <book>: the design stage stopped: <reason>` before drafting. `tests/test_chapter_gate.py` covers it.
+
+Result: `test_design_repair` (37) and `test_chapter_gate` (28) pass, with the eleven other design, audit, timeline and advance modules.

@@ -8953,6 +8953,33 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                     if gone:
                         row["imports"] = [value for value in row["imports"] if value not in gone]
                         print(f"[designer] repair dropped unknown imports from {key}: {', '.join(gone)}", file=sys.stderr)
+            # The contract checks the round answers to, asked of this slice as it
+            # comes back (M124). They used to run once every slice was in, so one
+            # chapter that failed them cost the round every rewrite it had paid for.
+            trial = copy.deepcopy({
+                **proposal,
+                "chapters": [rows.get(str(row.get("id")), rewritten.get(str(row.get("id")), row)) for row in proposal.get("chapters", [])],
+            })
+            _add_missing_era_imports(root, trial)
+            failed = sorted(
+                f"{row.get('chapter')}: "
+                + str(row.get("message") or f"{row.get('code')} {json.dumps({k: v for k, v in row.items() if k not in {'code', 'severity', 'chapter'}}, sort_keys=True)}")
+                for row in validate_book_design(root, book_id, trial)
+                if row["severity"] == "blocking" and str(row.get("chapter")) in rows
+            )
+            if failed:
+                if chunk.get("contract_checked"):
+                    raise BookForgeError(f"Design repair for {slug} failed the contract checks twice: {'; '.join(failed)}")
+                print(f"[designer] repair {slug} failed the contract checks; asking again: {'; '.join(failed)}", file=sys.stderr)
+                pending = [{**chunk, "contract_checked": True, "correction": {
+                    "problem": failed,
+                    "rule": "every rewritten chapter passes the checks the engine runs on each chapter contract",
+                    "instead": (
+                        "fix exactly what each problem names and keep the rest of the chapter as you returned it; "
+                        "a word counted too many times is reworded so that it appears once"
+                    ),
+                }}] + pending
+                continue
             rewritten.update(rows)
             round_decisions.extend(value.get("decisions", []) if isinstance(value.get("decisions"), list) else [])
         # The repair runs outside the DAG, like a chorus round: its own attempt is
@@ -10770,6 +10797,10 @@ def _require_clean_design(root: Path, book_id: str, chapter_id: str, provider=No
         failure = exc
     holds = _drafting_holds(root, book_id)
     if chapter_id not in holds:
+        if failure is not None:
+            # The chapter is free, but the findings the stage was there to repair still
+            # stand, and the next held chapter will meet them (M124).
+            print(f"[run] {book_id}: the design stage stopped: {str(failure)[:400]}", file=sys.stderr)
         return True
     reason = str(failure or "")
     # The audit's own refusal lists the findings as JSON; they are named below.
