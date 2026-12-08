@@ -10795,6 +10795,58 @@ class DesignHoldsChapter(BookForgeError):
     """The design audit still holds a chapter after the design stage ran for it."""
 
 
+def _universe_audit_blocks(root: Path) -> bool:
+    """Whether the engine designed the universe and its audit has not cleared the canon.
+
+    A universe verdict that blocked on two cards for the same person stood for a
+    month while the book was designed and drafted on that canon, because only the
+    book's audit was read before drafting. A clean verdict counts only when today's
+    auditor wrote it, as for a book. A universe the engine did not design has no
+    audit to wait for."""
+    states = {str(task["id"]): str(task["state"]) for task in _load_plan(root)["tasks"]}
+    if states.get("DESIGN-UNI-0001") != "succeeded" or "AUDIT-UNI-0001" not in states:
+        return False
+    path = root / "universe" / "design-audit.json"
+    verdict = _read_json(path) if path.is_file() else {}
+    return verdict.get("state") != "design_clean" or verdict.get("question") != _auditor_question_hash()
+
+
+def _require_clean_universe(root: Path, book_id: str, chapter_id: str, provider=None) -> bool:
+    """Run `design universe` before a chapter is drafted on a canon its audit has not cleared.
+
+    The universe stage audits again and repairs the rows its blocking findings name
+    (M93). A canon it leaves blocked stops the command with the findings that stand,
+    and nothing is drafted. True when the stage ran and cleared the canon."""
+    if not _universe_audit_blocks(root):
+        return False
+    print(
+        f"[run] the universe audit has not cleared the canon; running `design universe` before {book_id} {chapter_id} is drafted",
+        file=sys.stderr,
+    )
+    failure: BookForgeError | None = None
+    try:
+        execute_universe_design(root, provider=provider)
+    except BookForgeError as exc:
+        # A limit, an unknown outcome or a context overflow says more than this would.
+        if type(exc) is not BookForgeError:
+            raise
+        failure = exc
+    if not _universe_audit_blocks(root):
+        return True
+    path = root / "universe" / "design-audit.json"
+    standing = "; ".join(
+        f"{row.get('id')} ({', '.join(str(value) for value in row.get('repair_scope', [])) or 'no row'}): "
+        f"{str(row.get('issue', ''))[:160]}"
+        for row in (_blocking(_read_json(path)) if path.is_file() else [])
+    )
+    reason = str(failure or "")
+    stopped = f" The universe stage stopped: {reason[:400]}" if reason and not reason.startswith("Independent design audit found blocking issues") else ""
+    raise DesignHoldsChapter(
+        f"{book_id} {chapter_id} is not drafted: the universe audit has not cleared the canon. "
+        f"Standing findings: {standing or 'none recorded'}.{stopped}"
+    ) from failure
+
+
 def _require_clean_design(root: Path, book_id: str, chapter_id: str, provider=None) -> bool:
     """Run the design stage before a chapter is drafted from a design the audit holds it on.
 
@@ -10806,7 +10858,10 @@ def _require_clean_design(root: Path, book_id: str, chapter_id: str, provider=No
     chapter it holds. The stage repairs every blocking finding, not only those that
     hold this chapter. What the stage leaves holding the chapter stops the command
     with the findings that stand, and nothing is drafted. True when the stage ran
-    and released the chapter."""
+    and released the chapter. The universe's audit is asked first (M126): the
+    book is designed on its canon."""
+    if _require_clean_universe(root, book_id, chapter_id, provider):
+        return True
     holds = _drafting_holds(root, book_id)
     if chapter_id not in holds:
         if holds:

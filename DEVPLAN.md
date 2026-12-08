@@ -7003,3 +7003,12 @@ Seen 2026-12-08: a repair round rewrote one chapter to fix a finding about when 
 - [x] A one-chapter slice that comes back empty with its neighbours' beats is asked once more with the bare digest, before the round raises. Without this, a provider refusal triggered by a neighbour's beats would have nowhere left to go.
 
 Result: `tests/test_design_repair.py` covers the neighbours' beats and the instruction, the chapters cited as evidence, the bare digest, and a one-chapter slice refused with beats and answered without them (41 pass), with the sixteen design, audit, timeline, reshape, gate and advance modules.
+
+### M126 — A blocked universe audit does not stop a chapter from being drafted ✅
+
+Seen 2026-12-08: a universe audit blocked on two canon cards for each of two people, a mother and a father who each had a second card under a new id. Its verdict stayed `blocked` for a month. The book was designed, audited, repaired and drafted on that canon, because the drafting gate and `run` read only the book's audit. `design universe` repairs such a verdict (it may drop a row that duplicates another, M93), but nothing on the drafting path ever ran it, and the book's audit could only report the duplicate cards as a warning.
+
+- [x] Before a chapter is drafted, `run` checks the universe audit when the engine designed the universe. If that verdict is not clean, or was written by an earlier auditor, `run` runs `design universe`, which audits and repairs. A universe that stays blocked stops the command with its standing findings, and nothing is drafted. A project whose universe the engine did not design is not held. `tests/test_chapter_gate.py` covers a blocked universe repaired before the draft, one the stage cannot clear, and a clean one that runs nothing.
+- [x] `references/run.md` says the universe's audit is read before the book's.
+
+Result: `test_chapter_gate` (34) passes, with `test_advance`, `test_advance_lock`, `test_design_gate`, `test_design_repair`, `test_universe_design`, `test_universe_chunk_context`, `test_timeline_repair`, `test_reset`, `test_chorus`, `test_clean_tree` and `test_e2e`.

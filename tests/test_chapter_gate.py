@@ -320,6 +320,92 @@ class DraftChapterTests(GateProject):
         self.assertIn("designer", provider.calls)
 
 
+class UniverseGateTests(GateProject):
+    """M126: a universe audit blocked on two cards for one person stood for a month while the book was drafted on it."""
+
+    DUPLICATE = {
+        "id": "F-001", "severity": "blocking", "repair_scope": ["CHR-0009", "CHR-0101"],
+        "issue": "CHR-0009 and CHR-0101 both describe the diver's mother.", "evidence": [{"location": "CHR-0101#summary"}],
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.bf.schedule_universe_design(self.project)
+        plan = self.bf._load_plan(self.root)
+        for task in plan["tasks"]:
+            if task["id"] in {"DESIGN-UNI-0001", "AUDIT-UNI-0001"}:
+                task["state"] = "succeeded"
+        self.bf._save_plan(self.root, plan)
+        self.stage_calls = []
+
+    def universe(self, state, findings=(), question=None):
+        record = {
+            "schema": 1, "state": state, "findings": list(findings), "unverifiable": [],
+            "question": self.bf._auditor_question_hash() if question is None else question,
+        }
+        (self.project / "universe" / "design-audit.json").write_text(json.dumps(record))
+
+    def stage_that_leaves(self, state, findings=(), failure=None):
+        def stage(project, provider=None, **kwargs):
+            self.stage_calls.append("design universe")
+            self.universe(state, findings)
+            if failure:
+                raise self.bf.BookForgeError(failure)
+            return {"state": state}
+        self.bf.execute_universe_design = stage
+
+    def test_a_blocked_universe_is_repaired_before_the_chapter_is_drafted(self):
+        self.universe("blocked", [self.DUPLICATE])
+        self.stage_that_leaves("design_clean")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            result = self.bf.run_next(self.project, book_id=self.book, provider=self.provider())
+        self.assertEqual((result["state"], result["chapter"]), ("drafted", "CH-0001"))
+        self.assertEqual(self.stage_calls, ["design universe"])
+        self.assertIn("the universe audit has not cleared the canon", err.getvalue())
+
+    def test_a_universe_the_stage_cannot_clear_drafts_nothing_and_names_the_findings(self):
+        self.universe("blocked", [self.DUPLICATE])
+        self.stage_that_leaves("blocked", [self.DUPLICATE], failure="Independent design audit found blocking issues: [...]")
+        provider = self.provider()
+        with self.assertRaises(self.bf.DesignHoldsChapter) as caught:
+            quietly(self.bf.run_next, self.project, book_id=self.book, provider=provider)
+        self.assertIn("universe audit", str(caught.exception))
+        self.assertIn("F-001 (CHR-0009, CHR-0101)", str(caught.exception))
+        self.assertNotIn("writer", provider.calls)
+        self.assertFalse(self.drafted("CH-0001"))
+
+    def test_draft_chapter_asks_the_same_question(self):
+        self.universe("blocked", [self.DUPLICATE])
+        self.stage_that_leaves("blocked", [self.DUPLICATE])
+        with self.assertRaises(self.bf.DesignHoldsChapter):
+            quietly(self.bf.draft_chapter, self.project, self.book, "CH-0001", provider=self.provider())
+        self.assertFalse(self.drafted("CH-0001"))
+
+    def test_a_clean_verdict_from_an_earlier_auditor_is_audited_again(self):
+        self.universe("design_clean", question="an earlier auditor")
+        self.stage_that_leaves("design_clean")
+        quietly(self.bf.run_next, self.project, book_id=self.book, provider=self.provider())
+        self.assertEqual(self.stage_calls, ["design universe"])
+
+    def test_a_clean_universe_runs_nothing(self):
+        self.universe("design_clean")
+        self.stage_that_leaves("blocked", [self.DUPLICATE])
+        provider = self.provider()
+        result = quietly(self.bf.run_next, self.project, book_id=self.book, provider=provider)
+        self.assertEqual((result["state"], result["chapter"]), ("drafted", "CH-0001"))
+        self.assertEqual((self.stage_calls, provider.calls), ([], ["writer"]))
+
+    def test_a_universe_the_engine_did_not_design_holds_nothing(self):
+        plan = self.bf._load_plan(self.root)
+        plan["tasks"] = [task for task in plan["tasks"] if task["id"] not in {"DESIGN-UNI-0001", "AUDIT-UNI-0001"}]
+        self.bf._save_plan(self.root, plan)
+        self.stage_that_leaves("blocked", [self.DUPLICATE])
+        result = quietly(self.bf.run_next, self.project, book_id=self.book, provider=self.provider())
+        self.assertEqual(result["chapter"], "CH-0001")
+        self.assertEqual(self.stage_calls, [])
+
+
 class GateProvider(ScriptedProvider):
     """Every role a design, its audit, its repair and a whole chapter cycle ask for.
 
