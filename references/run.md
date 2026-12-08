@@ -122,6 +122,8 @@ Do not load a whole manuscript. Context packets contain the chapter contract, ex
 
 Every stage recovers before it dispatches, so the three things that used to need a person at the keyboard no longer do: an attempt whose lease expired and which the provider never accepted is orphaned, a task blocked by a truncated or unparseable answer returns to `pending`, and a run blocked by nothing but those starts again. Each task gets three automatic retries.
 
+A call an endpoint refuses for its content (403 `data_inspection_failed` or `content_policy_violation`) before writing anything is asked once more, on the same model at the same effort, on the endpoints the catalogue names as the model's `refusal_route`; for DeepSeek V4.1 Flash 1017 that is every pinned endpoint except Alibaba, the cheapest one and the one that inspects output. Stderr says so, the refused stream is kept as `provider-events.refused.jsonl` beside the attempt, and the receipt carries `rerouted_to`. A second refusal fails the call as before. A project whose `opencode.json` was written before the route has its runtime regenerated on the first refusal.
+
 It halts on exactly two things, and both are reported by name:
 
 - **An unknown outcome.** The provider accepted the call and we do not know whether it finished, so a retry may pay for it twice. That is a judgement about money: resolve it with `resume --resolve-unknown TASK:retry|abandon`.

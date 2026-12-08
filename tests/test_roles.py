@@ -48,11 +48,16 @@ class RoleTopologyTests(unittest.TestCase):
         model = config["provider"]["openrouter"]["models"]["deepseek/deepseek-v4.1-flash-1017"]
         self.assertEqual(model["options"]["reasoning"]["effort"], "high")
         self.assertTrue(model["options"]["provider"]["allow_fallbacks"])
+        route = {"order": ["fireworks", "deepseek", "together"], "only": ["fireworks", "deepseek", "together"], "allow_fallbacks": True}
         self.assertEqual(model["variants"], {
             "low": {"reasoning": {"effort": "low"}},
             "medium": {"reasoning": {"effort": "medium"}},
             "high": {"reasoning": {"effort": "high"}},
             "max": {"reasoning": {"effort": "max"}},
+            "low-rerouted": {"reasoning": {"effort": "low"}, "provider": route},
+            "medium-rerouted": {"reasoning": {"effort": "medium"}, "provider": route},
+            "high-rerouted": {"reasoning": {"effort": "high"}, "provider": route},
+            "max-rerouted": {"reasoning": {"effort": "max"}, "provider": route},
         })
 
         expected = {

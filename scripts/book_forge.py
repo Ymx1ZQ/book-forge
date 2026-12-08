@@ -161,6 +161,15 @@ CHORUS_MODEL_CONFIGS: dict[str, dict[str, object]] = {
             "only": ["alibaba", "together", "fireworks", "deepseek"],
             "allow_fallbacks": True,
         },
+        # Alibaba, first because it is the cheapest, inspects what the model writes and
+        # refuses with 403 `data_inspection_failed`. OpenRouter does not move a call
+        # refused for content to the next endpoint, so asking again reached the same
+        # filter. A call it refuses is asked once more on these, cheapest first (M128).
+        "refusal_route": {
+            "order": ["fireworks", "deepseek", "together"],
+            "only": ["fireworks", "deepseek", "together"],
+            "allow_fallbacks": True,
+        },
         "default_effort": "high",
         "variants": {"low": "low", "medium": "medium", "high": "high", "max": "max"},
         "limit": {"context": 1048576, "output": 131072},
@@ -585,6 +594,17 @@ def _provider_statuses_in(events: list[dict[str, object]]) -> list[int]:
     return statuses
 
 
+REROUTED_SUFFIX = "-rerouted"
+
+# What an endpoint says when it refuses for what the model wrote or read, matched
+# lowercased in the provider's own message. Another endpoint may answer it (M128).
+CONTENT_REFUSAL_MARKS = ("content_policy_violation", "data_inspection_failed")
+
+
+def _content_refusal(said: list[str]) -> bool:
+    return any(mark in message.lower() for message in said for mark in CONTENT_REFUSAL_MARKS)
+
+
 def _refused_before_answering(events: list[dict[str, object]]) -> bool:
     """Whether the provider's error status is all that came back.
 
@@ -781,6 +801,13 @@ def _opencode_config(chorus_models: list[str] | None = None, config: dict[str, o
             variant_options = {name: {} for name in variants}  # type: ignore[union-attr]
         if "provider" in cfg:
             options["provider"] = cfg["provider"]
+        if "refusal_route" in cfg:
+            # A variant's `provider` replaces the model's in the request (checked
+            # against OpenRouter, M128), so each rung has a sibling on the route.
+            variant_options.update({
+                f"{name}{REROUTED_SUFFIX}": {**rung, "provider": cfg["refusal_route"]}
+                for name, rung in list(variant_options.items())
+            })
         entry: dict[str, object] = {
             "options": options,
             "variants": variant_options,
@@ -9652,6 +9679,18 @@ def _wire_bytes(payload: object) -> bytes:
     return rendered.encode()
 
 
+def _runtime_variants(root: Path, model_id: str) -> set[str]:
+    """The variants the project's generated `opencode.json` declares for a model."""
+    path = root / "opencode.json"
+    try:
+        models = _read_json(path)["provider"]["openrouter"]["models"] if path.is_file() else {}
+    except (KeyError, TypeError, BookForgeError, ValueError):
+        return set()
+    entry = models.get(model_id) if isinstance(models, dict) else None
+    variants = entry.get("variants") if isinstance(entry, dict) else None
+    return set(variants) if isinstance(variants, dict) else set()
+
+
 def run_opencode_role(
     role: str, envelope: dict[str, object], attempt_dir: Path, variant: str | None = None, model: str | None = None,
 ) -> dict[str, object]:
@@ -9797,6 +9836,24 @@ def run_opencode_role(
         if _is_provider_limit(said):
             raise ProviderLimitReached(f"The provider refused the call and asking again will not clear it: {told}")
         if _refused_before_answering(events):
+            rung = variant or str(resolved.get("variant") or "")
+            route = (CHORUS_MODEL_CONFIGS.get(f"openrouter/{answered_by}") or {}).get("refusal_route")
+            if route and rung and not rung.endswith(REROUTED_SUFFIX) and _content_refusal(said):
+                rerouted = f"{rung}{REROUTED_SUFFIX}"
+                if rerouted not in _runtime_variants(root, answered_by):
+                    print(f"[{role}] the project's runtime predates the rerouted variants; regenerating it from config", file=sys.stderr)
+                    sync_runtime(root)
+                print(
+                    f"[{role}] the provider refused the call for its content; asking once more on {', '.join(route['only'])}",
+                    file=sys.stderr,
+                )
+                _write_bytes_atomic(attempt_dir / "provider-events.refused.jsonl", result.stdout.encode())
+                answer = run_opencode_role(role, envelope, attempt_dir, variant=rerouted, model=model)
+                # Same model, same effort: the receipt keeps the rung the role is pinned
+                # at and names the endpoints that answered.
+                answer["variant"] = rung
+                answer["rerouted_to"] = list(route["only"])
+                return answer
             raise ProviderProducedNothing(f"The provider refused the call before answering: {told}")
         if session_id:
             raise ProviderOutcomeUnknown(

@@ -72,7 +72,9 @@ class RuntimeSyncTests(unittest.TestCase):
         self.assertEqual(config, self.bf._opencode_config())
         model = config["provider"]["openrouter"]["models"]["deepseek/deepseek-v4.1-flash-1017"]
         self.assertEqual(model["options"]["reasoning"]["effort"], "high")
-        self.assertEqual(set(model["variants"]), {"low", "medium", "high", "max"})
+        self.assertEqual(set(model["variants"]), {
+            "low", "medium", "high", "max", "low-rerouted", "medium-rerouted", "high-rerouted", "max-rerouted",
+        })
         # Chorus catalog is restored as well (7 models by default).
         self.assertEqual(set(config["provider"]["openrouter"]["models"]), {m.split("/", 1)[1] for m in _project_catalogue(self.bf)})
 
