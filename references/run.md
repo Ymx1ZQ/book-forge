@@ -95,6 +95,9 @@ chapter is promoted.
   exactly one new chapter closes, checking the result after each unit.
 - When the user asks to continue the book, repeat serially until the requested
   boundary, a block, pause, or no work remains.
+- `pause` from another shell stops `advance` once the call in flight ends: it
+  returns with `halted` naming the pause and the run `paused`, and `resume`
+  continues it.
 - Never retry an `outcome_unknown` call. Never exceed one validated repair call
   or two concurrent review workers.
 

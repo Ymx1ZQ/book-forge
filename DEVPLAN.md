@@ -7061,3 +7061,13 @@ Seen 2026-12-08, right after M130, on the same project. The repair round wrote v
 - [x] Tests: the universe audit is answered at the second rung after an empty first answer, with a receipt that names the pin it stepped from; it is answered on the fallback model after both rungs were empty; it is blocked with the ceiling reason when every ask was empty; a runner that cannot take an effort is asked once, as before.
 
 Result: 4 tests in `tests/test_design_role_ceiling.py`. `test_design_chunking`'s length-retry test had used an empty answer that spent the ceiling; it now uses an answer cut short mid-object, the case the length retry still covers. `_run_with_length_retry` has no production caller.
+
+### M132 — `pause` stops `advance` cleanly, and `resume` takes a run that has finished pausing ✅
+
+Seen 2026-12-09 on a book whose drafting had to stop. `pause` set the run to `pausing`. The continuity ledger logged "CH-0008 was not compared: Run does not accept dispatch while pausing". The chapter stage then treated the same refusal as a failure: it retried twice and exited with "chapters failed 3 times in a row … Read the attempt's raw output before spending another call", and the run stayed `pausing` with nothing in flight. `resume` refused it ("Run cannot resume while pausing … Use `pause` to stop it first"), so the way out was to run `pause` a second time, which settles the run to `paused`.
+
+- [x] `claim_task` raises `RunPaused`, a `BookForgeError` with the same message, when the run is `pausing` or `paused`. The advance stage does not retry it. It settles the run and halts with "the run was paused with `pause`; `resume` continues it", and the chapter loop records that as `halted` and returns, the same way it handles a held chapter.
+- [x] `resume_run` settles the run after recovery, so a run left `pausing` with no task in flight becomes `paused` and resumes. A run with a call still in flight is still refused.
+- [x] Tests: a pause during the chapter stage ends `advance` with `halted` naming the pause, one dispatch refused and no retry, and the run `paused`; `resume` then lets `advance` finish the book; `resume` on a run left `pausing` with nothing in flight succeeds; with a task still running it is refused.
+
+Result: 3 tests in `tests/test_pause_advance.py`. The advance, lifecycle and chapter-gate suites pass. When halted by a pause, `stages` still lists `chapters`, as it does for a held chapter.

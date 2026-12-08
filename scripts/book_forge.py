@@ -504,6 +504,10 @@ class ProviderProducedNothing(BookForgeError):
     """
 
 
+class RunPaused(BookForgeError):
+    """The run was paused with `pause`: nothing more is dispatched until `resume` (M132)."""
+
+
 class ProviderLimitReached(BookForgeError):
     """The provider refused the call for a limit that asking again cannot clear.
 
@@ -2628,6 +2632,8 @@ def claim_task(
         raise BookForgeError("Provider is rate-limited; dispatch is not yet eligible")
     recover_before_dispatch(root, task_id=task_id, now=current_time)
     run = start_run(root, now=current_time)
+    if run["state"] in {"pausing", "paused"}:
+        raise RunPaused(f"Run does not accept dispatch while {run['state']}")
     if run["state"] != "running":
         raise BookForgeError(f"Run does not accept dispatch while {run['state']}")
     if not re.fullmatch(r"[0-9a-f]{64}", request_hash):
@@ -3574,6 +3580,9 @@ def resume_run(
     # caller is here to resolve, instead of refusing on a state resume can reach
     # itself and making them find `pause --emergency` by reading the source.
     recover_run(root)
+    # A run left `pausing` by an advance that stopped has nothing in flight: settled,
+    # it is `paused` and resumes, instead of asking for a second `pause` (M132).
+    _settle_run(root)
     run_path = _run_path(root, str(control["active_run"]))
     run = _read_json(run_path)
     if run["state"] not in {"paused", "blocked"}:
@@ -11167,6 +11176,11 @@ def advance_book(
                 return action()
             except AdvanceHalted:
                 raise
+            except RunPaused as exc:
+                # A pause is the person's decision, not a failure to retry: the stage
+                # used to ask twice more and end with "failed 3 times in a row" (M132).
+                _settle_run(root)
+                raise AdvanceHalted("the run was paused with `pause`; `resume` continues it") from exc
             except ProviderLimitReached:
                 # Settled before the call was made: three attempts spend three
                 # windows of latency for the same refusal.
@@ -11212,6 +11226,9 @@ def advance_book(
                 stage("chapters", lambda: run_next(root, book_id=book_id, provider=runner))
             except AdvanceHalted as exc:
                 if "No ordinary chapter draft is ready" in str(exc):
+                    break
+                if isinstance(exc.__cause__, RunPaused):
+                    done["halted"] = str(exc)
                     break
                 if isinstance(exc.__cause__, DesignHoldsChapter):
                     # The design stage ran for this chapter and the audit still holds
