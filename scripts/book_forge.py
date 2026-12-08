@@ -7460,6 +7460,27 @@ def _audited_design(root: Path, book_id: str) -> str:
     return _sha256_bytes(_json_bytes({"proposal": proposal, "timeline": _audit_timeline(root)}))
 
 
+def _timeline_hash(root: Path) -> str:
+    """The timeline a book verdict read, as one hash (M127)."""
+    return _sha256_bytes(_json_bytes(_audit_timeline(root)))
+
+
+def _clean_verdict_stands(root: Path, book_id: str, verdict: dict[str, object]) -> bool:
+    """Whether a book's verdict is clean, written by today's auditor, and read the timeline on disk.
+
+    A universe repair changed an era's dates and three events under a clean book
+    verdict, and the verdict stayed in force: the drafting gate held nothing and
+    `design book` returned it without auditing. The timeline is compared on its
+    own, since closing a chapter rewrites the reader state the whole design hash
+    covers. A verdict written before it stored the timeline is compared on the
+    whole design it judged."""
+    if verdict.get("state") != "design_clean" or verdict.get("question") != _auditor_question_hash():
+        return False
+    if "timeline" in verdict:
+        return verdict["timeline"] == _timeline_hash(root)
+    return not verdict.get("design") or verdict["design"] == _audited_design(root, book_id)
+
+
 def _design_audit_record(
     root: Path,
     task_id: str,
@@ -7536,6 +7557,7 @@ def _design_audit_record(
     }
     if book_id:
         record["design"] = _audited_design(root, book_id)
+        record["timeline"] = _timeline_hash(root)
     _complete_model_task(root, task_id, claim, {output_path: _json_bytes(record)}, result, envelope)
     if record["state"] == "blocked":
         # The verdict is on disk, but the job is not done: a task left `succeeded`
@@ -8404,9 +8426,11 @@ def execute_book_design(project: Path | str, book_id: str, *, provider=None, cho
         # question the auditor asks today. The check for that lives further down,
         # behind this return, so it was reachable only by a verdict that was not
         # clean — which is every case where it does not matter.
-        if record.get("state") == "design_clean" and record.get("question") == _auditor_question_hash():
+        if _clean_verdict_stands(root, book_id, record):
             return {**record, "calls": 0}
-        if record.get("state") == "design_clean":
+        if record.get("state") == "design_clean" and record.get("question") == _auditor_question_hash():
+            print("[canon-auditor] the stored verdict read a timeline that has changed since; auditing again", file=sys.stderr)
+        elif record.get("state") == "design_clean":
             print("[canon-auditor] the stored verdict was written under a different auditor; auditing again", file=sys.stderr)
         _reopen_task(root, f"AUDIT-{book_id}")
     plan = _load_plan(root)
@@ -10689,8 +10713,8 @@ def _advance_needs_design(root: Path, book_id: str) -> bool:
     # A clean verdict counts only when today's auditor wrote it. One written before
     # the audit read the timeline reported "ready to write" for a design that
     # `design book` would have audited again.
-    verdict = _read_json(audit_path)
-    return verdict.get("state") != "design_clean" or verdict.get("question") != _auditor_question_hash()
+    # And only while the timeline it read is the one on disk (M127).
+    return not _clean_verdict_stands(root, book_id, _read_json(audit_path))
 
 
 def _design_blocks_drafting(root: Path, book_id: str, chapter_id: str | None = None) -> bool:

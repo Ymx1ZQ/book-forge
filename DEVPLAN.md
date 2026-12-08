@@ -7012,3 +7012,12 @@ Seen 2026-12-08: a universe audit blocked on two canon cards for each of two peo
 - [x] `references/run.md` says the universe's audit is read before the book's.
 
 Result: `test_chapter_gate` (34) passes, with `test_advance`, `test_advance_lock`, `test_design_gate`, `test_design_repair`, `test_universe_design`, `test_universe_chunk_context`, `test_timeline_repair`, `test_reset`, `test_chorus`, `test_clean_tree` and `test_e2e`.
+
+### M127 — A clean book verdict stands after the timeline it read has changed ✅
+
+Seen 2026-12-08: `design universe` repaired the canon of a book whose design audit was clean, and changed one era's dates and three events. The book's verdict stayed in force, because a clean verdict is checked only for the auditor that wrote it. The drafting gate held nothing, and `design book` returned the old verdict without auditing. A blocked verdict is already set aside when the design it judged has changed (M119); a clean one never was.
+
+- [x] A book's audit record stores the hash of the timeline it read. A clean verdict counts only while that hash matches the timeline on disk. A verdict written before the hash was stored is compared on the whole design it judged. Otherwise the book's design stage audits again and every chapter is held until it has. Closing a chapter does not invalidate a verdict. `tests/test_chapter_gate.py` covers a changed timeline, an unchanged one after a chapter closes, and `design book` auditing again.
+- [x] `references/run.md` says when a clean verdict stops standing.
+
+Result: `test_chapter_gate` (39) passes, with `test_advance`, `test_advance_lock`, `test_design_gate`, `test_design_repair`, `test_universe_design`, `test_timeline_repair`, `test_reset`, `test_clean_tree`, `test_chorus`, `test_audit`, `test_audit_budget`, `test_audit_slices`, `test_engagement_audit` and `test_reshape`.

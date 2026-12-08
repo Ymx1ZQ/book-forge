@@ -406,6 +406,49 @@ class UniverseGateTests(GateProject):
         self.assertEqual(self.stage_calls, [])
 
 
+class TimelineVerdictTests(GateProject):
+    """M127: a universe repair moved an era and three events under a clean book verdict, and the verdict stood."""
+
+    def move_the_timeline(self):
+        path = self.project / "universe" / "timeline" / "events.yaml"
+        events = json.loads(path.read_text())
+        events["events"] = [{"id": "EVT-0001", "era": "ERA-0001", "order": 1, "name": "The Wreck", "summary": "The ferry sinks in June."}]
+        path.write_text(json.dumps(events))
+
+    def test_a_clean_verdict_records_the_timeline_it_read(self):
+        self.assertEqual(self.verdict()["timeline"], self.bf._timeline_hash(self.root))
+
+    def test_a_changed_timeline_holds_every_chapter(self):
+        self.move_the_timeline()
+        self.assertEqual(self.held(), self.CHAPTERS)
+
+    def test_design_book_audits_a_clean_verdict_again_once_the_timeline_has_changed(self):
+        self.move_the_timeline()
+        provider = self.provider([])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            result = self.bf.execute_book_design(self.project, self.book, provider=provider, no_chorus=True, no_post_chorus=True)
+        self.assertNotEqual(result["calls"], 0)
+        self.assertIn("read a timeline that has changed since", err.getvalue())
+        self.assertEqual(self.verdict()["timeline"], self.bf._timeline_hash(self.root))
+        self.assertEqual(self.held(), [])
+
+    def test_closing_a_chapter_keeps_a_clean_verdict(self):
+        self.close("CH-0001")
+        self.assertEqual(self.held(), [])
+        provider = self.provider()
+        self.assertEqual(quietly(self.bf.execute_book_design, self.project, self.book, provider=provider)["calls"], 0)
+        self.assertEqual(provider.calls, [])
+
+    def test_a_verdict_from_before_the_timeline_was_stored_is_compared_on_the_whole_design(self):
+        record = self.verdict()
+        del record["timeline"]
+        (self.project / f"books/{self.book}/design-audit.json").write_text(json.dumps(record))
+        self.assertEqual(self.held(), [])
+        self.move_the_timeline()
+        self.assertEqual(self.held(), self.CHAPTERS)
+
+
 class GateProvider(ScriptedProvider):
     """Every role a design, its audit, its repair and a whole chapter cycle ask for.
 
