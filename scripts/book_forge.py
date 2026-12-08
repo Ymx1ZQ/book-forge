@@ -8644,7 +8644,9 @@ def _halve_repair_slice(chunk: dict[str, object]) -> list[dict[str, object]]:
 REPAIR_NEIGHBOURS = 2
 
 
-def _repair_neighbourhood(proposal: dict[str, object], ids: list[str], findings: list[dict[str, object]]) -> list[dict[str, object]]:
+def _repair_neighbourhood(
+    proposal: dict[str, object], ids: list[str], findings: list[dict[str, object]], *, beats: bool = True
+) -> list[dict[str, object]]:
     """The chapters one repair slice actually reasons about.
 
     It used to be handed a digest of every chapter it was not rewriting. Measured on
@@ -8653,13 +8655,23 @@ def _repair_neighbourhood(proposal: dict[str, object], ids: list[str], findings:
     that dominates is the part that does not shrink with the slice — and a repair
     that is refused at one chapter has nowhere left to go.
 
-    What a slice needs is what it reasons about: the chapters its findings name, and
-    the ones on either side of what it rewrites, so a promise made just before and
-    collected just after still holds.
+    What a slice needs is what it reasons about: the chapters its findings name or
+    cite as evidence, and the ones on either side of what it rewrites, so a promise
+    made just before and collected just after still holds.
+
+    Each of them carries its beats (M125). With the digest alone a repair moved a
+    board vote to a date three later chapters contradict in their beats, which it
+    had no way to see, and the re-audit found the contradiction it had just made.
+    The set is bounded by the slice, so the beats do not grow with the book.
+    `beats=False` is the bare digest, for a slice refused with them.
     """
     chapters = [row for row in proposal.get("chapters", []) if isinstance(row, dict)]
     orders = {str(row.get("id")): int(row.get("order") or 0) for row in chapters}
     wanted = {str(value) for finding in findings for value in finding.get("repair_scope", [])}
+    for finding in findings:
+        for item in finding.get("evidence") or []:
+            location = str(item.get("location") if isinstance(item, dict) else item)
+            wanted.update(re.findall(r"\bCH-\d{4}\b", location))
     for value in ids:
         centre = orders.get(value)
         if centre is None:
@@ -8669,7 +8681,12 @@ def _repair_neighbourhood(proposal: dict[str, object], ids: list[str], findings:
             if abs(int(row.get("order") or 0) - centre) <= REPAIR_NEIGHBOURS
         )
     rewriting = set(ids)
-    return _design_digest([row for row in chapters if str(row.get("id")) in wanted and str(row.get("id")) not in rewriting])
+    kept = [row for row in chapters if str(row.get("id")) in wanted and str(row.get("id")) not in rewriting]
+    digest = _design_digest(kept)
+    if beats:
+        for entry, row in zip(digest, kept):
+            entry["beats"] = list(row.get("beats") or [])
+    return digest
 
 
 def _repair_targets(
@@ -8858,13 +8875,22 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                 repair_capsule["closed_chapters"] = closed
             if chunk.get("correction"):
                 repair_capsule["correction"] = chunk["correction"]
+            with_beats = not chunk.get("bare_neighbours")
+            if with_beats:
+                repair_capsule["neighbours"] = (
+                    "the beats of the chapters in written_so_far are facts the book already states (a date, an order "
+                    "of events, who knows what); the rewrite agrees with them, and a fix that contradicts one of them "
+                    "is a new contradiction"
+                )
+            # Neighbours rewritten by an earlier slice of this round are shown as they now stand.
+            current = {**proposal, "chapters": [rewritten.get(str(row.get("id")), row) for row in proposal.get("chapters", [])]}
             capsule = {
                 **base_capsule,
                 "chunk": {"category": "repair", "part": slug},
                 "spine": spine,
                 "written_so_far": [
                     {**row, "closed": True} if str(row.get("id")) in closed else row
-                    for row in _repair_neighbourhood(proposal, ids, slice_findings)
+                    for row in _repair_neighbourhood(current, ids, slice_findings, beats=with_beats)
                 ],
                 "repair": repair_capsule,
                 "chapters_to_rewrite": [chapters[value] for value in ids],
@@ -8897,6 +8923,12 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                 print(f"[designer] repair {slug} returned closed {', '.join(returned_closed)}; kept as written", file=sys.stderr)
             if not rows:
                 halves = _halve_repair_slice(chunk)
+                if not halves and not chunk.get("bare_neighbours"):
+                    # One chapter and still nothing: what is left to cut is the
+                    # neighbours' beats, which may be what the provider refused.
+                    print(f"[designer] repair {slug} returned no answer; asking again without the neighbours' beats", file=sys.stderr)
+                    pending = [{**chunk, "bare_neighbours": True}] + pending
+                    continue
                 if not halves:
                     _write_json(
                         round_dir / "repair-telemetry.json",

@@ -367,6 +367,33 @@ class SlicedRepairTests(unittest.TestCase):
         repaired = json.loads((self.project / f"books/{self.book}/chapters/CH-0005.json").read_text())
         self.assertIn("the drowned girl", repaired["beats"][0])
 
+    def test_the_repair_sees_its_neighbours_beats_and_is_told_they_stand(self):
+        provider = RepairProvider(self.bf)
+        self.bf.execute_book_design(self.project, self.book, provider=provider, no_chorus=True, no_post_chorus=True)
+        task = provider.repair_capsules[0]
+        self.assertTrue(task["written_so_far"])
+        self.assertTrue(all(row.get("beats") for row in task["written_so_far"]))
+        self.assertIn("agrees with them", task["repair"]["neighbours"])
+
+    def test_a_one_chapter_slice_refused_with_beats_is_asked_again_with_the_bare_digest(self):
+        provider = RepairProvider(self.bf, audits=[[self.wide_finding(["CH-0003"])], []])
+        original = provider.__call__
+        refused = []
+
+        def refuses_beats(role, envelope, attempt_dir):
+            task = envelope["payload"]["task"]
+            chunk = task.get("chunk") or {}
+            if chunk.get("category") == "repair" and any("beats" in row for row in task["written_so_far"]):
+                refused.append(task["repair"]["rewrite_only"])
+                return {**provider._ok(envelope, {}, "designer"), "text": ""}
+            return original(role, envelope, attempt_dir)
+
+        self.bf.execute_book_design(self.project, self.book, provider=refuses_beats, no_chorus=True, no_post_chorus=True)
+        self.assertEqual(refused, [["CH-0003"]])
+        self.assertNotIn("neighbours", provider.repair_capsules[-1]["repair"])
+        repaired = json.loads((self.project / f"books/{self.book}/chapters/CH-0003.json").read_text())
+        self.assertIn("the drowned girl", repaired["beats"][0])
+
     def test_a_repair_that_cannot_be_delivered_is_an_error_not_a_clean_return(self):
         provider = RepairProvider(self.bf)
         original = provider.__call__
@@ -392,7 +419,7 @@ class RepairNeighbourhoodTests(unittest.TestCase):
             "premise": "p", "arc": ["a"],
             "chapters": [
                 {"id": f"CH-{i:04d}", "order": i, "title": f"T{i}", "pov": "CHR-0001",
-                 "plants": [f"plant {i}"], "reveals": [f"reveal {i}"]}
+                 "plants": [f"plant {i}"], "reveals": [f"reveal {i}"], "beats": [f"beat {i}"]}
                 for i in range(1, 41)
             ],
         }
@@ -421,11 +448,23 @@ class RepairNeighbourhoodTests(unittest.TestCase):
         rows = self.ids_in(self.bf._repair_neighbourhood(self.proposal, ["CH-0010", "CH-0011"], []))
         self.assertEqual(rows, ["CH-0008", "CH-0009", "CH-0012", "CH-0013"])
 
-    def test_it_is_a_digest_and_carries_the_promises(self):
+    def test_it_carries_the_promises_and_the_beats(self):
         row = self.bf._repair_neighbourhood(self.proposal, ["CH-0027"], [])[0]
+        self.assertEqual(row["plants"], ["plant 25"])
+        self.assertEqual(row["reveals"], ["reveal 25"])
+        self.assertEqual(row["beats"], ["beat 25"])
+
+    def test_the_bare_digest_leaves_the_beats_out(self):
+        row = self.bf._repair_neighbourhood(self.proposal, ["CH-0027"], [], beats=False)[0]
         self.assertIn("plants", row)
-        self.assertIn("reveals", row)
         self.assertNotIn("beats", row)
+
+    def test_a_chapter_a_finding_cites_as_evidence_is_included(self):
+        finding = {"repair_scope": ["CH-0027"], "evidence": [{"location": "CH-0031"}, {"location": "BOOK-0001#proposal/chapters/CH-0035"}, {"location": "LAW-0015"}]}
+        rows = self.ids_in(self.bf._repair_neighbourhood(self.proposal, ["CH-0027"], [finding]))
+        self.assertIn("CH-0031", rows)
+        self.assertIn("CH-0035", rows)
+        self.assertNotIn("LAW-0015", rows)
 
 
 class OrderIsFixedTests(unittest.TestCase):

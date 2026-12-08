@@ -6994,3 +6994,12 @@ Seen 2026-12-07: a design repair round rewrote five chapters for four blocking a
 - [x] When the design stage stops and `run` goes on to draft a chapter the stage released, it prints `[run] <book>: the design stage stopped: <reason>` before drafting. `tests/test_chapter_gate.py` covers it.
 
 Result: `test_design_repair` (37) and `test_chapter_gate` (28) pass, with the eleven other design, audit, timeline and advance modules.
+
+### M125 — A repair rewrites a chapter without seeing what the chapters around it state, so the fix moves the contradiction ✅
+
+Seen 2026-12-08: a repair round rewrote one chapter to fix a finding about when a board vote happens. The slice saw its neighbours as a digest (title, point of view, plants, reveals) and never their beats, so it moved the vote to a date that three later chapters contradict in their beats. The re-audit found the new contradiction, the two rounds were spent, and the stage stopped blocked. The chapters the finding cites as evidence were not in the neighbourhood either, only those in `repair_scope`.
+
+- [x] `_repair_neighbourhood` hands each neighbour's beats along with its digest, and also takes in the chapters a finding cites as evidence. The repair capsule says those beats are facts the book already states and a rewrite agrees with them.
+- [x] A one-chapter slice that comes back empty with its neighbours' beats is asked once more with the bare digest, before the round raises. Without this, a provider refusal triggered by a neighbour's beats would have nowhere left to go.
+
+Result: `tests/test_design_repair.py` covers the neighbours' beats and the instruction, the chapters cited as evidence, the bare digest, and a one-chapter slice refused with beats and answered without them (41 pass), with the sixteen design, audit, timeline, reshape, gate and advance modules.
