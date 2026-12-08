@@ -7041,3 +7041,14 @@ Seen 2026-12-08 on a project with one registered book, a book brief, and no book
 - [x] Tests: the audit envelope carries the briefs; the verdict records the hash; a changed brief re-audits on `design universe` and holds drafting; a verdict without the key re-audits on `design universe` and holds nothing; the repair and designer capsules carry the briefs. `references/design.md` says the universe audit reads the briefs.
 
 Result: 7 tests in `tests/test_universe_briefs.py`, among them a finding that cites the book brief's path binds and the repair round rewrites the row against the brief. `canon-auditor.md` is unchanged, so `_auditor_question_hash` and every verdict on disk stay valid. The design, gate, audit, repair, advance and reset suites pass. `--refresh` while no book has a design or prose was left out: the audit route already reaches a canon in that state.
+
+### M130 — A universe repair is told each cast row's word budget ✅
+
+Seen 2026-12-08, right after M129, on the same project: the audit named the rows that contradict the briefs, and both repair runs then failed validation twice on tier word counts. In the second run three L3 rows came back at 135, 136 and 157 words against 60–90, and an L2 row in the first at 141 against 150–200. The brief now gives these minor characters arcs, and the repair wrote the brief's content into all ten fields. The repair capsule states no word range. The validator's refusal (`tier.L3.words`, `words`, `expected`) is the only signal, and the second answer still overshot.
+
+- [x] `_ask_designer_for_rows`: when the proposal's cast is tiered and the scope names character rows, `repair.cast_budget` gives each such row its tier, its words now, its allowed range and its required fields. It also gives every tier's count now against its allowed count, and the rule. Words are counted over the ten fields together; fields the tier does not require may be left out, and should be rather than overshoot. A brief that gives a character more than its tier holds is written shorter, or the row moves up one tier while that tier's count stays inside its range, and the move is recorded under decisions.
+- [x] A refused answer goes back with `repair.word_counts`: for each row over or under its range, its words, the range and how many to cut or add.
+- [x] `UNIVERSE_REPAIR_VALIDATION_ATTEMPTS` 2 → 3.
+- [x] Tests: the budget is in the capsule for tiered character rows and absent for an untiered cast or a scope with no character; a refusal on words sends `word_counts` with the cut; a row moved up a tier within the count passes; three attempts before the round fails.
+
+Result: 6 tests in `tests/test_universe_cast_budget.py`, run against the real tier validator, a move into a full tier refused among them. The timeline repair goes through the same function and gets the budget only when its scope names a cast row. The universe, timeline, gate and repair suites pass.

@@ -52,9 +52,13 @@ try:
         _validate_places = _mod.validate_places_tiered
         _validate_graph = _mod.validate_graph_connectivity
         _split_characters = _mod.split_characters_tiered
+        _CAST_TIERS = _mod.TIERS
+        _cast_word_count = _mod.word_count
     else:
         raise ImportError
 except Exception:
+    _CAST_TIERS = {}
+    def _cast_word_count(text): return len(re.findall(r"\b[\w’'-]+\b", text or "", re.UNICODE))
     def _validate_tiered_cast(*a, **kw): return []
     def _validate_places(*a, **kw): return []
     def _validate_graph(*a, **kw): return []
@@ -8087,6 +8091,74 @@ def _record_decisions(root: Path, path: str, round_number: int, value: dict[str,
     _write_json(target, stored)
 
 
+# The fields `validate.py` counts a cast row's words over, in its order.
+CAST_WORD_FIELDS = ("summary", "voice", "appearance", "past", "want", "need", "flaw", "wound", "arc", "secret", "description", "invariant")
+CAST_BUDGET_RULE = (
+    "a character row's words are counted over summary, voice, appearance, past, want, need, flaw, wound, arc and "
+    "secret together and must stay inside its tier's range; only the fields in required_fields are required, so a "
+    "row may leave the others out, and should rather than overshoot; where a brief gives a character more than its "
+    "tier holds, write what the brief states in fewer words, or move the row up one tier (set `tier`) while that "
+    "tier's count stays inside its allowed range, and record the move under decisions"
+)
+
+
+def _cast_words(row: dict[str, object]) -> int:
+    return _cast_word_count(" ".join(str(row[key]) for key in CAST_WORD_FIELDS if isinstance(row.get(key), str)))
+
+
+def _cast_budget(proposal: dict[str, object], scope: list[str]) -> dict[str, object] | None:
+    """Each cast row in `scope`, its words and its tier's range, and the room in every tier (M130).
+
+    A repair that writes a brief's arc into a minor character's ten fields lands at
+    twice its tier's range, and the validator's refusal was the first it heard of one.
+    """
+    characters = [row for row in proposal.get("characters", []) if isinstance(row, dict)]
+    if not _CAST_TIERS or not any("tier" in row for row in characters):
+        return None
+    tier_of = {str(row.get("id")): str(row.get("tier", "L4")).upper() for row in characters}
+    rows = {}
+    for row in characters:
+        row_id = str(row.get("id"))
+        spec = _CAST_TIERS.get(tier_of[row_id])
+        if row_id in scope and spec:
+            low, high = spec["words"]
+            rows[row_id] = {
+                "tier": tier_of[row_id], "words_now": _cast_words(row), "allowed": f"{low}-{high}",
+                "required_fields": list(spec["fields"]),
+            }
+    if not rows:
+        return None
+    counts = {tier: sum(1 for value in tier_of.values() if value == tier) for tier in _CAST_TIERS}
+    return {
+        "rows": rows,
+        "tiers": {
+            tier: {"count_now": counts[tier], "count_allowed": "{}-{}".format(*spec["count"]), "words": "{}-{}".format(*spec["words"])}
+            for tier, spec in _CAST_TIERS.items()
+        },
+        "rule": CAST_BUDGET_RULE,
+    }
+
+
+def _word_count_fixes(findings: list[dict[str, object]]) -> list[dict[str, object]]:
+    """The words each refused cast row must lose or gain, from the validator's findings."""
+    fixes = []
+    for row in findings:
+        if not re.fullmatch(r"tier\.L\d\.words", str(row.get("code"))):
+            continue
+        try:
+            low, high = (int(value) for value in str(row["expected"]).split("-"))
+            words = int(row["words"])
+        except (KeyError, ValueError):
+            continue
+        fix = {"id": row.get("id"), "words": words, "allowed": row["expected"]}
+        if words > high:
+            fix["cut_at_least"] = words - high
+        elif words < low:
+            fix["add_at_least"] = low - words
+        fixes.append(fix)
+    return fixes
+
+
 def _ask_designer_for_rows(
     root: Path,
     proposal: dict[str, object],
@@ -8111,11 +8183,17 @@ def _ask_designer_for_rows(
     fix. Returns the proposal, the parsed answer, the raw answer and the envelope."""
     tolerated = tolerated or []
     validation_errors: list[object] = []
+    budget = _cast_budget(proposal, scope)
+    if budget:
+        capsule["repair"] = {**capsule["repair"], "cast_budget": budget}
     for attempt in range(UNIVERSE_REPAIR_VALIDATION_ATTEMPTS):
         if validation_errors:
             # The designer is told what the validator refused (a cast row over its
             # word limit, say) and answers again, instead of the round being lost.
             capsule["repair"] = {**capsule["repair"], "validation_errors": validation_errors}
+            fixes = _word_count_fixes(validation_errors)
+            if fixes:
+                capsule["repair"]["word_counts"] = fixes
         envelope = build_envelope(
             root, role="designer", task_capsule=capsule, imports=["UNI-0001#kernel"], state={}, tools=[], max_output_tokens=12288
         )
@@ -8702,7 +8780,7 @@ def _audit_proposal(proposal: dict[str, object]) -> dict[str, object]:
 
 
 MAX_DESIGN_REPAIR_ROUNDS = 2
-UNIVERSE_REPAIR_VALIDATION_ATTEMPTS = 2
+UNIVERSE_REPAIR_VALIDATION_ATTEMPTS = 3
 # A finding often turns on a choice the brief leaves open (which of two orders, who owns a
 # clause, what sets a consequence off). The designer makes it; the repair never waits for
 # the author, who reads the result rather than being asked for it.

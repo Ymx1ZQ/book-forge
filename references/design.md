@@ -13,6 +13,11 @@ Use this route only for `design`.
   read. `design universe` audits again when a brief has changed since, or when
   the verdict predates this check; a changed brief also holds drafting until
   the universe is audited again.
+  A repair round is told each cast row's tier, its words now, the tier's
+  range and required fields, and how full every tier is. A row may leave out
+  the fields its tier does not require, or move up one tier while that tier's
+  count stays in range. An answer outside the range goes back with the words to
+  cut or add, up to three answers per round.
 - `design book --book BOOK-ID` makes the same two-call pattern for premise,
   causal arc, entry/exit state, chapter contracts, relation imports, and exact
   obligation targets.
