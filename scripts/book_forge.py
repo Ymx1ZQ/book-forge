@@ -7413,6 +7413,40 @@ def _auditor_question_hash() -> str:
         return ""
 
 
+# What the universe audit is asked about the briefs (M129). It travels in the
+# envelope, so the book audits keep their question hash and their verdicts; the
+# universe verdict records it in `briefs`, with the briefs it was read against.
+UNIVERSE_BRIEF_CHECK = (
+    "`briefs` holds the author's briefs, keyed by file path: the universe's and each registered book's. "
+    "What a brief states about a person, place, faction, era or event is the author's decision. A canon row "
+    "that contradicts it (another hair colour, another relation to someone, another job or workplace, another "
+    "date) is blocking: cite the row's field as usual (e.g. `CHR-0002#appearance`) and the brief by its path, "
+    "and name the row in `repair_scope`. A row that adds detail a brief does not state is not a finding, and "
+    "neither is a brief that says less than the canon."
+)
+UNIVERSE_BRIEFS_STAND = (
+    "what the briefs state about a person, place, faction, era or event is the author's decision; "
+    "a row agrees with them and adds detail only where they are silent"
+)
+
+
+def _universe_briefs(root: Path, *, books_only: bool = False) -> dict[str, object]:
+    """The briefs the universe canon answers to, keyed by their path in the project."""
+    briefs: dict[str, object] = {}
+    path = root / "universe" / "design-brief.json"
+    if not books_only and path.is_file():
+        briefs["universe/design-brief.json"] = _read_json(path)
+    for book in list_books(root):
+        relative = f"books/{book['id']}/book-brief.json"
+        if (root / relative).is_file():
+            briefs[relative] = _read_json(root / relative)
+    return briefs
+
+
+def _briefs_hash(root: Path) -> str:
+    return _sha256_bytes(_json_bytes({"check": UNIVERSE_BRIEF_CHECK, "briefs": _universe_briefs(root)}))
+
+
 TIMELINE_CATEGORIES = ("eras", "events")
 
 
@@ -7535,6 +7569,12 @@ def _design_audit_record(
         closed = sorted(_closed_chapter_ids(root, book_id))
         if closed:
             scope = {**scope, "closed_chapters": closed}
+    if scope.get("scope") == "universe":
+        # Without the briefs the auditor cannot see the designer depart from them,
+        # and a canon that does so was cleared (M129).
+        briefs = _universe_briefs(root)
+        if briefs:
+            scope = {**scope, "briefs": briefs, "brief_check": UNIVERSE_BRIEF_CHECK}
     chapters = [row for row in (scope.get("proposal") or {}).get("chapters", []) if isinstance(row, dict)]
     if len(chapters) > BOOK_AUDIT_SLICE_SIZE:
         claim, findings, results, envelope, unverifiable = _run_book_audit_chunked(root, task_id, scope, imports, runner)
@@ -7585,6 +7625,8 @@ def _design_audit_record(
     if book_id:
         record["design"] = _audited_design(root, book_id)
         record["timeline"] = _timeline_hash(root)
+    if scope.get("scope") == "universe":
+        record["briefs"] = _briefs_hash(root)
     _complete_model_task(root, task_id, claim, {output_path: _json_bytes(record)}, result, envelope)
     if record["state"] == "blocked":
         # The verdict is on disk, but the job is not done: a task left `succeeded`
@@ -8147,6 +8189,7 @@ def _repair_blocked_universe(root, proposal, audit, runner):
                 "findings": [row for row in findings if set(str(v) for v in row.get("repair_scope", [])) & set(scope)],
                 "rewrite_only": scope,
                 "decide": REPAIR_DECIDES,
+                "briefs_stand": UNIVERSE_BRIEFS_STAND,
                 "answer": (
                     "one JSON object keyed by category (kernel, eras, events, places, factions, characters), each a list of "
                     "the corrected rows with the SAME ids; to drop a row that duplicates another, list its id under "
@@ -8164,6 +8207,7 @@ def _repair_blocked_universe(root, proposal, audit, runner):
                 row for category in UNIVERSE_REPAIR_CATEGORIES for row in proposal.get(category, [])
                 if isinstance(row, dict) and str(row.get("id")) in scope
             ],
+            "briefs": _universe_briefs(root),
         }
         proposal, value, answer, envelope = _ask_designer_for_rows(
             root, proposal, capsule, scope, round_dir, runner, label="Universe repair", slug="repair"
@@ -8199,10 +8243,13 @@ def execute_universe_design(project: Path | str, *, provider=None, chorus_models
         # question the auditor asks today: correcting the auditor has to invalidate
         # its own conclusions rather than leave them to be built on.
         record = _read_json(root / "universe" / "design-audit.json")
-        if record.get("state") == "design_clean" and record.get("question") == _auditor_question_hash():
+        asked = record.get("question") == _auditor_question_hash()
+        if record.get("state") == "design_clean" and asked and record.get("briefs") == _briefs_hash(root):
             return {**record, "calls": 0}
-        if record.get("state") == "design_clean":
+        if record.get("state") == "design_clean" and not asked:
             print("[canon-auditor] the stored verdict was written under a different auditor; auditing again", file=sys.stderr)
+        elif record.get("state") == "design_clean":
+            print("[canon-auditor] the stored verdict did not read the briefs as they now stand; auditing again", file=sys.stderr)
         _reopen_task(root, "AUDIT-UNI-0001")
     plan = _load_plan(root)
     design_task = next(task for task in plan["tasks"] if task["id"] == "DESIGN-UNI-0001")
@@ -8240,9 +8287,13 @@ def execute_universe_design(project: Path | str, *, provider=None, chorus_models
     else:
         repair_context = {}
     should_chorus = (not no_chorus) and _chorus_enabled(config)
+    # A book registered before the universe is designed has a brief that may say
+    # more about the cast than the universe's does; the canon answers to it too (M129).
+    book_briefs = _universe_briefs(root, books_only=True)
     base_capsule = {
         "scope": "universe",
         "brief": brief,
+        **({"book_briefs": book_briefs, "briefs_stand": UNIVERSE_BRIEFS_STAND} if book_briefs else {}),
         "continuities": _continuities(root)["continuities"],
         **repair_context,
         **({"chorus_report": _latest_chorus_report(root, "universe")} if with_chorus_context and _latest_chorus_report(root, "universe") else {}),
@@ -10889,7 +10940,11 @@ def _universe_audit_blocks(root: Path) -> bool:
         return False
     path = root / "universe" / "design-audit.json"
     verdict = _read_json(path) if path.is_file() else {}
-    return verdict.get("state") != "design_clean" or verdict.get("question") != _auditor_question_hash()
+    if verdict.get("state") != "design_clean" or verdict.get("question") != _auditor_question_hash():
+        return True
+    # A verdict from before M129 never read the briefs. It still stands here, so a
+    # book being drafted is not re-audited mid-run; `design universe` audits it again.
+    return "briefs" in verdict and verdict["briefs"] != _briefs_hash(root)
 
 
 def _require_clean_universe(root: Path, book_id: str, chapter_id: str, provider=None) -> bool:

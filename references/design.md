@@ -5,6 +5,14 @@ Use this route only for `design`.
 - `design universe` makes one high-reasoning designer call followed by one
   independent canon-auditor call. It creates stable world rules, chronology,
   places, factions, characters, themes, and style blocks.
+  The designer is given the universe brief and the brief of every book already
+  registered, and the auditor reads the same briefs: a canon row that
+  contradicts what a brief states about a person, place, faction, era or event
+  is blocking and is repaired against the brief, while detail a brief does not
+  state is the designer's to add. The verdict records a hash of the briefs it
+  read. `design universe` audits again when a brief has changed since, or when
+  the verdict predates this check; a changed brief also holds drafting until
+  the universe is audited again.
 - `design book --book BOOK-ID` makes the same two-call pattern for premise,
   causal arc, entry/exit state, chapter contracts, relation imports, and exact
   obligation targets.
