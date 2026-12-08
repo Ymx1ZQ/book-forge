@@ -7052,3 +7052,12 @@ Seen 2026-12-08, right after M129, on the same project: the audit named the rows
 - [x] Tests: the budget is in the capsule for tiered character rows and absent for an untiered cast or a scope with no character; a refusal on words sends `word_counts` with the cut; a row moved up a tier within the count passes; three attempts before the round fails.
 
 Result: 6 tests in `tests/test_universe_cast_budget.py`, run against the real tier validator, a move into a full tier refused among them. The timeline repair goes through the same function and gets the budget only when its scope names a cast row. The universe, timeline, gate and repair suites pass.
+
+### M131 — A design call that spends its ceiling reasoning is asked again lower, then on the fallback model ✅
+
+Seen 2026-12-08, right after M130, on the same project. The repair round wrote valid rows. The re-audit (canon-auditor, DeepSeek V4.1 Flash 1017 at `high`, an 87 KB envelope that now carries the briefs) ran eleven minutes and ended at `finish: length`, with 99,000 tokens of reasoning and 0 of output. The empty answer reached the parser as "Model output contains no JSON object", and the audit task was blocked. The same failure had blocked the audit once before, earlier the same day. The reviewers have had the remedy since M59/M64 (`_ask_past_empty`: one rung lower, then once on the fallback model), but `_run_design_role`, which runs the designer and the canon auditor, called the runner directly.
+
+- [x] `_run_design_role` asks through `_ask_past_empty` with the role's ladder, two asks, only lower, and the role's fallback. An answer that spent its ceiling at the pin is asked again one rung lower; if that also writes nothing, it is asked once on the fallback model. Only when all three write nothing is the task blocked, and the reason then says the ceiling was spent, not "no JSON object".
+- [x] Tests: the universe audit is answered at the second rung after an empty first answer, with a receipt that names the pin it stepped from; it is answered on the fallback model after both rungs were empty; it is blocked with the ceiling reason when every ask was empty; a runner that cannot take an effort is asked once, as before.
+
+Result: 4 tests in `tests/test_design_role_ceiling.py`. `test_design_chunking`'s length-retry test had used an empty answer that spent the ceiling; it now uses an answer cut short mid-object, the case the length retry still covers. `_run_with_length_retry` has no production caller.

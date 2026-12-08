@@ -95,12 +95,14 @@ class DesignChunkingTests(unittest.TestCase):
                 imports=[], state={}, tools=[], max_output_tokens=3000,
             )
             calls = {"n": 0}
+            # An answer cut short mid-object. One that wrote nothing at all is asked
+            # again lower inside `_run_design_role` (M131, tests/test_design_role_ceiling.py).
             def always_length(role, env, attempt_dir):
                 calls["n"] += 1
                 return {
-                    "text": "", "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash-1017",
+                    "text": '{"kernel": [{"id": "LAW-0001", "summary": "a', "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash-1017",
                     "variant": "max", "session_id": f"ses-len-{calls['n']}",
-                    "tokens": {"input": 100, "output": 0, "reasoning": 32000}, "cost": 0.001,
+                    "tokens": {"input": 100, "output": 3000, "reasoning": 29000}, "cost": 0.001,
                     "latency_ms": 5, "finish": "length",
                 }
             with self.assertRaises(bf.BookForgeError) as cm:

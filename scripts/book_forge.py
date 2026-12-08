@@ -6665,7 +6665,14 @@ def _run_design_role(
     attempt_dir = Path(claim["capsule"]).parent
     _write_bytes_atomic(attempt_dir / "envelope.json", envelope["bytes"])
     try:
-        result = runner(role, envelope, attempt_dir)
+        # An answer that spent its whole ceiling reasoning and wrote nothing is asked
+        # again one rung lower, then once on the fallback model (M131). It used to reach
+        # the parser as "no JSON object" and block the task: the universe audit of an
+        # envelope that carries the briefs spent 99,000 tokens reasoning at `high`.
+        result = _ask_past_empty(
+            runner, role, envelope, attempt_dir, *_role_ladder(root, role), asks=2, only_lower=True,
+            fallback=_role_fallback(root, role),
+        )
     except ProviderOutcomeUnknown as exc:
         if exc.session_id:
             mark_provider_accepted(root, str(claim["attempt"]), exc.session_id)

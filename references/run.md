@@ -98,8 +98,9 @@ chapter is promoted.
 - Never retry an `outcome_unknown` call. Never exceed one validated repair call
   or two concurrent review workers.
 
-A review that spends its whole output ceiling on reasoning and writes nothing is
-asked again one effort step lower, then once on the role's fallback model:
+A review, a design call or a canon audit that spends its whole output ceiling on
+reasoning and writes nothing is asked again one effort step lower, then once on
+the role's fallback model:
 Gemini 3.8 Flash at `high` unless the role already runs on it. A project names
 another fallback, or turns it off, in `book-forge.yaml`:
 
