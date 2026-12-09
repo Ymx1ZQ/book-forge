@@ -402,7 +402,8 @@ class UniverseVerdictAfterATimelineRewriteTests(TimelineProject):
         with contextlib.redirect_stderr(io.StringIO()):
             result = self.bf.execute_universe_design(self.project, provider=provider)
         self.assertEqual(result["state"], "design_clean")
-        self.assertEqual(provider.calls, ["audit"])
+        # The whole-world pass and the cast pass (M136).
+        self.assertEqual(provider.calls, ["audit", "audit"])
         audited = {row["id"]: row["era"] for row in provider.audit_scopes[0]["proposal"]["events"]}
         self.assertEqual(audited["EVT-0003"], "ERA-0003")
 

@@ -13,6 +13,14 @@ Use this route only for `design`.
   read. `design universe` audits again when a brief has changed since, or when
   the verdict predates this check; a changed brief also holds drafting until
   the universe is audited again.
+  After the whole-world pass, the audit reads the cast against the briefs in
+  passes of four characters: each pass holds those rows in full, every
+  character's id, name and tier, the kernel and the briefs, and compares each
+  field with every statement the briefs make about that person. Its findings
+  carry the pass in their id (`A-cast-2-F-001`). A pass whose answer cannot
+  be read is asked once more, then recorded as unread under `unverifiable`.
+  The check enters the briefs hash, so a verdict written before it is
+  audited again.
   A repair round is told each cast row's tier, its words now, the tier's
   range and required fields, and how full every tier is. A row may leave out
   the fields its tier does not require, or move up one tier while that tier's

@@ -5741,6 +5741,9 @@ def _synthetic_chunk_result(results: list[dict[str, object]], merged: dict[str, 
     GLM 5.3 Flash answered all 23 passes of a book and was refused (M66). With no
     answer to read them from, the role's default stands, as before."""
     answered = [row for row in results if row.get("model")]
+    # The receipt check reads the answer's model and variant against the pin; a re-ask
+    # one rung lower or a fallback answer says so, or the check refuses it (M136).
+    moved = {key: answered[-1][key] for key in ("stepped_from", "fell_back_from") if answered and answered[-1].get(key)}
     model = str(answered[-1]["model"]) if answered else MODEL_ID
     variant = str(answered[-1].get("variant") or ROLE_SPECS[role][1]) if answered else ROLE_SPECS[role][1]
     tokens = {"input": 0, "output": 0}
@@ -5765,6 +5768,7 @@ def _synthetic_chunk_result(results: list[dict[str, object]], merged: dict[str, 
         "cost": cost,
         "latency_ms": latency,
         "finish": "stop",
+        **moved,
     }
 
 
@@ -7444,6 +7448,20 @@ UNIVERSE_BRIEF_CHECK = (
     "and name the row in `repair_scope`. A row that adds detail a brief does not state is not a finding, and "
     "neither is a brief that says less than the canon."
 )
+# What each cast pass of the universe audit is asked (M136). It enters the briefs
+# hash, so a verdict written before the passes existed is audited again.
+CAST_BRIEF_CHECK = (
+    "`rows` are characters of the canon, and `cast` names every character so that relations can be read. "
+    "For each row, find every statement the briefs make about that person: in their own entry, in another "
+    "person's entry, in the plot, the kernel and the rules. Compare each statement with each field of the row: "
+    "temperament, appearance, past, work, places, dates, relations, what they know, what they want, their secret. "
+    "A field that states something else is blocking: a shy man written as charming, a secret the brief gives "
+    "replaced by another, an event dated or assigned differently, a memory the rules call true written as "
+    "invented. Cite the row's field (e.g. `CHR-0001#secret`) and the brief by its path, quote both in the issue, "
+    "say what the row must say instead, and name the row in `repair_scope`. Detail the briefs leave unstated is "
+    "not a finding. Report on the rows in `rows` only."
+)
+CAST_AUDIT_GROUP = 4
 UNIVERSE_BRIEFS_STAND = (
     "what the briefs state about a person, place, faction, era or event is the author's decision; "
     "a row agrees with them and adds detail only where they are silent"
@@ -7464,7 +7482,103 @@ def _universe_briefs(root: Path, *, books_only: bool = False) -> dict[str, objec
 
 
 def _briefs_hash(root: Path) -> str:
-    return _sha256_bytes(_json_bytes({"check": UNIVERSE_BRIEF_CHECK, "briefs": _universe_briefs(root)}))
+    return _sha256_bytes(_json_bytes({
+        "check": UNIVERSE_BRIEF_CHECK, "cast_check": CAST_BRIEF_CHECK, "briefs": _universe_briefs(root),
+    }))
+
+
+def _audit_cast_against_briefs(
+    root: Path, task_id: str, claim: dict[str, object], scope: dict[str, object], runner,
+) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
+    """One audit pass per CAST_AUDIT_GROUP character rows, each read against the briefs (M136).
+
+    The whole-world pass reads a canon of thirty characters and two briefs in one
+    envelope of 34,000 tokens. It found the coarse contradictions and cleared a
+    protagonist the brief calls shy written as charming, and a secret the brief
+    gives replaced by another; a separate review found 39. A pass that holds four
+    rows and the briefs has room to compare them field by field.
+
+    Runs under the whole-world pass's claim. Returns the findings, the answers paid
+    for, the passes set aside and each paid call's telemetry: an answer that cannot
+    be read is asked once more, and is then recorded as unread rather than ending
+    the audit, as a book window is.
+    """
+    proposal = scope.get("proposal") if isinstance(scope.get("proposal"), dict) else {}
+    characters = [row for row in proposal.get("characters", []) if isinstance(row, dict) and row.get("id")]
+    if not characters or not scope.get("briefs"):
+        return [], [], [], []
+    attempt_dir = Path(claim["capsule"]).parent
+    telemetry: list[dict[str, object]] = []
+    cast = [{key: row[key] for key in ("id", "name", "tier") if key in row} for row in characters]
+    findings: list[dict[str, object]] = []
+    results: list[dict[str, object]] = []
+    unread: list[dict[str, object]] = []
+    for number, start in enumerate(range(0, len(characters), CAST_AUDIT_GROUP), 1):
+        slug = f"cast-{number}"
+        pass_scope = {
+            "scope": "universe",
+            # The auditor's prompt reads `pass` as the whole of its remit.
+            "pass": f"{slug}: the characters in `rows`, each compared with the briefs as `brief_check` says",
+            "rows": characters[start:start + CAST_AUDIT_GROUP],
+            "cast": cast,
+            "kernel": proposal.get("kernel", []),
+            "briefs": scope["briefs"],
+            "brief_check": CAST_BRIEF_CHECK,
+        }
+        envelope = build_envelope(
+            root, role="canon-auditor", task_capsule={"design_scope": pass_scope, "required_output": {"findings": []}},
+            imports=[], state={}, tools=[], max_output_tokens=3000,
+        )
+        _write_bytes_atomic(attempt_dir / f"envelope-{slug}.json", envelope["bytes"])
+        result = _cached_call(root, task_id, envelope)
+        if result is not None:
+            print(f"[canon-auditor] {slug} answered from a call this project already paid for", file=sys.stderr)
+        bound: dict[str, object] | None = None
+        rows: list[dict[str, object]] = []
+        failure: BookForgeError | None = None
+        for ask in (1, 2):
+            try:
+                if result is None:
+                    result = _ask_past_empty(
+                        runner, "canon-auditor", envelope, attempt_dir, *_role_ladder(root, "canon-auditor"),
+                        asks=2, only_lower=True, fallback=_role_fallback(root, "canon-auditor"),
+                    )
+                    results.append(result)
+                    telemetry.append({
+                        "pass": slug, "estimated_input_tokens": envelope["estimated_input_tokens"],
+                        "tokens": result.get("tokens") or {},
+                        **{key: result[key] for key in ("model", "variant", "stepped_from", "fell_back_from") if result.get(key)},
+                    })
+                    mark_provider_accepted(root, str(claim["attempt"]), str(result["session_id"]))
+                    _write_bytes_atomic(attempt_dir / f"raw-{slug}.txt", str(result.get("text", "")).encode())
+                bound = _bind_audit_evidence(root, scope, _parse_contract_json(str(result["text"])))
+                rows = _validate_audit_output(bound)
+                failure = None
+                break
+            except (ContextOverflowError, ProviderOutcomeUnknown, RunPaused, ProviderLimitReached):
+                raise
+            except BookForgeError as exc:
+                failure, result, bound = exc, None, None
+                if ask == 1:
+                    _wait_before_retry("canon-auditor", slug, ask, exc, runner)
+        if bound is None:
+            print(f"[canon-auditor] {slug} was asked twice and gave no answer that could be read; set aside unread", file=sys.stderr)
+            unread.append({
+                "id": f"A-{slug}-unread", "pass": slug, "severity": "note",
+                "issue": f"This pass was asked twice and gave no answer that could be read: {failure}",
+                "unresolved": [slug],
+            })
+            continue
+        _remember_call(root, task_id, envelope, result, {"category": "cast"})
+        for row in bound.get("unverifiable", []):
+            row["id"] = f"A-{slug}-{row.get('id', '000')}"
+            row["pass"] = slug
+        unread.extend(bound.get("unverifiable", []))
+        for row in rows:
+            row["id"] = f"A-{slug}-{row.get('id', '000')}"
+            row["pass"] = slug
+        findings.extend(rows)
+    return findings, results, unread, telemetry
 
 
 TIMELINE_CATEGORIES = ("eras", "events")
@@ -7618,6 +7732,26 @@ def _design_audit_record(
         except BookForgeError as exc:
             _set_attempt_failure(root, str(claim["attempt"]), block=True, reason=str(exc))
             raise
+        if scope.get("scope") == "universe" and scope.get("briefs"):
+            # The whole-world pass misses what a pass on four characters finds (M136).
+            cast_findings, cast_results, cast_unread, cast_telemetry = _audit_cast_against_briefs(
+                root, task_id, claim, scope, runner,
+            )
+            findings = [*findings, *cast_findings]
+            unverifiable = [*unverifiable, *cast_unread]
+            if cast_results:
+                # The receipt spans several calls: its input is checked call by call, and
+                # it names the model and variant of the whole-world call, as before.
+                named = {key: result[key] for key in ("model", "variant", "stepped_from", "fell_back_from") if result.get(key)}
+                world = {
+                    "pass": "world", "estimated_input_tokens": envelope["estimated_input_tokens"],
+                    "tokens": result.get("tokens") or {}, **named,
+                }
+                result = _synthetic_chunk_result([result, *cast_results], {"findings": findings}, role="canon-auditor")
+                result.pop("stepped_from", None)
+                result.pop("fell_back_from", None)
+                result.update(named)
+                result["chunk_telemetry"] = [world, *cast_telemetry]
     if unverifiable:
         # A citation nobody can look up is recorded and the run goes on. It used to
         # be a third verdict, `needs_review`, which asked a person — and which the

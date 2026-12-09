@@ -112,7 +112,8 @@ class UniverseDesignTests(unittest.TestCase):
         result = self.bf.execute_universe_design(self.project, provider=provider)
         self.assertEqual(result["state"], "design_clean")
         self.assertEqual(result["calls"], len(self.bf.UNIVERSE_DESIGN_CHUNKS) + 1)
-        self.assertEqual(provider.calls, ["designer"] * len(self.bf.UNIVERSE_DESIGN_CHUNKS) + ["canon-auditor"])
+        # The whole-world pass, then one cast pass for the fixture's characters (M136).
+        self.assertEqual(provider.calls, ["designer"] * len(self.bf.UNIVERSE_DESIGN_CHUNKS) + ["canon-auditor"] * 2)
         report = self.bf.telemetry_report(self.project, strict=True)
         self.assertEqual(report["calls"]["with_receipts"], 2)
 
@@ -157,7 +158,8 @@ class UniverseDesignTests(unittest.TestCase):
         record = self.bf.execute_universe_design(self.project, provider=provider)
         self.assertEqual(record["state"], "design_clean")
         self.assertEqual(record["findings"], [])
-        self.assertEqual([row["id"] for row in record["unverifiable"]], ["F-0001"])
+        # The scripted auditor gives the cast pass the same answer, set aside the same way (M136).
+        self.assertEqual([row["id"] for row in record["unverifiable"]], ["F-0001", "A-cast-1-F-0001"])
         self.assertIn("nowhere/not-a-file.md", record["unverifiable"][0]["unresolved"])
 
     def test_resumes_audit_alone_when_design_already_promoted(self):
@@ -176,7 +178,7 @@ class UniverseDesignTests(unittest.TestCase):
         rerun = DesignProvider(clean_proposal(), audit={"findings": []})
         result = self.bf.execute_universe_design(self.project, provider=rerun)
         self.assertEqual(result["state"], "design_clean")
-        self.assertEqual(rerun.calls, ["canon-auditor"], "the design is not run again")
+        self.assertEqual(rerun.calls, ["canon-auditor"] * 2, "the design is not run again; the audit is two passes (M136)")
 
 
     def test_promotes_designer_row_keys_into_summary_blocks(self):
@@ -288,7 +290,7 @@ class UniverseDesignTests(unittest.TestCase):
         first = DesignProvider(clean_proposal())
         self.bf.execute_universe_design(self.project, provider=first)
         self.assertTrue((self.project / "universe/canon/places/PLC-0001.md").is_file())
-        self.assertEqual(first.calls, ["designer"] * len(self.bf.UNIVERSE_DESIGN_CHUNKS) + ["canon-auditor"])
+        self.assertEqual(first.calls, ["designer"] * len(self.bf.UNIVERSE_DESIGN_CHUNKS) + ["canon-auditor"] * 2)
 
         enriched = clean_proposal()
         enriched["characters"].append({"id": "CHR-0002", "name": "Serafina", "summary": "The bar owner who sees everything.", "voice": "Rapid Barese dialect, warm and cutting."})

@@ -122,7 +122,8 @@ class UniverseBriefTests(unittest.TestCase):
         self.bf._write_book_brief(self.project, "BOOK-0001", json.dumps({"characters": "Ines is the ex he leaves twice; red coat."}))
         self.assertTrue(self.bf._universe_audit_blocks(self.root))
         again = self.design()
-        self.assertEqual([name for name, _ in again.calls], ["canon-auditor"])
+        # The whole-world pass and one cast pass, both reading the changed brief (M136).
+        self.assertEqual([name for name, _ in again.calls], ["canon-auditor", "canon-auditor"])
         self.assertFalse(self.bf._universe_audit_blocks(self.root))
 
     def test_a_verdict_from_before_the_briefs_holds_nothing_but_design_universe_audits_it(self):

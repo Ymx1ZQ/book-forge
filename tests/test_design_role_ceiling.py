@@ -89,14 +89,15 @@ class DesignRoleCeilingTests(unittest.TestCase):
     def test_an_audit_that_wrote_nothing_is_answered_one_rung_lower(self):
         provider = Provider(empty=1)
         self.assertEqual(self.design(provider)["state"], "design_clean")
-        self.assertEqual(provider.audits(), [(None, None), ("medium", None)])
+        # The last call is the cast pass, which reads the characters against the briefs (M136).
+        self.assertEqual(provider.audits(), [(None, None), ("medium", None), (None, None)])
         receipt = self.audit_receipt()
         self.assertEqual((receipt["variant"], receipt["stepped_from"]), ("medium", "high"))
 
     def test_an_audit_empty_on_both_rungs_is_answered_on_the_fallback_model(self):
         provider = Provider(empty=2)
         self.assertEqual(self.design(provider)["state"], "design_clean")
-        self.assertEqual(provider.audits(), [(None, None), ("medium", None), (self.fallback["variant"], self.fallback["model"])])
+        self.assertEqual(provider.audits(), [(None, None), ("medium", None), (self.fallback["variant"], self.fallback["model"]), (None, None)])
         self.assertEqual(self.audit_receipt()["fell_back_from"], MODEL)
 
     def test_an_audit_empty_on_every_ask_is_blocked_for_the_ceiling(self):

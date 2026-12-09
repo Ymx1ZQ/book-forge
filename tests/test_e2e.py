@@ -95,6 +95,7 @@ def _isolate_translator(bf, project):
 class FixtureProvider:
     def __init__(self):
         self.calls = []
+        self.cast_passes = 0
         self.lock = threading.Lock()
 
     def __call__(self, role, envelope, attempt_dir):
@@ -104,6 +105,8 @@ class FixtureProvider:
                 value = universe_proposal() if task["scope"] == "universe" else book_design_chunk(task.get("chunk") or {})
             elif role == "canon-auditor":
                 value = {"findings": []}
+                # A universe audit's cast pass reads `rows` against the briefs (M136).
+                self.cast_passes += int("rows" in (task.get("design_scope") or {}))
             elif role == "writer":
                 value = {"prose_markdown": prose("memory"), "beat_map": [{"beat": "Mara chooses to open the archive", "evidence": "She opens it."}], "consequences": []}
             elif role == "cold-reader":
@@ -190,7 +193,9 @@ class EndToEndTests(unittest.TestCase):
             # attempt each, so accepted counts attempts, not provider calls: eight
             # category calls for the universe, and a spine plus one chapter slice
             # for the single-chapter book.
-            folded = (len(bf.UNIVERSE_DESIGN_CHUNKS) - 1) + (1 + len(bf._book_design_chunks(1)) - 1)
+            # The universe audit folds its cast passes into its attempt too (M136).
+            self.assertGreater(provider.cast_passes, 0)
+            folded = (len(bf.UNIVERSE_DESIGN_CHUNKS) - 1) + (1 + len(bf._book_design_chunks(1)) - 1) + provider.cast_passes
             self.assertEqual(report["calls"]["accepted"], len(provider.calls) - folded)
             self.assertFalse(any(path.name.upper() == "CLAUDE.MD" for path in project.rglob("*")))
             self.assertFalse(any(path.suffix == ".sh" for path in project.rglob("*")))
