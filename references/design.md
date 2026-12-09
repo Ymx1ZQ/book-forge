@@ -33,6 +33,14 @@ Use this route only for `design`.
   the briefs name who has no row. An answer that leaves a tier outside its
   count goes back with the rows the tier must gain or lose. A row under any id
   the round was not given is ignored.
+  A round with more than six rows to rewrite or create asks for them in slices
+  of at most six, kept in `round-N/slice-K/`: rows one finding names stay
+  together, slices that create rows go first, and each slice reads the canon
+  as the slices before it left it and must leave it valid. The round is
+  written and audited once, after its last slice. A repair answer that spent
+  its ceiling with nothing written is asked again one rung lower, then on the
+  fallback model, and every call, a failed one included, is recorded in the
+  slice's `calls-repair.json`.
 - `design universe --findings FILE` repairs the canon against a review made
   outside the engine, since the canon is never edited by hand. FILE is a JSON
   list of findings, or `{"findings": [...]}`. Each names its rows in

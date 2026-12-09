@@ -8352,6 +8352,55 @@ def _word_count_fixes(findings: list[dict[str, object]]) -> list[dict[str, objec
     return fixes
 
 
+def _record_repair_call(round_dir: Path, slug: str, row: dict[str, object]) -> None:
+    """Append one repair call's telemetry as it happens, a failed call included (M137)."""
+    path = round_dir / f"calls-{slug}.json"
+    calls = _read_json(path).get("calls", []) if path.is_file() else []
+    _write_json(path, {"schema": 1, "calls": [*calls, {**row, "at": time.time()}]})
+
+
+# A repair answer for 45 rows reasoned for 44,288 tokens and wrote nothing (M137).
+UNIVERSE_REPAIR_SLICE_ROWS = 6
+
+
+def _universe_repair_slices(findings: list[dict[str, object]], ids: list[str], creatable: set[str],
+                   limit: int = UNIVERSE_REPAIR_SLICE_ROWS) -> list[list[str]]:
+    """The rows a universe repair asks for together, in order (M137).
+
+    Rows one finding names stay in one slice, so the designer settles that finding
+    in one answer; a finding naming more rows than `limit` gets a slice of its own.
+    Slices holding a row to create go first: a later slice then reads the created
+    row as canon and does not invent the same person again to fill a tier.
+    """
+    parent = {value: value for value in ids}
+
+    def find(value: str) -> str:
+        while parent[value] != value:
+            parent[value] = parent[parent[value]]
+            value = parent[value]
+        return value
+
+    for finding in findings:
+        named = sorted({str(v) for v in finding.get("repair_scope", [])} & set(parent))
+        for other in named[1:]:
+            parent[find(other)] = find(named[0])
+    groups: dict[str, list[str]] = {}
+    for value in sorted(ids):
+        groups.setdefault(find(value), []).append(value)
+    ordered = sorted(groups.values(), key=lambda group: (not (set(group) & creatable), group[0]))
+    slices: list[list[str]] = []
+    current: list[str] = []
+    for group in ordered:
+        creating = bool(set(group) & creatable)
+        if current and (len(current) + len(group) > limit or bool(set(current) & creatable) != creating):
+            slices.append(current)
+            current = []
+        current = [*current, *group]
+    if current:
+        slices.append(current)
+    return slices
+
+
 def _ask_designer_for_rows(
     root: Path,
     proposal: dict[str, object],
@@ -8401,7 +8450,18 @@ def _ask_designer_for_rows(
             root, role="designer", task_capsule=capsule, imports=["UNI-0001#kernel"], state={}, tools=[], max_output_tokens=12288
         )
         _write_bytes_atomic(round_dir / f"envelope-{slug}.json", envelope["bytes"])
-        answer = runner("designer", envelope, round_dir)
+        try:
+            # An answer that spent its ceiling with nothing written is asked again one
+            # rung lower, then on the fallback model (M137): the repair called the
+            # runner directly and lost a round to one empty answer.
+            answer = _ask_past_empty(
+                runner, "designer", envelope, round_dir, *_role_ladder(root, "designer"), asks=2, only_lower=True,
+                fallback=_role_fallback(root, "designer"),
+            )
+        except BookForgeError as exc:
+            _record_repair_call(round_dir, slug, {"error": str(exc)})
+            raise
+        _record_repair_call(round_dir, slug, {"role": "designer", **_chorus_telemetry(answer, envelope)})
         _write_bytes_atomic(round_dir / f"raw-{slug}.txt", str(answer.get("text", "")).encode())
         try:
             value = _parse_chunked_contract(str(answer.get("text", "")), max_bytes=12288 * 4)
@@ -8467,65 +8527,82 @@ def _repair_blocked_universe(root, proposal, audit, runner):
         missing = sorted(value for value in named - set(rows) if _category_of(value))
         if not scope and not missing:
             return proposal, audit
-        # A removal can take a tier below its count: the repair may then create a
-        # character the briefs name under one of these ids (M134).
-        new_ids = (
-            [value for value in _new_character_ids(proposal) if value not in missing]
-            if any(value.startswith("CHR-") for value in [*scope, *missing]) else []
-        )
         # What the design wrote before this round is its own commit; the round is the next.
         _commit_step_so_far()
         _log_step(7, 7, f"universe repair {round_number}/{UNIVERSE_REPAIR_ROUNDS} on {', '.join([*scope, *missing])}", "→")
         round_dir = root / ".book-forge" / "repairs" / "universe" / f"round-{round_number}"
         round_dir.mkdir(parents=True, exist_ok=True)
-        capsule = {
-            "scope": "universe",
-            "chunk": {"category": "repair", "part": "universe"},
-            "repair": {
-                "reason": "the independent canon audit found blocking contradictions",
-                "findings": [
-                    row for row in findings if set(str(v) for v in row.get("repair_scope", [])) & {*scope, *missing}
+        # A round folder holds this run's calls only: a previous run's telemetry read
+        # as this round's, and its slices would sit beside this run's (M137).
+        for stale in [*round_dir.glob("slice-*"), *round_dir.glob("calls-*.json"), round_dir / "repair-telemetry.json"]:
+            if stale.is_dir():
+                shutil.rmtree(stale)
+            elif stale.exists():
+                stale.unlink()
+        slices = _universe_repair_slices(findings, [*scope, *missing], set(missing))
+        decisions: list[object] = []
+        advisors: list[dict[str, object]] = []
+        for number, part in enumerate(slices, 1):
+            part_scope = [value for value in part if value in rows]
+            part_missing = [value for value in part if value not in rows]
+            # A removal can take a tier below its count: the repair may then create a
+            # character the briefs name under one of these ids (M134).
+            new_ids = (
+                [value for value in _new_character_ids(proposal) if value not in missing]
+                if any(value.startswith("CHR-") for value in part) else []
+            )
+            slice_dir = round_dir if len(slices) == 1 else round_dir / f"slice-{number}"
+            slice_dir.mkdir(parents=True, exist_ok=True)
+            if len(slices) > 1:
+                _log_step(7, 7, f"universe repair {round_number}/{UNIVERSE_REPAIR_ROUNDS} slice {number}/{len(slices)} on {', '.join(part)}", "→")
+            capsule = {
+                "scope": "universe",
+                "chunk": {"category": "repair", "part": "universe" if len(slices) == 1 else f"universe-{number}"},
+                "repair": {
+                    "reason": "the independent canon audit found blocking contradictions",
+                    "findings": [
+                        row for row in findings if set(str(v) for v in row.get("repair_scope", [])) & set(part)
+                    ],
+                    "rewrite_only": part_scope,
+                    "rows_to_create": part_missing,
+                    "new_character_ids": new_ids,
+                    "decide": REPAIR_DECIDES,
+                    "briefs_stand": UNIVERSE_BRIEFS_STAND,
+                    "answer": (
+                        "one JSON object keyed by category (kernel, eras, events, places, factions, characters), each a list of "
+                        "the corrected rows with the SAME ids; to drop a row that duplicates another, list its id under "
+                        "\"remove\"; write a row for each id in rows_to_create, from what the briefs and the findings say; "
+                        "create a character under one of new_character_ids only to keep a tier inside its count, and only "
+                        "one the briefs name who has no row; also list under \"decisions\" each choice you made "
+                        "({finding, choice, rows}); never add any other id"
+                    ),
+                },
+                "world": {
+                    category: _brief_rows(
+                        [row for row in proposal.get(category, []) if str(row.get("id")) not in part_scope],
+                        ("id", "name", "when", "era", "order", "summary", "tier"),
+                    )
+                    for category in UNIVERSE_REPAIR_CATEGORIES
+                },
+                "rows_to_rewrite": [
+                    row for category in UNIVERSE_REPAIR_CATEGORIES for row in proposal.get(category, [])
+                    if isinstance(row, dict) and str(row.get("id")) in part_scope
                 ],
-                "rewrite_only": scope,
-                "rows_to_create": missing,
-                "new_character_ids": new_ids,
-                "decide": REPAIR_DECIDES,
-                "briefs_stand": UNIVERSE_BRIEFS_STAND,
-                "answer": (
-                    "one JSON object keyed by category (kernel, eras, events, places, factions, characters), each a list of "
-                    "the corrected rows with the SAME ids; to drop a row that duplicates another, list its id under "
-                    "\"remove\"; write a row for each id in rows_to_create, from what the briefs and the findings say; "
-                    "create a character under one of new_character_ids only to keep a tier inside its count, and only "
-                    "one the briefs name who has no row; also list under \"decisions\" each choice you made "
-                    "({finding, choice, rows}); never add any other id"
-                ),
-            },
-            "world": {
-                category: _brief_rows(
-                    [row for row in proposal.get(category, []) if str(row.get("id")) not in scope],
-                    ("id", "name", "when", "era", "order", "summary", "tier"),
-                )
-                for category in UNIVERSE_REPAIR_CATEGORIES
-            },
-            "rows_to_rewrite": [
-                row for category in UNIVERSE_REPAIR_CATEGORIES for row in proposal.get(category, [])
-                if isinstance(row, dict) and str(row.get("id")) in scope
-            ],
-            "briefs": _universe_briefs(root),
-        }
-        proposal, value, answer, envelope = _ask_designer_for_rows(
-            root, proposal, capsule, scope, round_dir, runner, label="Universe repair", slug="repair",
-            creatable=[*missing, *new_ids],
-        )
-        _record_decisions(root, "universe/design-decisions.json", round_number, value, findings)
+                "briefs": _universe_briefs(root),
+            }
+            # Each slice leaves a canon the validator accepts, so the next one starts from one.
+            proposal, value, answer, envelope = _ask_designer_for_rows(
+                root, proposal, capsule, part_scope, slice_dir, runner, label="Universe repair", slug="repair",
+                creatable=[*part_missing, *new_ids],
+            )
+            decisions.extend(value.get("decisions", []) if isinstance(value.get("decisions"), list) else [])
+            advisors.append({"role": "designer", "slice": number, "rows": part, **_chorus_telemetry(answer, envelope)})
+        _record_decisions(root, "universe/design-decisions.json", round_number, {"decisions": decisions}, findings)
         for path, content in _universe_design_outputs(proposal).items():
             _write_bytes_atomic(root / path, content.encode() if isinstance(content, str) else content)
         _sweep_orphaned_canon(root, proposal)
         rebuild_indexes(root)
-        _write_json(
-            round_dir / "repair-telemetry.json",
-            {"schema": 1, "round": round_number, "advisors": [{"role": "designer", **_chorus_telemetry(answer, envelope)}]},
-        )
+        _write_json(round_dir / "repair-telemetry.json", {"schema": 1, "round": round_number, "advisors": advisors})
         _reopen_task(root, "AUDIT-UNI-0001")
         _forget_task_calls(root, "AUDIT-UNI-0001", touching=[])
         audit = _design_audit_record(
