@@ -10875,6 +10875,12 @@ class AdvanceHalted(BookForgeError):
     """The driver stopped on something only a person can decide."""
 
 
+def _paused_halt(root: Path) -> "AdvanceHalted":
+    """The halt `advance` ends on after `pause`, with the run settled to `paused` (M132)."""
+    _settle_run(root)
+    return AdvanceHalted("the run was paused with `pause`; `resume` continues it")
+
+
 def _halt_if_a_person_is_needed(state: dict[str, object], *, context: str = "") -> None:
     """Every halt names the failure, the task, and the command that resolves it."""
     suffix = f" ({context})" if context else ""
@@ -11176,15 +11182,14 @@ def advance_book(
                 return action()
             except AdvanceHalted:
                 raise
-            except RunPaused as exc:
-                # A pause is the person's decision, not a failure to retry: the stage
-                # used to ask twice more and end with "failed 3 times in a row" (M132).
-                _settle_run(root)
-                raise AdvanceHalted("the run was paused with `pause`; `resume` continues it") from exc
             except ProviderLimitReached:
                 # Settled before the call was made: three attempts spend three
                 # windows of latency for the same refusal.
                 raise
+            except RunPaused as exc:
+                # A pause is the person's decision, not a failure to retry: the stage
+                # used to ask twice more and end with "failed 3 times in a row" (M132).
+                raise _paused_halt(root) from exc
             except BookForgeError as exc:
                 last = str(exc)
                 failure = exc
