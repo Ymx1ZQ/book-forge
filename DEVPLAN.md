@@ -7099,3 +7099,21 @@ Seen 2026-12-09 on a world with a tiered cast. In two cases a universe repair co
 - [x] Tests: removing two duplicates from a tier at its minimum passes when the answer creates a character under a given new id. A finding that names a missing id creates that row. A row under an id that was not given is ignored. The `tier_counts` retry carries the gap.
 
 Result: 6 tests in `tests/test_universe_repair_creates_rows.py`. The cast-budget and universe-repair suites pass unchanged.
+
+### M135 — `design universe --findings FILE` repairs the canon against a review made outside the engine ✅
+
+Seen 2026-12-09: a universe audit came back clean while the canon still contradicted the briefs in plain sentences. A protagonist the brief calls shy was "charming", and a secret the brief gives was missing while another one stood in its place. A separate review found 39 such contradictions. The only way to apply them was to edit the canon by hand, which skips the cast budgets, the validator, the decisions record and the re-audit.
+
+- [x] `design universe --findings FILE` reads a JSON list of findings, or an object with a `findings` list. Each finding names the rows it concerns in `repair_scope` or `rows`; an id may carry a `#field`. The text is `issue`, or the finding's other text fields joined. The findings join the stored verdict's blocking findings and go through the normal repair rounds, with the cast and word budgets and the creation of missing rows. The audit then runs as usual. A finding that names no universe row refuses the whole file, before any call, and lists which findings. The command requires a designed universe and refuses `--refresh`.
+- [x] Tests: the file's findings reach the repair with their rows and text, together with a blocked verdict's findings. A finding with no universe row refuses the file. A bare list and `{findings: [...]}` both load.
+
+Result: 4 tests in `tests/test_universe_review_findings.py`.
+
+### M136 — The universe audit reads the cast against the briefs four characters at a time 🔄
+
+Seen 2026-12-09: a universe audit of a 34,000-token envelope, holding the whole canon and two briefs, came back clean. Yet the protagonist's temperament, his secret and a secondary character's past contradicted the briefs in plain sentences. A separate reviewer found 39 such contradictions. The single pass found the coarse ones and missed the rest. The book audit already reads in passes for the same reason (M60-era chunking).
+
+- [ ] After the whole-world pass, the universe audit asks one more pass per group of four character rows, under the same claim. Each pass holds the group's rows in full, every character's id, name and tier, the kernel and the briefs. It is asked to compare each field of each row with every statement the briefs make about that person, including statements made in another person's entry or in the plot. A field that states something else (a temperament, a secret replaced by another, a date or a relation) is blocking. Detail the briefs leave unstated is not a finding.
+- [ ] A pass's findings get the pass in their id (`A-cast-2-F-001`) and are bound and validated like any audit finding. An answer that cannot be read is asked again on its own once; if it still cannot be read, it is set aside as unread under `unverifiable` and printed, as the book audit's windows are. Each answer is remembered, so a replay after a crash costs nothing.
+- [ ] The check text enters the briefs hash, so a clean universe verdict written before it is audited again. `design universe` does so, and so does drafting through the existing gate.
+- [ ] Tests: a universe with nine characters asks one whole-world pass and three cast passes; each cast pass holds only its rows in full and every brief. A cast pass's blocking finding blocks the verdict and names the pass. A book audit asks no cast pass. A verdict written before this check is stale.

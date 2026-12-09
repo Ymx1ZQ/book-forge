@@ -25,6 +25,15 @@ Use this route only for `design`.
   the briefs name who has no row. An answer that leaves a tier outside its
   count goes back with the rows the tier must gain or lose. A row under any id
   the round was not given is ignored.
+- `design universe --findings FILE` repairs the canon against a review made
+  outside the engine, since the canon is never edited by hand. FILE is a JSON
+  list of findings, or `{"findings": [...]}`. Each names its rows in
+  `repair_scope` or `rows` (`CHR-0001` or `CHR-0001#secret`) and says what is
+  wrong in `issue`, or in other text fields (field, canon quote, brief quote,
+  fix), which are joined. They join the stored verdict's blocking findings and
+  go through the repair rounds above, then the audit runs as usual. A finding
+  that names no universe row refuses the file before any call. The audit does
+  not re-check the review's own findings: run the review again on the result.
 - `design book --book BOOK-ID` makes the same two-call pattern for premise,
   causal arc, entry/exit state, chapter contracts, relation imports, and exact
   obligation targets.

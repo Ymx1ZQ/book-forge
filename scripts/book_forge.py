@@ -8402,11 +8402,79 @@ def _repair_blocked_universe(root, proposal, audit, runner):
     return proposal, audit
 
 
+REVIEW_FINDING_KEYS = {"id", "rows", "repair_scope", "severity", "evidence"}
+
+
+def _review_findings(path: Path | str) -> list[dict[str, object]]:
+    """Findings from a review made outside the engine, shaped as the universe repair takes them (M135).
+
+    The file is a JSON list, or an object with a `findings` list. Each finding names
+    its rows in `repair_scope` or `rows` (an id may carry `#field`); its text is
+    `issue`, or its other text fields joined. A finding naming no universe row
+    refuses the file, so a mistyped id never turns into a repair that does nothing.
+    """
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise BookForgeError(f"--findings: cannot read {path}: {exc}") from exc
+    rows = value.get("findings") if isinstance(value, dict) else value
+    if not isinstance(rows, list) or not rows:
+        raise BookForgeError(f"--findings: {path} holds no findings list")
+    findings: list[dict[str, object]] = []
+    refused: list[str] = []
+    for number, row in enumerate(rows, 1):
+        label = f"#{number}" + (f" ({row.get('id')})" if isinstance(row, dict) and row.get("id") else "")
+        if not isinstance(row, dict):
+            refused.append(f"{label} is not an object")
+            continue
+        named = row.get("repair_scope", row.get("rows"))
+        named = [named] if isinstance(named, str) else named if isinstance(named, list) else []
+        ids = sorted({str(item).split("#", 1)[0].strip() for item in named} - {""})
+        if not ids or not all(_category_of(item) for item in ids):
+            refused.append(f"{label} names no universe row it can repair: {ids or 'none'}")
+            continue
+        issue = str(row.get("issue") or "").strip() or "; ".join(
+            f"{key}: {text}" for key, text in row.items()
+            if key not in REVIEW_FINDING_KEYS and isinstance(text, str) and text.strip()
+        )
+        if not issue:
+            refused.append(f"{label} says nothing about what is wrong")
+            continue
+        findings.append({
+            **{key: item for key, item in row.items() if key not in {"id", "rows"}},
+            "id": f"R-{number:03d}", "review_id": row.get("id"), "severity": "blocking",
+            "issue": issue, "repair_scope": ids,
+        })
+    if refused:
+        raise BookForgeError("--findings: nothing was repaired; " + "; ".join(refused))
+    return findings
+
+
 @_step(lambda arguments: "design universe")
-def execute_universe_design(project: Path | str, *, provider=None, chorus_models: str | None = None, no_chorus: bool = False, no_post_chorus: bool = False, with_chorus_context: bool = False, refresh: bool = False, skip_brief: bool = False) -> dict[str, object]:
+def execute_universe_design(project: Path | str, *, provider=None, chorus_models: str | None = None, no_chorus: bool = False, no_post_chorus: bool = False, with_chorus_context: bool = False, refresh: bool = False, skip_brief: bool = False, findings: Path | str | None = None) -> dict[str, object]:
     root = _project_root(project)
     runner = provider or run_opencode_role
     tasks = schedule_universe_design(root)
+    if findings is not None:
+        # A review the engine did not make goes through the same repair rounds as
+        # its own audit, then the audit runs as usual (M135).
+        if refresh:
+            raise BookForgeError("--findings repairs the designed universe; it cannot be combined with --refresh")
+        review = _review_findings(findings)
+        design = next(task for task in _load_plan(root)["tasks"] if task["id"] == "DESIGN-UNI-0001")
+        if design["state"] != "succeeded" or not (root / "universe" / "design.json").is_file():
+            raise BookForgeError("--findings needs a designed universe; run `design universe` first")
+        proposal = _read_json(root / "universe" / "design.json")
+        audit_path = root / "universe" / "design-audit.json"
+        stored = _read_json(audit_path) if audit_path.is_file() else {}
+        held = _blocking(stored) if stored.get("state") == "blocked" else []
+        print(f"[design universe] repairing against {len(review)} review finding(s) from {findings}", file=sys.stderr)
+        proposal, audit = _repair_blocked_universe(
+            root, proposal, {"state": "blocked", "findings": [*held, *review]}, runner,
+        )
+        if _blocking(audit):
+            raise BookForgeError(f"Independent design audit found blocking issues: {json.dumps(audit['findings'], sort_keys=True)}")
+        return {**audit, "review_findings": len(review)}
     if refresh:
         _reset_universe_design_tasks(root)
     elif all(task["state"] == "succeeded" for task in tasks):
@@ -20148,6 +20216,7 @@ def build_parser() -> argparse.ArgumentParser:
     design.add_argument("--with-chorus-context", action="store_true", help="Inject latest chorus report into designer capsule")
     design.add_argument("--refresh", action="store_true", help="Universe only: re-run the design cycle against the current brief (pre-book only)")
     design.add_argument("--skip-brief", action="store_true", help="Bypass 00-BRIEF gate (or answer usa default)")
+    design.add_argument("--findings", type=Path, help="Universe only: JSON findings from a review outside the engine, repaired through the normal rounds and then audited")
     run = commands.add_parser("run")
     run.add_argument("--book")
     run.add_argument("--task")
@@ -20318,7 +20387,7 @@ def _run_command(args: argparse.Namespace) -> int:
                 raise BookForgeError("design sync-outline requires --book")
             print(json.dumps(design_sync_outline(args.project, args.book), sort_keys=True))
         elif args.command == "design" and args.scope == "universe":
-            print(json.dumps(execute_universe_design(args.project, chorus_models=args.chorus_models, no_chorus=args.no_chorus, no_post_chorus=args.no_post_chorus, with_chorus_context=args.with_chorus_context, refresh=args.refresh, skip_brief=args.skip_brief), sort_keys=True))
+            print(json.dumps(execute_universe_design(args.project, chorus_models=args.chorus_models, no_chorus=args.no_chorus, no_post_chorus=args.no_post_chorus, with_chorus_context=args.with_chorus_context, refresh=args.refresh, skip_brief=args.skip_brief, findings=args.findings), sort_keys=True))
         elif args.command == "design" and args.scope == "book":
             if not args.book:
                 raise BookForgeError("design book requires --book")
