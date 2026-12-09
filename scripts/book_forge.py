@@ -18376,6 +18376,11 @@ def _reset_paths(root: Path, book_id: str, scope: str, locale: str | None = None
         targets.extend(sorted(book.glob(f"translations/*/chapters/{chapter}.md")))
         for directory in ("reviews", "work", "coldread-state"):
             targets.extend(_chapter_workspace(book, directory, chapter))
+        if scope == "prose":
+            # What the continuity ledger extracted from the chapter (M133).
+            facts = book / "work" / "continuity" / "facts" / f"{chapter}.json"
+            if facts.exists():
+                targets.append(facts)
         editions = root / "dist" / book_id
         targets.extend(sorted(path for path in editions.glob("*") if path.exists()))
         return targets
@@ -18452,6 +18457,54 @@ def _forget_chapter_in_locale(state_path: Path, chapter: str) -> None:
     _write_json(state_path, state)
 
 
+def _before_chapter_closed(root: Path, book_id: str, chapter: str, path: str) -> bytes | None:
+    """What `path` held before `chapter` was last closed, from the promotion journals (M133).
+
+    The journal that closed the chapter wrote the manuscript and `path` together and
+    recorded `path`'s `base_hash`. The content is the staged copy another promotion
+    wrote with that hash as its target, read back and checked against it. None when
+    the chapter's close did not write `path` or no verified copy is left.
+    """
+    journals = []
+    for journal in sorted((root / ".book-forge" / "transactions").glob("TXN-*/journal.json")):
+        try:
+            value = _read_json(journal)
+        except (OSError, ValueError, BookForgeError):
+            continue
+        journals.append({str(row.get("path")): row for row in value.get("files", []) if isinstance(row, dict)})
+    manuscript = f"books/{book_id}/manuscript/chapters/{chapter}.md"
+    closes = [files[path] for files in journals if manuscript in files and path in files]
+    base = closes[-1].get("base_hash") if closes else None
+    if not base:
+        return None
+    for files in journals:
+        row = files.get(path)
+        if not row or row.get("target_hash") != base:
+            continue
+        staged = root / str(row.get("staged"))
+        if staged.is_file() and _sha256_bytes(staged.read_bytes()) == base:
+            return staged.read_bytes()
+    return None
+
+
+def _forget_chapter_in_ledger(root: Path, book_id: str, chapter: str) -> list[str]:
+    """Drop the flags that quote `chapter` and its checked hash; return the dropped ids (M133)."""
+    path = _flags_path(root, book_id)
+    if not path.is_file():
+        return []
+    ledger = _load_flags(root, book_id)
+
+    def names(flag: dict[str, object]) -> bool:
+        quoted = {str(row.get("chapter")) for row in flag.get("quotes", []) if isinstance(row, dict)}
+        return chapter in {str(flag.get("chapter")), str(flag.get("earlier_chapter")), *quoted}
+
+    dropped = [str(flag.get("id")) for flag in ledger["flags"] if isinstance(flag, dict) and names(flag)]
+    ledger["flags"] = [flag for flag in ledger["flags"] if not (isinstance(flag, dict) and names(flag))]
+    ledger["checked"] = {key: value for key, value in dict(ledger["checked"]).items() if key != chapter}
+    _write_json(path, ledger)
+    return dropped
+
+
 @_step(lambda arguments: " ".join(str(value) for value in ("reset", arguments["book_id"], arguments["scope"], arguments["chapter"], arguments["locale"]) if value))
 def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confirm: bool = False, locale: str | None = None, chapter: str | None = None) -> dict[str, object]:
     """Return a book to its pre-writing state without leaving the control plane
@@ -18522,6 +18575,9 @@ def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confi
     _return_blocked_run_to_running(root, plan)
 
     locales = []
+    restored: list[str] = []
+    not_restored: list[str] = []
+    dropped_flags: list[str] = []
     if scope == "translation" and chapter:
         state_path = book / "translations" / str(locale) / "state.yaml"
         _forget_chapter_in_locale(state_path, chapter)
@@ -18537,6 +18593,23 @@ def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confi
         state = _read_json(state_path)
         closed = [str(item) for item in state.get("closed_chapters", [])]
         was_last = bool(closed) and closed[-1] == chapter
+        dropped_flags = _forget_chapter_in_ledger(root, book_id, chapter)
+        if was_last:
+            # The last chapter's close rewrote the reader state and the consequences.
+            # Left as they were, the next chapter is written for a reader who has read
+            # the deleted one (M133): both go back to what they held before it closed.
+            reader = _before_chapter_closed(root, book_id, chapter, f"books/{book_id}/reader-state.md")
+            if reader is None:
+                not_restored.append("reader-state.md")
+            else:
+                _write_bytes_atomic(book / "reader-state.md", reader)
+                restored.append("reader-state.md")
+            earlier = _before_chapter_closed(root, book_id, chapter, f"books/{book_id}/state.yaml")
+            if earlier is None:
+                not_restored.append("state.yaml")
+            else:
+                state = json.loads(earlier.decode("utf-8"))
+                restored.append("state.yaml")
         state["closed_chapters"] = [item for item in closed if item != chapter]
         if was_last:
             # The tail is what the next chapter is written against, and it was this
@@ -18547,8 +18620,8 @@ def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confi
                 previous = book / "manuscript" / "chapters" / f"{state['closed_chapters'][-1]}.md"
                 if previous.is_file():
                     state["previous_chapter_tail"] = previous.read_text(encoding="utf-8")[-2000:]
-        # `consequences` is left whole on purpose: the rows carry no chapter, and
-        # the sixteen chapters that stay are written against them.
+        # Below the last chapter `consequences` is left whole on purpose: the rows
+        # carry no chapter, and the chapters that stay are written against them.
         _write_json(state_path, state)
         for state_path in sorted(book.glob("translations/*/state.yaml")):
             _forget_chapter_in_locale(state_path, chapter)
@@ -18612,6 +18685,9 @@ def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confi
         "dropped_artifacts": sorted(dropped_artifacts),
         "reset_locales": locales,
         "kept": list(RESET_KEPT),
+        "restored": restored,
+        "not_restored": not_restored,
+        "dropped_flags": dropped_flags,
     }
 
 

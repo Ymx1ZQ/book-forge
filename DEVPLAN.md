@@ -7071,3 +7071,18 @@ Seen 2026-12-09 on a book whose drafting had to stop. `pause` set the run to `pa
 - [x] Tests: a pause during the chapter stage ends `advance` with `halted` naming the pause, one dispatch refused and no retry, and the run `paused`; `resume` then lets `advance` finish the book; `resume` on a run left `pausing` with nothing in flight succeeds; with a task still running it is refused.
 
 Result: 3 tests in `tests/test_pause_advance.py`. The advance, lifecycle and chapter-gate suites pass. When halted by a pause, `stages` still lists `chapters`, as it does for a held chapter.
+
+### M133 — Resetting the last chapter puts the book back where it stood before that chapter closed ✅
+
+Seen 2026-12-09 on a book where chapters 4–8 had been drafted by mistake and had to go, leaving the book at chapter 3. A trial of `reset --scope prose --chapter` on a copy, chapters 8 down to 4, removed the manuscripts, the tasks and the reviews, rolled `closed_chapters` back to 1–3 and recomputed the previous chapter's tail. Three things stayed:
+- `reader-state.md`, which still described the reader after chapter 8, so the next chapter 4 would be written for a reader who knows chapters 4–8;
+- `state.yaml` `consequences`, with the facts of chapters 4–8;
+- the continuity ledger: `work/continuity/facts/CH-0004…0008.json`, three open flags quoting the removed chapters, and their `checked` hashes.
+
+Every promotion journal records each file it wrote with its `base_hash` and a staged copy, so the content a file had before a chapter closed can be found and verified by hash.
+
+- [x] `reset --scope prose --chapter X`, when X is the last closed chapter: restores `reader-state.md` and `state.yaml` to the content they had before X's latest close. The content is the staged copy, from another promotion, whose `target_hash` equals that close's `base_hash`, and it is checked by hash. `closed_chapters` and the previous chapter's tail are then recomputed, as before. If no verified copy is found, the file is left as it is and the result says so under `not_restored`. A chapter that is not the last leaves both files as they are.
+- [x] For any chapter: removes `work/continuity/facts/X.json`, drops the flags whose chapter, earlier chapter or quotes name X, and removes X from `checked`. The result lists `restored` and `dropped_flags`.
+- [x] Tests: two closed chapters with promotion journals. Resetting the second restores the reader state and consequences written by the first and drops the second's facts and the flags quoting it. Resetting the first chapter while the second stays changes neither file. A journal whose staged copy fails the hash leaves the file and names it under `not_restored`.
+
+Result: 4 tests in `tests/test_reset_last_chapter.py`. A trial on a copy of the book, resetting chapters 8 down to 4, left chapters 1–3, the reader state and consequences as written by chapter 3's close (hash-identical), and only the open flag between chapters 1 and 3. The reset and advance suites pass. A book-audit repair that reopens the last closed chapter goes through the same reset, so it now restores the reader state too.
