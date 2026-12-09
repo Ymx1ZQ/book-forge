@@ -7086,3 +7086,16 @@ Every promotion journal records each file it wrote with its `base_hash` and a st
 - [x] Tests: two closed chapters with promotion journals. Resetting the second restores the reader state and consequences written by the first and drops the second's facts and the flags quoting it. Resetting the first chapter while the second stays changes neither file. A journal whose staged copy fails the hash leaves the file and names it under `not_restored`.
 
 Result: 4 tests in `tests/test_reset_last_chapter.py`. A trial on a copy of the book, resetting chapters 8 down to 4, left chapters 1–3, the reader state and consequences as written by chapter 3's close (hash-identical), and only the open flag between chapters 1 and 3. The reset and advance suites pass. A book-audit repair that reopens the last closed chapter goes through the same reset, so it now restores the reader state too.
+
+### M134 — A universe repair can create the rows the briefs require and keeps every cast tier in its range ✅
+
+Seen 2026-12-09 on a world with a tiered cast. In two cases a universe repair could not succeed.
+- The audit found two L4 characters duplicating two others and named them. The repair removed both, as it should, and left L4 at 9 rows against an allowed 10–20. The validator refused all three answers. The only rows the repair could write were the four it had been sent, and a row under any other id was dropped, so no answer could pass short of keeping a duplicate. The run stopped.
+- The audit found that a character both briefs name had no row, and named a free id for it. The repair keeps only ids that have a row, so that finding was never repaired.
+
+- [x] A finding that names an id of a universe category with no row asks the repair to create that row. Those ids are sent as `rows_to_create`, with the findings that name them. A finding that names only such ids is repaired instead of being left for the caller to halt on.
+- [x] When the repair touches the cast, it is also given the next three free character ids as `new_character_ids`. It may create, under those ids, a character the briefs name who has no row, to keep a tier inside its count. A row under an id it was not given is still ignored.
+- [x] The cast budget rule says that a removed row leaves its tier's count. A retry after a `tier.L*.count` refusal names the tier, its count, the allowed range and how many rows it must gain or lose (`tier_counts`).
+- [x] Tests: removing two duplicates from a tier at its minimum passes when the answer creates a character under a given new id. A finding that names a missing id creates that row. A row under an id that was not given is ignored. The `tier_counts` retry carries the gap.
+
+Result: 6 tests in `tests/test_universe_repair_creates_rows.py`. The cast-budget and universe-repair suites pass unchanged.

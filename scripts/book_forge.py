@@ -8114,8 +8114,51 @@ CAST_BUDGET_RULE = (
     "secret together and must stay inside its tier's range; only the fields in required_fields are required, so a "
     "row may leave the others out, and should rather than overshoot; where a brief gives a character more than its "
     "tier holds, write what the brief states in fewer words, or move the row up one tier (set `tier`) while that "
-    "tier's count stays inside its allowed range, and record the move under decisions"
+    "tier's count stays inside its allowed range, and record the move under decisions; a row listed under remove "
+    "leaves its tier's count, so after your removals and moves every tier's count must still be inside "
+    "count_allowed: to fill a tier, move a row into it or create, under one of new_character_ids, a character the "
+    "briefs name who has no row"
 )
+
+# Universe row prefixes, by category (M134): an id a finding names with no row is created.
+UNIVERSE_ROW_PREFIXES = {"LAW": "kernel", "ERA": "eras", "EVT": "events", "PLC": "places", "FAC": "factions", "CHR": "characters"}
+NEW_CHARACTER_IDS = 3
+
+
+def _category_of(row_id: str) -> str | None:
+    match = re.fullmatch(r"([A-Z]{3})-\d{4}", row_id)
+    return UNIVERSE_ROW_PREFIXES.get(match.group(1)) if match else None
+
+
+def _new_character_ids(proposal: dict[str, object], count: int = NEW_CHARACTER_IDS) -> list[str]:
+    """The next `count` character ids after the highest one the proposal holds (M134)."""
+    numbers = [
+        int(str(row.get("id"))[4:]) for row in proposal.get("characters", [])
+        if isinstance(row, dict) and re.fullmatch(r"CHR-\d{4}", str(row.get("id")))
+    ]
+    start = max(numbers, default=0) + 1
+    return [f"CHR-{number:04d}" for number in range(start, start + count)]
+
+
+def _tier_count_fixes(findings: list[dict[str, object]]) -> list[dict[str, object]]:
+    """The rows each refused tier must gain or lose, from the validator's findings (M134)."""
+    fixes = []
+    for row in findings:
+        match = re.fullmatch(r"tier\.(L\d)\.count", str(row.get("code")))
+        if not match:
+            continue
+        try:
+            low, high = (int(value) for value in str(row["expected"]).split("-"))
+            count = int(row["count"])
+        except (KeyError, ValueError):
+            continue
+        fix = {"tier": match.group(1), "count": count, "allowed": row["expected"]}
+        if count < low:
+            fix["add_at_least"] = low - count
+        elif count > high:
+            fix["remove_at_least"] = count - high
+        fixes.append(fix)
+    return fixes
 
 
 def _cast_words(row: dict[str, object]) -> int:
@@ -8142,7 +8185,7 @@ def _cast_budget(proposal: dict[str, object], scope: list[str]) -> dict[str, obj
                 "tier": tier_of[row_id], "words_now": _cast_words(row), "allowed": f"{low}-{high}",
                 "required_fields": list(spec["fields"]),
             }
-    if not rows:
+    if not rows and not any(str(value).startswith("CHR-") for value in scope):
         return None
     counts = {tier: sum(1 for value in tier_of.values() if value == tier) for tier in _CAST_TIERS}
     return {
@@ -8188,6 +8231,7 @@ def _ask_designer_for_rows(
     categories: tuple[str, ...] = UNIVERSE_REPAIR_CATEGORIES,
     removable: bool = True,
     tolerated: list[dict[str, object]] | None = None,
+    creatable: list[str] | None = None,
 ) -> tuple[dict[str, object], dict[str, object], dict[str, object], dict[str, object]]:
     """Ask the designer for the universe rows in `scope` and return the proposal with them in place.
 
@@ -8196,10 +8240,16 @@ def _ask_designer_for_rows(
     with `validate_universe_design`, and a refusal is sent back with the validator's words
     until UNIVERSE_REPAIR_VALIDATION_ATTEMPTS answers have been refused. `tolerated` lists
     blocking findings the proposal had before the repair, which the answer is not asked to
-    fix. Returns the proposal, the parsed answer, the raw answer and the envelope."""
+    fix. `creatable` lists ids with no row that the answer may create (M134); such a row
+    is added to its category, and one it leaves out is simply not created.
+    Returns the proposal, the parsed answer, the raw answer and the envelope."""
     tolerated = tolerated or []
+    existing = {
+        str(row.get("id")) for category in categories for row in proposal.get(category, []) if isinstance(row, dict)
+    }
+    creatable = [value for value in (creatable or []) if value not in existing and _category_of(value) in categories]
     validation_errors: list[object] = []
-    budget = _cast_budget(proposal, scope)
+    budget = _cast_budget(proposal, [*scope, *creatable])
     if budget:
         capsule["repair"] = {**capsule["repair"], "cast_budget": budget}
     for attempt in range(UNIVERSE_REPAIR_VALIDATION_ATTEMPTS):
@@ -8210,6 +8260,9 @@ def _ask_designer_for_rows(
             fixes = _word_count_fixes(validation_errors)
             if fixes:
                 capsule["repair"]["word_counts"] = fixes
+            counts = _tier_count_fixes(validation_errors)
+            if counts:
+                capsule["repair"]["tier_counts"] = counts
         envelope = build_envelope(
             root, role="designer", task_capsule=capsule, imports=["UNI-0001#kernel"], state={}, tools=[], max_output_tokens=12288
         )
@@ -8229,14 +8282,20 @@ def _ask_designer_for_rows(
             for category in categories
             for row in value.get(category, []) if isinstance(row, dict) and str(row.get("id")) in scope
         }
-        if not repaired and not removed:
+        created = {
+            str(row["id"]): row
+            for category in categories
+            for row in value.get(category, [])
+            if isinstance(row, dict) and str(row.get("id")) in creatable and _category_of(str(row.get("id"))) == category
+        }
+        if not repaired and not removed and not created:
             raise BookForgeError(f"{label} named none of the rows it was asked to correct")
         candidate = dict(proposal)
         for category in categories:
             candidate[category] = [
                 repaired.get(str(row.get("id")), row)
                 for row in proposal.get(category, []) if str(row.get("id")) not in removed
-            ]
+            ] + [row for row_id, row in created.items() if _category_of(row_id) == category]
         blocking_findings = [
             row for row in validate_universe_design(root, candidate)
             if row["severity"] == "blocking" and row not in tolerated
@@ -8267,12 +8326,22 @@ def _repair_blocked_universe(root, proposal, audit, runner):
             for category in UNIVERSE_REPAIR_CATEGORIES
             for row in proposal.get(category, []) if isinstance(row, dict) and row.get("id")
         }
-        scope = sorted({str(v) for finding in findings for v in finding.get("repair_scope", []) if str(v) in rows})
-        if not scope:
+        named = {str(v) for finding in findings for v in finding.get("repair_scope", [])}
+        scope = sorted(named & set(rows))
+        # An id a finding names with no row is a row the briefs require that was never
+        # written (a character both briefs name): the repair creates it (M134).
+        missing = sorted(value for value in named - set(rows) if _category_of(value))
+        if not scope and not missing:
             return proposal, audit
+        # A removal can take a tier below its count: the repair may then create a
+        # character the briefs name under one of these ids (M134).
+        new_ids = (
+            [value for value in _new_character_ids(proposal) if value not in missing]
+            if any(value.startswith("CHR-") for value in [*scope, *missing]) else []
+        )
         # What the design wrote before this round is its own commit; the round is the next.
         _commit_step_so_far()
-        _log_step(7, 7, f"universe repair {round_number}/{UNIVERSE_REPAIR_ROUNDS} on {', '.join(scope)}", "→")
+        _log_step(7, 7, f"universe repair {round_number}/{UNIVERSE_REPAIR_ROUNDS} on {', '.join([*scope, *missing])}", "→")
         round_dir = root / ".book-forge" / "repairs" / "universe" / f"round-{round_number}"
         round_dir.mkdir(parents=True, exist_ok=True)
         capsule = {
@@ -8280,14 +8349,21 @@ def _repair_blocked_universe(root, proposal, audit, runner):
             "chunk": {"category": "repair", "part": "universe"},
             "repair": {
                 "reason": "the independent canon audit found blocking contradictions",
-                "findings": [row for row in findings if set(str(v) for v in row.get("repair_scope", [])) & set(scope)],
+                "findings": [
+                    row for row in findings if set(str(v) for v in row.get("repair_scope", [])) & {*scope, *missing}
+                ],
                 "rewrite_only": scope,
+                "rows_to_create": missing,
+                "new_character_ids": new_ids,
                 "decide": REPAIR_DECIDES,
                 "briefs_stand": UNIVERSE_BRIEFS_STAND,
                 "answer": (
                     "one JSON object keyed by category (kernel, eras, events, places, factions, characters), each a list of "
                     "the corrected rows with the SAME ids; to drop a row that duplicates another, list its id under "
-                    "\"remove\"; also list under \"decisions\" each choice you made ({finding, choice, rows}); never add an id that was not sent"
+                    "\"remove\"; write a row for each id in rows_to_create, from what the briefs and the findings say; "
+                    "create a character under one of new_character_ids only to keep a tier inside its count, and only "
+                    "one the briefs name who has no row; also list under \"decisions\" each choice you made "
+                    "({finding, choice, rows}); never add any other id"
                 ),
             },
             "world": {
@@ -8304,7 +8380,8 @@ def _repair_blocked_universe(root, proposal, audit, runner):
             "briefs": _universe_briefs(root),
         }
         proposal, value, answer, envelope = _ask_designer_for_rows(
-            root, proposal, capsule, scope, round_dir, runner, label="Universe repair", slug="repair"
+            root, proposal, capsule, scope, round_dir, runner, label="Universe repair", slug="repair",
+            creatable=[*missing, *new_ids],
         )
         _record_decisions(root, "universe/design-decisions.json", round_number, value, findings)
         for path, content in _universe_design_outputs(proposal).items():

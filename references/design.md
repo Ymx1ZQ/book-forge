@@ -18,6 +18,13 @@ Use this route only for `design`.
   the fields its tier does not require, or move up one tier while that tier's
   count stays in range. An answer outside the range goes back with the words to
   cut or add, up to three answers per round.
+  A finding that names an id with no row (a character both briefs name who was
+  never written) has that row created by the repair. A round that touches the
+  cast is also given the next three free character ids: a removed duplicate
+  leaves its tier's count, and the repair may fill the tier with a character
+  the briefs name who has no row. An answer that leaves a tier outside its
+  count goes back with the rows the tier must gain or lose. A row under any id
+  the round was not given is ignored.
 - `design book --book BOOK-ID` makes the same two-call pattern for premise,
   causal arc, entry/exit state, chapter contracts, relation imports, and exact
   obligation targets.
