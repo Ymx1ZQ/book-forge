@@ -6293,6 +6293,74 @@ def _withheld_rows(proposal: dict[str, object]) -> list[dict[str, object]]:
     return [row for row in rows if isinstance(row, dict)]
 
 
+# What a chapter's writer reads of its contract, where a word a withheld row forbids
+# would reach the page (M138).
+WITHHELD_LEAK_FIELDS = ("title", "summary", "want", "obstacle", "turn", "beats", "plants", "reveals", "new_terms")
+
+
+def _withheld_leaks(proposal: dict[str, object]) -> list[dict[str, object]]:
+    """Chapters before a reveal whose contract writes a word the withheld row forbids (M138).
+
+    The writer is handed the contract and told, in the same envelope, not to write
+    those words, so a plant that names one sets the two against each other. The
+    auditor read one such plant and rated it a warning, and never read the beats
+    that wrote the same word a chapter later. Whole words, any case.
+    """
+    chapters = [row for row in proposal.get("chapters", []) if isinstance(row, dict) and row.get("id")]
+    orders = {str(row["id"]): int(row.get("order") or 0) for row in chapters}
+    leaks: list[dict[str, object]] = []
+    for withheld in _withheld_rows(proposal):
+        target = orders.get(str(withheld.get("revealed_in")))
+        never = withheld.get("never_write") if isinstance(withheld.get("never_write"), list) else []
+        words = [str(word).strip() for word in never if isinstance(word, str) and word.strip()]
+        if target is None or not words:
+            continue
+        patterns = {word: re.compile(r"(?<!\w)" + re.escape(word) + r"(?!\w)", re.IGNORECASE) for word in words}
+        for chapter in chapters:
+            if orders[str(chapter["id"])] >= target:
+                continue
+            found: dict[str, list[str]] = {}
+            for field in WITHHELD_LEAK_FIELDS:
+                if chapter.get(field) in (None, "", []):
+                    continue
+                text = chapter[field] if isinstance(chapter[field], str) else json.dumps(chapter[field], ensure_ascii=False)
+                for word, pattern in patterns.items():
+                    if pattern.search(text):
+                        found.setdefault(word, []).append(field)
+            if found:
+                leaks.append({
+                    "code": "withheld.leaked", "severity": "blocking", "chapter": str(chapter["id"]),
+                    "withheld": withheld.get("id"), "revealed_in": withheld.get("revealed_in"),
+                    "words": dict(sorted(found.items())),
+                    "message": (
+                        f"writes {', '.join(repr(word) for word in sorted(found))} before {withheld.get('revealed_in')}, "
+                        f"where {withheld.get('id')} is revealed; those words wait for the reveal"
+                    ),
+                })
+    return leaks
+
+
+def _withheld_leak_findings(proposal: dict[str, object]) -> list[dict[str, object]]:
+    """The leaks as audit findings, each naming its chapter for the repair (M138)."""
+    return [
+        {
+            "id": f"E-withheld-{leak['chapter']}-{leak['withheld']}",
+            "severity": "blocking",
+            "source": "engine",
+            "code": "withheld.leaked",
+            "issue": (
+                f"{leak['chapter']} comes before {leak['revealed_in']}, where {leak['withheld']} is revealed, and its "
+                "contract writes "
+                + "; ".join(f"\"{word}\" in {', '.join(fields)}" for word, fields in leak["words"].items())
+                + f". {leak['withheld']} forbids those words before the reveal: keep the clue and drop the word, "
+                "staging only what a person in the world sees, as the row's seen_as says"
+            ),
+            "repair_scope": [leak["chapter"]],
+        }
+        for leak in _withheld_leaks(proposal)
+    ]
+
+
 def _withheld_for_chapter(rows: list[dict[str, object]], chapter_id: str, orders: dict[str, int]) -> list[dict[str, object]]:
     """The withheld list cut to what this chapter's writer is allowed to know.
 
@@ -7660,6 +7728,14 @@ def _timeline_hash(root: Path) -> str:
     return _sha256_bytes(_json_bytes(_audit_timeline(root)))
 
 
+def _design_leaks(root: Path, book_id: str) -> list[dict[str, object]]:
+    """The withheld words the design on disk writes before their reveal (M138)."""
+    try:
+        return _withheld_leaks(_book_proposal_from_artifacts(root, book_id))
+    except (BookForgeError, OSError, ValueError):
+        return []
+
+
 def _clean_verdict_stands(root: Path, book_id: str, verdict: dict[str, object]) -> bool:
     """Whether a book's verdict is clean, written by today's auditor, and read the timeline on disk.
 
@@ -7670,6 +7746,8 @@ def _clean_verdict_stands(root: Path, book_id: str, verdict: dict[str, object]) 
     covers. A verdict written before it stored the timeline is compared on the
     whole design it judged."""
     if verdict.get("state") != "design_clean" or verdict.get("question") != _auditor_question_hash():
+        return False
+    if _design_leaks(root, book_id):
         return False
     if "timeline" in verdict:
         return verdict["timeline"] == _timeline_hash(root)
@@ -7691,6 +7769,8 @@ def _design_audit_record(
     # is already promoted and only the audit is left — sent the whole proposal:
     # 34694 bytes of beats and 12034 of imports that no continuity check reads.
     # Every audit that failed took that path.
+    # The leak check reads the beats, which the cut below drops (M138).
+    uncut = scope.get("proposal") if isinstance(scope.get("proposal"), dict) else None
     if isinstance(scope.get("proposal"), dict):
         scope = {**scope, "proposal": _audit_proposal(scope["proposal"])}
     book_id = str(scope["book"]) if scope.get("scope") == "book" and scope.get("book") else None
@@ -7752,6 +7832,10 @@ def _design_audit_record(
                 result.pop("fell_back_from", None)
                 result.update(named)
                 result["chunk_telemetry"] = [world, *cast_telemetry]
+    if book_id and uncut is not None:
+        # A word a withheld row forbids, written into a chapter before its reveal: the
+        # auditor rated one a warning and never read the beats (M138).
+        findings = [*findings, *_withheld_leak_findings(uncut)]
     if unverifiable:
         # A citation nobody can look up is recorded and the run goes on. It used to
         # be a third verdict, `needs_review`, which asked a person — and which the
@@ -8616,12 +8700,45 @@ def _repair_blocked_universe(root, proposal, audit, runner):
 REVIEW_FINDING_KEYS = {"id", "rows", "repair_scope", "severity", "evidence"}
 
 
-def _review_findings(path: Path | str) -> list[dict[str, object]]:
-    """Findings from a review made outside the engine, shaped as the universe repair takes them (M135).
+def _universe_review_check(ids: list[str]) -> str | None:
+    """Why a review finding's ids are not universe rows the repair can rewrite, or None (M135)."""
+    if not ids or not all(_category_of(item) for item in ids):
+        return f"names no universe row it can repair: {ids or 'none'}"
+    return None
+
+
+def _book_review_check(root: Path, book_id: str, proposal: dict[str, object]):
+    """Why a review finding's ids are not something the book repair can act on, or None (M138).
+
+    A chapter of the book, or an `ERA-`/`EVT-` row the timeline holds, is rewritten by
+    the round; another universe row (the place a chapter misdescribes) travels with
+    the finding as context. An id that is none of these is a typo, and a finding on
+    universe rows alone belongs to the universe repair.
+    """
+    chapters = {str(row.get("id")) for row in proposal.get("chapters", []) if isinstance(row, dict)}
+    rows = _timeline_rows(root)
+    timeline = {str(row["id"]) for category in TIMELINE_CATEGORIES for row in rows[category] if row.get("id")}
+
+    def check(ids: list[str]) -> str | None:
+        unknown = [item for item in ids if item not in chapters and not _category_of(item)]
+        if not ids or unknown:
+            return f"names {', '.join(unknown) or 'nothing'}, which is neither a chapter of {book_id} nor a universe row"
+        if not set(ids) & (chapters | timeline):
+            return (
+                f"names no chapter of {book_id} and no ERA- or EVT- row; a finding on other universe rows "
+                "goes to `design universe --findings`"
+            )
+        return None
+
+    return check
+
+
+def _review_findings(path: Path | str, check=_universe_review_check) -> list[dict[str, object]]:
+    """Findings from a review made outside the engine, shaped as the repair rounds take them (M135, M138).
 
     The file is a JSON list, or an object with a `findings` list. Each finding names
     its rows in `repair_scope` or `rows` (an id may carry `#field`); its text is
-    `issue`, or its other text fields joined. A finding naming no universe row
+    `issue`, or its other text fields joined. A finding whose ids `check` refuses
     refuses the file, so a mistyped id never turns into a repair that does nothing.
     """
     try:
@@ -8641,8 +8758,9 @@ def _review_findings(path: Path | str) -> list[dict[str, object]]:
         named = row.get("repair_scope", row.get("rows"))
         named = [named] if isinstance(named, str) else named if isinstance(named, list) else []
         ids = sorted({str(item).split("#", 1)[0].strip() for item in named} - {""})
-        if not ids or not all(_category_of(item) for item in ids):
-            refused.append(f"{label} names no universe row it can repair: {ids or 'none'}")
+        reason = check(ids)
+        if reason:
+            refused.append(f"{label} {reason}")
             continue
         issue = str(row.get("issue") or "").strip() or "; ".join(
             f"{key}: {text}" for key, text in row.items()
@@ -8935,10 +9053,12 @@ def _book_design_base_capsule(
 
 
 @_step(lambda arguments: f"design book {arguments['book_id']}")
-def execute_book_design(project: Path | str, book_id: str, *, provider=None, chorus_models: str | None = None, no_chorus: bool = False, no_post_chorus: bool = False, with_chorus_context: bool = False, skip_brief: bool = False) -> dict[str, object]:
+def execute_book_design(project: Path | str, book_id: str, *, provider=None, chorus_models: str | None = None, no_chorus: bool = False, no_post_chorus: bool = False, with_chorus_context: bool = False, skip_brief: bool = False, findings: Path | str | None = None) -> dict[str, object]:
     root = _project_root(project)
     runner = provider or run_opencode_role
     tasks = schedule_book_design(root, book_id)
+    if findings is not None:
+        return _repair_book_against_review(root, book_id, findings, runner)
     if all(task["state"] == "succeeded" for task in tasks):
         record = _read_json(root / "books" / book_id / "design-audit.json")
         # A blocking verdict is a job that ran, not a job that finished. Returning it
@@ -8956,7 +9076,9 @@ def execute_book_design(project: Path | str, book_id: str, *, provider=None, cho
         # clean — which is every case where it does not matter.
         if _clean_verdict_stands(root, book_id, record):
             return {**record, "calls": 0}
-        if record.get("state") == "design_clean" and record.get("question") == _auditor_question_hash():
+        if record.get("state") == "design_clean" and _design_leaks(root, book_id):
+            print("[canon-auditor] the design writes a withheld word before its reveal; auditing again", file=sys.stderr)
+        elif record.get("state") == "design_clean" and record.get("question") == _auditor_question_hash():
             print("[canon-auditor] the stored verdict read a timeline that has changed since; auditing again", file=sys.stderr)
         elif record.get("state") == "design_clean":
             print("[canon-auditor] the stored verdict was written under a different auditor; auditing again", file=sys.stderr)
@@ -9119,6 +9241,45 @@ def execute_book_design(project: Path | str, book_id: str, *, provider=None, cho
     arts = list(_book_design_outputs(root, book_id, proposal).keys()) + [f"books/{book_id}/design-audit.json"]
     _log_summary(arts)
     return {**audit, "calls": 2}
+
+
+def _repair_book_against_review(root: Path, book_id: str, path: Path | str, runner) -> dict[str, object]:
+    """Repair a designed book against a review made outside the engine, then audit it (M138).
+
+    The author's notes on a plan name chapters, as the auditor's findings do, so
+    they go through the same rounds: rewritten in slices, checked, recorded in the
+    decisions file, then audited as usual. The stored verdict's blocking findings
+    come along while that verdict judged the design on disk, and so do the
+    withheld words the design writes before their reveal.
+    """
+    design = next((task for task in _load_plan(root)["tasks"] if task["id"] == f"DESIGN-{book_id}"), None)
+    if not design or design["state"] != "succeeded":
+        raise BookForgeError(f"--findings needs a designed book; run `design book --book {book_id}` first")
+    proposal = _book_proposal_from_artifacts(root, book_id)
+    review = _review_findings(path, _book_review_check(root, book_id, proposal))
+    voices = _fill_missing_pov_voices(root, book_id, proposal, runner)
+    eras = _add_missing_era_imports(root, proposal)
+    if voices or eras:
+        proposal = _write_book_design_outputs(root, book_id, proposal, report_drift=True)
+    base_capsule, imports = _book_design_base_capsule(root, book_id)
+    audit_path = root / "books" / book_id / "design-audit.json"
+    stored = _read_json(audit_path) if audit_path.is_file() else {}
+    current = stored.get("question") == _auditor_question_hash() and stored.get("design") == _audited_design(root, book_id)
+    held = _blocking(stored) if current else []
+    known = {str(row.get("id")) for row in held}
+    leaks = [row for row in _withheld_leak_findings(proposal) if row["id"] not in known]
+    print(
+        f"[design book] repairing {book_id} against {len(review)} review finding(s) from {path}"
+        + (f", {len(held)} from the stored verdict" if held else "")
+        + (f", {len(leaks)} withheld word(s) written before their reveal" if leaks else ""),
+        file=sys.stderr,
+    )
+    proposal, audit = _repair_blocked_design(
+        root, book_id, proposal, {"state": "blocked", "findings": [*held, *leaks, *review]}, base_capsule, imports, runner,
+    )
+    if _blocking(audit):
+        raise BookForgeError(f"Independent design audit found blocking issues: {json.dumps(_blocking(audit), sort_keys=True)}")
+    return {**audit, "review_findings": len(review)}
 
 
 AUDIT_CHAPTER_DROP = ("imports", "beats")
@@ -9548,7 +9709,7 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             failed = sorted(
                 f"{row.get('chapter')}: "
                 + str(row.get("message") or f"{row.get('code')} {json.dumps({k: v for k, v in row.items() if k not in {'code', 'severity', 'chapter'}}, sort_keys=True)}")
-                for row in validate_book_design(root, book_id, trial)
+                for row in [*validate_book_design(root, book_id, trial), *_withheld_leaks(trial)]
                 if row["severity"] == "blocking" and str(row.get("chapter")) in rows
             )
             if failed:
@@ -20427,7 +20588,7 @@ def build_parser() -> argparse.ArgumentParser:
     design.add_argument("--with-chorus-context", action="store_true", help="Inject latest chorus report into designer capsule")
     design.add_argument("--refresh", action="store_true", help="Universe only: re-run the design cycle against the current brief (pre-book only)")
     design.add_argument("--skip-brief", action="store_true", help="Bypass 00-BRIEF gate (or answer usa default)")
-    design.add_argument("--findings", type=Path, help="Universe only: JSON findings from a review outside the engine, repaired through the normal rounds and then audited")
+    design.add_argument("--findings", type=Path, help="Universe or book: JSON findings from a review outside the engine (the author's notes), repaired through the normal rounds and then audited")
     run = commands.add_parser("run")
     run.add_argument("--book")
     run.add_argument("--task")
@@ -20589,6 +20750,8 @@ def _run_command(args: argparse.Namespace) -> int:
             if args.repair_view:
                 repair_plan_view(args.project)
             print(json.dumps(status_project(args.project, book_id=args.book, run_id=args.run, locale=args.locale), sort_keys=True))
+        elif args.command == "design" and args.findings and args.scope in ("reshape", "sync-outline"):
+            raise BookForgeError(f"--findings repairs a designed universe or book; `design {args.scope}` does not take it")
         elif args.command == "design" and args.scope == "reshape":
             if not args.book or not args.plan:
                 raise BookForgeError("design reshape requires --book and --plan")
@@ -20604,7 +20767,7 @@ def _run_command(args: argparse.Namespace) -> int:
                 raise BookForgeError("design book requires --book")
             if args.brief:
                 _write_book_brief(args.project, args.book, args.brief)
-            print(json.dumps(execute_book_design(args.project, args.book, chorus_models=args.chorus_models, no_chorus=args.no_chorus, no_post_chorus=args.no_post_chorus, with_chorus_context=args.with_chorus_context, skip_brief=args.skip_brief), sort_keys=True))
+            print(json.dumps(execute_book_design(args.project, args.book, chorus_models=args.chorus_models, no_chorus=args.no_chorus, no_post_chorus=args.no_post_chorus, with_chorus_context=args.with_chorus_context, skip_brief=args.skip_brief, findings=args.findings), sort_keys=True))
         elif args.command == "chorus" and args.chorus_command == "run":
             # Standalone chorus without designer
             if args.no_chorus:

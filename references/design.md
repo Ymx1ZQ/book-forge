@@ -53,6 +53,27 @@ Use this route only for `design`.
 - `design book --book BOOK-ID` makes the same two-call pattern for premise,
   causal arc, entry/exit state, chapter contracts, relation imports, and exact
   obligation targets.
+- A chapter that comes before a withheld row's `revealed_in` and writes one of
+  the row's `never_write` words (whole word, any case) in its title, summary,
+  want, obstacle, turn, beats, plants, reveals or new terms is a blocking
+  engine finding, `withheld.leaked`, which names the chapter. The book audit
+  adds it to the auditor's findings, so the repair rounds rewrite the chapter.
+  A clean verdict does not stand over a design that leaks, so drafting holds
+  until `design book` has run. A repaired chapter that still leaks is asked
+  for again in place, with the leak quoted.
+- `design book --book BOOK-ID --findings FILE` repairs a designed book against
+  a review made outside the engine, such as the author's notes on the plan.
+  FILE has the shape `design universe --findings` takes. A finding names
+  chapters of the book (`CH-0008`). It may also name `ERA-` or `EVT-` rows,
+  which the round rewrites first, and other universe rows (`PLC-0003`), which
+  travel with it as context. A finding that names an id that is neither a
+  chapter of the book nor a universe row refuses the file before any call, and
+  so does one that names no chapter and no timeline row: send that one to
+  `design universe --findings`. The findings join the stored verdict's blocking
+  findings, if that verdict judged the design on disk, and the withheld leaks.
+  Then they go through the repair rounds, and the audit runs as usual. A
+  finding that names only closed chapters reopens the latest of them, and its
+  prose is drafted again. Use `design reshape` to add, drop or merge chapters.
 - `design sync-outline --book BOOK-ID` copies each contract's `beats`, `want`, `obstacle`, `turn`, `chapter_kind`, `exempt_reason`, `plants` and `obligations` into the matching `outline.yaml` row, keeps the file's JSON formatting, creates no task or receipt, and reports how many fields changed.
 - `design reshape --book BOOK-ID --plan <file>` changes the chapter count of a designed book without redesigning it. The plan is `{"chapters": [...]}`, in the new reading order. An entry is `{"from": "CH-0023"}` to keep a chapter (optionally with `set` fields to change in its contract and `absorbs: [ids]` to take over what dropped chapters carried), or `{"new": {...}}` for a chapter inserted. Ids and `order` are renumbered, `outline.yaml`, the contracts, `design.md` and `withheld[].revealed_in` follow, and contract files past the new end are removed. A chapter that is closed or already drafted keeps its id and position and takes no `set`: the plan is refused, naming it. A withheld reveal that points at a dropped chapter nobody absorbs is refused. `reader-state.md` is left as it is. The design audit reopens, so run `design book` afterwards. When a book alternates point of view, insert chapters in pairs.
 - Run the helper once. It constructs bounded context, invokes the pinned
