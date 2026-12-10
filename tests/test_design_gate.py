@@ -349,6 +349,31 @@ class EraImportTests(Project):
         contract = json.loads((self.project / f"books/{self.book}/chapters/CH-0002.json").read_text())
         self.assertTrue(any(value.startswith("ERA-0003#") for value in contract["imports"]), contract["imports"])
 
+    def test_a_remembered_era_is_added_beside_the_chapters_own_and_the_line_says_so(self):
+        """M139: the line was read as the chapter being moved to the remembered year."""
+        self.with_timeline()
+        proposal = self.proposal(self.row(["In March 2015 Mara sorts the gear", "She remembers the winter of 2010"], ["ERA-0003#when"]))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.bf._add_missing_era_imports(self.project, proposal)
+        imports = proposal["chapters"][0]["imports"]
+        self.assertIn("ERA-0003#when", imports)
+        self.assertIn("ERA-0001#when", imports)
+        self.assertIn("CH-0001 + ERA-0001 (2010), beside ERA-0003", err.getvalue())
+        self.assertIn("beside the chapter's own", err.getvalue())
+
+    def test_a_repair_round_prints_the_era_line_once(self):
+        self.with_timeline()
+        provider = Provider(
+            self.bf, audits=[[finding("CH-0002")], []],
+            repaired={2: {"beats": ["In August 2014 Mara finds the pier rebuilt"], "imports": ["UNI-0001#kernel"]}},
+        )
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.design(provider)
+        lines = [line for line in err.getvalue().splitlines() if "added the era of a year" in line and "CH-0002" in line]
+        self.assertEqual(len(lines), 1, err.getvalue())
+
     def test_the_design_stage_gives_a_promoted_chapter_the_era_its_beats_name(self):
         self.with_timeline()
         with contextlib.redirect_stderr(io.StringIO()):

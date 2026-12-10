@@ -7140,3 +7140,13 @@ Asked 2026-12-10: an author reads a 36-chapter plan part by part, and the notes 
 - [x] Tests: the leak check covers a word before the reveal, the same word at the reveal, another word that contains it, case and the fields read. The audit record blocks on a leak. A clean verdict does not stand over a leak. `--findings` refuses an unknown chapter id and a finding naming only universe rows, and accepts a chapter plus a place. A review finding is repaired in round 1 together with the leak, and the result reports `review_findings`. A rewrite that still leaks is asked again.
 
 Result: 11 tests in `tests/test_book_review_findings.py`. On the design that prompted this, the check finds `kindergarten` in the beats and plants of CH-0032 and in the beats of CH-0033, before CH-0036. It finds no other leak.
+
+### M139 — The era line says that it adds an era beside the chapter's own, once ✅
+
+Seen 2026-12-10: a repair round printed `gave chapters the era their beats name: CH-0033 ERA-0003 (2007)` twice. CH-0033 is set in 2026, and one beat remembers 2007. The line was read as the chapter being moved to 2007. The contract still imported ERA-0008, its own era, and ERA-0003 was added beside it, as the designer is asked to do for a remembered year. The line was printed once by the slice check, on a trial copy, and again when the round was written.
+
+- [x] The line names the era added and the eras the chapter already imports: `added the era of a year the beats name, beside the chapter's own: CH-0033 + ERA-0003 (2007), beside ERA-0008`.
+- [x] The slice check adds the eras to its trial copy without printing. The line is printed when the round writes them.
+- [x] Tests: the line names the eras the chapter keeps, and a repair round prints it once.
+
+Result: 2 tests in `tests/test_design_gate.py`. No chapter lost its era. On the design that prompted this, CH-0033 imports ERA-0008 and ERA-0003, and CH-0001 imports ERA-0008 and ERA-0006.

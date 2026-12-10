@@ -6136,27 +6136,36 @@ def _missing_eras(chapter: dict[str, object], spans: dict[str, tuple[int, int]])
     return [{"era": era, "years": years} for era, years in sorted(missing.items())]
 
 
-def _add_missing_era_imports(root: Path, proposal: dict[str, object]) -> list[str]:
+def _add_missing_era_imports(root: Path, proposal: dict[str, object], *, report: bool = True) -> list[str]:
     """Give every chapter the eras its beats name, the way the repair drops unknown imports.
 
     Which era covers a year is a lookup, not a design decision, so it is never a
     reason to fail a round or to ask the designer again. The blocks added are the
-    ones the chapter already takes from its other era, or its summary and date."""
+    ones the chapter already takes from its other era, or its summary and date.
+    An era is added beside the ones the chapter imports, never in their place: a
+    chapter set now that remembers an earlier year keeps its own era (M139)."""
     known = set(rebuild_indexes(root)["blocks"])
     spans = _importable_era_spans(root, known)
     added: list[str] = []
     for chapter in proposal.get("chapters", []) if isinstance(proposal.get("chapters"), list) else []:
         if not isinstance(chapter, dict):
             continue
+        held = sorted({
+            str(value).split("#", 1)[0] for value in chapter.get("imports", [])
+            if isinstance(value, str) and value.startswith("ERA-")
+        })
         for row in _missing_eras(chapter, spans):
             imports = [value for value in chapter.get("imports", []) if isinstance(value, str)]
             suffixes = sorted({value.split("#", 1)[1] for value in imports if value.startswith("ERA-") and "#" in value}) or ["summary", "when"]
             blocks = [f"{row['era']}#{suffix}" for suffix in suffixes if f"{row['era']}#{suffix}" in known]
             blocks = blocks or sorted(value for value in known if value.startswith(f"{row['era']}#"))
             chapter["imports"] = [*imports, *[value for value in blocks if value not in imports]]
-            added.append(f"{chapter.get('id')} {row['era']} ({', '.join(str(year) for year in row['years'])})")
-    if added:
-        print(f"[designer] gave chapters the era their beats name: {'; '.join(added)}", file=sys.stderr)
+            added.append(
+                f"{chapter.get('id')} + {row['era']} ({', '.join(str(year) for year in row['years'])})"
+                + (f", beside {', '.join(held)}" if held else "")
+            )
+    if added and report:
+        print(f"[designer] added the era of a year the beats name, beside the chapter's own: {'; '.join(added)}", file=sys.stderr)
     return added
 
 
@@ -9705,7 +9714,8 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                 **proposal,
                 "chapters": [rows.get(str(row.get("id")), rewritten.get(str(row.get("id")), row)) for row in proposal.get("chapters", [])],
             })
-            _add_missing_era_imports(root, trial)
+            # A trial copy: the line is printed when the round writes the eras (M139).
+            _add_missing_era_imports(root, trial, report=False)
             failed = sorted(
                 f"{row.get('chapter')}: "
                 + str(row.get("message") or f"{row.get('code')} {json.dumps({k: v for k, v in row.items() if k not in {'code', 'severity', 'chapter'}}, sort_keys=True)}")
