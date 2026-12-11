@@ -7150,3 +7150,16 @@ Seen 2026-12-10: a repair round printed `gave chapters the era their beats name:
 - [x] Tests: the line names the eras the chapter keeps, and a repair round prints it once.
 
 Result: 2 tests in `tests/test_design_gate.py`. No chapter lost its era. On the design that prompted this, CH-0033 imports ERA-0008 and ERA-0003, and CH-0001 imports ERA-0008 and ERA-0006.
+
+### M140 — The book audit reads the brief and the author's corrections, and a repair keeps them ✅
+
+Seen 2026-12-11: an author's note scoped to one chapter said the two leads meet face to face for the first time in eight years, since weekly walks together in an earlier chapter; the book brief says the same. The first repair round wrote it. The re-audit read the chapter against a timeline event ("from then on their contact is only what a screen carries") and a law ("every contact passes through a platform"), never the brief, and never the earlier chapter's beats. It called the correction unsupported, and the second round put the old date back. The verdict was `design_clean`. Canon contradicts the brief here; the book audit took canon as the authority because the brief was not in front of it.
+
+- [x] The book audit's window passes read the book brief (premise, plot, what the reader knows) with `BOOK_BRIEF_CHECK`. A chapter that contradicts the brief is blocking. A chapter that follows the brief is not a finding where a canon row says otherwise; the finding names that row in `repair_scope` and quotes the brief. The brief and the check enter the verdict's design hash, so a verdict reached without them is audited again.
+- [x] `design book --findings` records each finding in `books/<id>/author-corrections.json` (the issue, the rows it names, the file it came from). Every book audit window reads the corrections that name its chapters, as binding as the brief. Every repair slice carries the corrections that name its chapters, with the rule that a rewrite keeps them and an audit finding asking to undo one is answered by keeping it. The file enters the design hash.
+- [x] The repair neighbourhood takes the chapters a finding's text cites by id, with their beats.
+- [x] The timeline repair reads the book brief's premise and plot, and the rule that the brief stands.
+- [x] A blocking finding still standing after the rounds that names a universe row the book repair cannot rewrite (anything other than an `ERA-`/`EVT-` row) is written to `books/<id>/universe-findings.json`, and the error gives the `design universe --findings` command for it.
+- [x] Tests for each of the above; docs in `references/design.md`.
+
+Result: 10 tests in `tests/test_book_brief_audit.py` and 1 in `tests/test_advance.py`; two hand-built verdicts in the advance tests now carry the hash. The verdict stores `brief`, a hash of the brief and the corrections it read. A clean verdict reached without them does not stand, so every designed book is audited again at its next `design book`, and drafting holds until then.

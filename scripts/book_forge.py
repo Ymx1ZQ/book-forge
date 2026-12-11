@@ -7048,6 +7048,9 @@ def _audit_chunk_scope(
     }
     sliced = dict(scope)
     if chunk.get("category") == "schedule":
+        # The promise ledger is read against itself; the brief is the windows' (M140).
+        for key in ("brief", "brief_path", "author_corrections", "corrections_path", "brief_check"):
+            sliced.pop(key, None)
         sliced["proposal"] = {**rest, "chapters": _audit_ledger(window)}
         sliced["open_promises"] = list(open_promises or [])
         sliced["pass"] = {
@@ -7062,6 +7065,14 @@ def _audit_chunk_scope(
         }
     else:
         sliced["proposal"] = {**rest, "chapters": window}
+        if sliced.get("author_corrections"):
+            ids = {str(row.get("id")) for row in window}
+            own = [row for row in sliced["author_corrections"] if {str(v) for v in row.get("rows") or []} & ids]
+            if own:
+                sliced["author_corrections"] = own
+            else:
+                sliced.pop("author_corrections")
+                sliced.pop("corrections_path", None)
         sliced["neighbourhood_digest"] = _audit_digest(_order_window(chapters, first, last, AUDIT_NEIGHBOURS))
         sliced["pass"] = {
             "reading": f"chapters {first} to {last} in full, against the arc and the chapters immediately around them",
@@ -7564,6 +7575,136 @@ def _briefs_hash(root: Path) -> str:
     }))
 
 
+# What a book audit window reads of the book brief (M140): where the facts of the
+# story are. The characters are the universe audit's to compare (M136).
+BOOK_BRIEF_AUDIT_FIELDS = ("premise", "plot", "reader_knowledge")
+BOOK_BRIEF_CHECK = (
+    "`brief` holds the author's brief for this book (cite it by the path in `brief_path`). "
+    "`author_corrections`, when present, are the author's notes on this design, each naming the rows it concerns "
+    "(cite them by the path in `corrections_path`); they bind as the brief does. What the brief or a correction "
+    "states (a date, an order of events, who meets whom and how, who knows what) is the author's decision and "
+    "outranks the canon rows and the timeline. A chapter that contradicts the brief or a correction is blocking: "
+    "quote both and name the chapter in `repair_scope`. A chapter that follows the brief or a correction is not a "
+    "finding, even where a canon row or a timeline event says otherwise: the row is what is wrong, so quote the "
+    "brief or the correction, cite the row, and name the row, not the chapter, in `repair_scope`. Detail the brief "
+    "leaves unstated is not a finding."
+)
+AUTHOR_CORRECTIONS_FILE = "author-corrections.json"
+AUTHOR_CORRECTIONS_STAND = (
+    "author_corrections are the author's notes on these chapters and stand like the brief: the rewrite keeps "
+    "what each one asks for. An audit finding that asks to undo a correction is answered by keeping the "
+    "correction and recording that choice under decisions, never by restoring what the author corrected"
+)
+
+
+def _book_brief_for_audit(root: Path, book_id: str) -> dict[str, object]:
+    """The parts of the book brief a book audit window reads, or {} without a brief (M140)."""
+    path = root / "books" / book_id / "book-brief.json"
+    if not path.is_file():
+        return {}
+    try:
+        brief = _read_json(path)
+    except (BookForgeError, OSError, ValueError):
+        return {}
+    if not isinstance(brief, dict):
+        return {}
+    return {key: brief[key] for key in BOOK_BRIEF_AUDIT_FIELDS if brief.get(key)}
+
+
+def _author_corrections(root: Path, book_id: str, rows: list[str] | set[str] | None = None) -> list[dict[str, object]]:
+    """The author's corrections recorded for a book; with `rows`, those naming one of them (M140)."""
+    path = root / "books" / book_id / AUTHOR_CORRECTIONS_FILE
+    if not path.is_file():
+        return []
+    try:
+        value = _read_json(path)
+    except (BookForgeError, OSError, ValueError):
+        return []
+    found = value.get("corrections") if isinstance(value, dict) else value
+    corrections = [row for row in found or [] if isinstance(row, dict) and str(row.get("issue") or "").strip()]
+    if rows is None:
+        return corrections
+    wanted = {str(value) for value in rows}
+    return [row for row in corrections if {str(value) for value in row.get("rows") or []} & wanted]
+
+
+def _record_author_corrections(root: Path, book_id: str, findings: list[dict[str, object]], source: str) -> int:
+    """Keep a review's findings as the author's corrections of the book, once each (M140).
+
+    A note fixes a chapter for one run, and the audit that follows reads the
+    chapter against the canon. When the canon says otherwise, the auditor calls the
+    correction unsupported and the next round undoes it. Recorded, the note is read
+    by every later audit and repair of the chapters it names, as the brief is.
+    """
+    existing = _author_corrections(root, book_id)
+    seen = {(str(row["issue"]).strip(), tuple(sorted(str(v) for v in row.get("rows") or []))) for row in existing}
+    added: list[dict[str, object]] = []
+    for finding in findings:
+        key = (str(finding.get("issue") or "").strip(), tuple(sorted(str(v) for v in finding.get("repair_scope") or [])))
+        if not key[0] or key in seen:
+            continue
+        seen.add(key)
+        added.append({
+            "id": f"AC-{len(existing) + len(added) + 1:03d}", "issue": key[0], "rows": list(key[1]), "source": source,
+        })
+    if added:
+        _write_json(
+            root / "books" / book_id / AUTHOR_CORRECTIONS_FILE, {"schema": 1, "corrections": [*existing, *added]},
+        )
+    return len(added)
+
+
+def _book_audit_inputs(root: Path, book_id: str) -> dict[str, object]:
+    """What a book audit reads besides the design and the timeline (M140)."""
+    inputs: dict[str, object] = {}
+    brief = _book_brief_for_audit(root, book_id)
+    corrections = _author_corrections(root, book_id)
+    if brief:
+        inputs["brief"] = brief
+        inputs["brief_path"] = f"books/{book_id}/book-brief.json"
+    if corrections:
+        inputs["author_corrections"] = corrections
+        inputs["corrections_path"] = f"books/{book_id}/{AUTHOR_CORRECTIONS_FILE}"
+    if inputs:
+        inputs["brief_check"] = BOOK_BRIEF_CHECK
+    return inputs
+
+
+def _book_inputs_hash(root: Path, book_id: str) -> str:
+    """The brief and the corrections a book verdict read, as one hash (M140)."""
+    return _sha256_bytes(_json_bytes(_book_audit_inputs(root, book_id)))
+
+
+def _universe_handoff(root: Path, book_id: str, findings: list[dict[str, object]]) -> str:
+    """Write the blocking findings that name universe rows a book repair does not rewrite (M140).
+
+    A book repair rewrites chapters, eras and events. A finding that names a law, a
+    place, a faction or a character waits for the universe repair, which takes it
+    from a file; returns the sentence that names the file and the command, or "".
+    """
+    handoff = []
+    for row in findings:
+        rows = sorted({
+            str(value) for value in row.get("repair_scope") or []
+            if _category_of(str(value)) and not str(value).startswith(("ERA-", "EVT-"))
+        })
+        if rows:
+            handoff.append({
+                "id": row.get("id"), "issue": row.get("issue"), "repair_scope": rows,
+                **({"evidence": row["evidence"]} if row.get("evidence") else {}),
+            })
+    relative = f"books/{book_id}/universe-findings.json"
+    if not handoff:
+        (root / relative).unlink(missing_ok=True)
+        return ""
+    _write_json(root / relative, {"schema": 1, "findings": handoff})
+    named = sorted({value for row in handoff for value in row["repair_scope"]})
+    return (
+        f"\n{len(handoff)} of them name universe rows a book repair does not rewrite ({', '.join(named)}): "
+        f"run `design universe --findings {relative}`, then `design book --book {book_id}` again"
+    )
+
+
 def _audit_cast_against_briefs(
     root: Path, task_id: str, claim: dict[str, object], scope: dict[str, object], runner,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
@@ -7729,7 +7870,11 @@ def _audited_design(root: Path, book_id: str) -> str:
         proposal = _book_proposal_from_artifacts(root, book_id)
     except (BookForgeError, OSError, ValueError):
         return ""
-    return _sha256_bytes(_json_bytes({"proposal": proposal, "timeline": _audit_timeline(root)}))
+    # The brief and the author's corrections are read with it (M140), so a verdict
+    # reached without them, or before a correction, judged another question.
+    return _sha256_bytes(_json_bytes({
+        "proposal": proposal, "timeline": _audit_timeline(root), **_book_audit_inputs(root, book_id),
+    }))
 
 
 def _timeline_hash(root: Path) -> str:
@@ -7755,6 +7900,9 @@ def _clean_verdict_stands(root: Path, book_id: str, verdict: dict[str, object]) 
     covers. A verdict written before it stored the timeline is compared on the
     whole design it judged."""
     if verdict.get("state") != "design_clean" or verdict.get("question") != _auditor_question_hash():
+        return False
+    # Reached without the brief, or before an author's correction (M140).
+    if verdict.get("brief") != _book_inputs_hash(root, book_id):
         return False
     if _design_leaks(root, book_id):
         return False
@@ -7792,6 +7940,9 @@ def _design_audit_record(
         closed = sorted(_closed_chapter_ids(root, book_id))
         if closed:
             scope = {**scope, "closed_chapters": closed}
+        # Without the brief the auditor took the canon for the authority, called an
+        # author's correction unsupported, and the next round undid it (M140).
+        scope = {**scope, **_book_audit_inputs(root, book_id)}
     if scope.get("scope") == "universe":
         # Without the briefs the auditor cannot see the designer depart from them,
         # and a canon that does so was cleared (M129).
@@ -7872,6 +8023,7 @@ def _design_audit_record(
     if book_id:
         record["design"] = _audited_design(root, book_id)
         record["timeline"] = _timeline_hash(root)
+        record["brief"] = _book_inputs_hash(root, book_id)
     if scope.get("scope") == "universe":
         record["briefs"] = _briefs_hash(root)
     _complete_model_task(root, task_id, claim, {output_path: _json_bytes(record)}, result, envelope)
@@ -9136,7 +9288,10 @@ def execute_book_design(project: Path | str, book_id: str, *, provider=None, cho
         # chapters again. A design does not deserve less help for being older.
         proposal, audit = _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports, runner)
         if _blocking(audit):
-            raise BookForgeError(f"Independent design audit found blocking issues: {json.dumps(_blocking(audit), sort_keys=True)}")
+            raise BookForgeError(
+                f"Independent design audit found blocking issues: {json.dumps(_blocking(audit), sort_keys=True)}"
+                + _universe_handoff(root, book_id, _blocking(audit))
+            )
         return {**audit, "calls": 1}
     if _should_brief_gate(root, "book", book_id=book_id, skip_flag=skip_brief):
         raise BookForgeError(f"brief.missing: 00-BRIEF gate blocks design book {book_id} — answer 7 questions in books/{book_id}/book-brief.json or pass --skip-brief / usa default")
@@ -9231,6 +9386,7 @@ def execute_book_design(project: Path | str, book_id: str, *, provider=None, cho
         _log_step(7, 7, "audit", "✗")
         raise BookForgeError(
             f"Independent design audit found blocking issues: {json.dumps(audit['findings'], sort_keys=True)}"
+            + _universe_handoff(root, book_id, _blocking(audit))
         )
     _log_step(7, 7, "audit", "✓")
     # M2: post-design ensemble — re-read book product (arc + chapters per-chapter beats/POV)
@@ -9277,6 +9433,17 @@ def _repair_book_against_review(root: Path, book_id: str, path: Path | str, runn
     held = _blocking(stored) if current else []
     known = {str(row.get("id")) for row in held}
     leaks = [row for row in _withheld_leak_findings(proposal) if row["id"] not in known]
+    try:
+        source = str(Path(path).resolve().relative_to(root.resolve()))
+    except ValueError:
+        source = Path(path).name
+    recorded = _record_author_corrections(root, book_id, review, source)
+    if recorded:
+        print(
+            f"[design book] recorded {recorded} correction(s) in books/{book_id}/{AUTHOR_CORRECTIONS_FILE}; "
+            "every later audit and repair of their chapters reads them",
+            file=sys.stderr,
+        )
     print(
         f"[design book] repairing {book_id} against {len(review)} review finding(s) from {path}"
         + (f", {len(held)} from the stored verdict" if held else "")
@@ -9287,7 +9454,10 @@ def _repair_book_against_review(root: Path, book_id: str, path: Path | str, runn
         root, book_id, proposal, {"state": "blocked", "findings": [*held, *leaks, *review]}, base_capsule, imports, runner,
     )
     if _blocking(audit):
-        raise BookForgeError(f"Independent design audit found blocking issues: {json.dumps(_blocking(audit), sort_keys=True)}")
+        raise BookForgeError(
+            f"Independent design audit found blocking issues: {json.dumps(_blocking(audit), sort_keys=True)}"
+            + _universe_handoff(root, book_id, _blocking(audit))
+        )
     return {**audit, "review_findings": len(review)}
 
 
@@ -9394,6 +9564,8 @@ def _repair_neighbourhood(
         for item in finding.get("evidence") or []:
             location = str(item.get("location") if isinstance(item, dict) else item)
             wanted.update(re.findall(r"\bCH-\d{4}\b", location))
+        # A chapter the text cites as the fact to agree with (M140).
+        wanted.update(re.findall(r"\bCH-\d{4}\b", str(finding.get("issue") or "")))
     for value in ids:
         centre = orders.get(value)
         if centre is None:
@@ -9510,6 +9682,8 @@ def _repair_timeline_rows(root, book_id, round_number, round_dir, findings, scop
             for category in TIMELINE_CATEGORIES
         },
         "closed_chapters": closed,
+        # The rows are rewritten to agree with the author, as the audit now reads them (M140).
+        **({"book_brief": brief, "briefs_stand": UNIVERSE_BRIEFS_STAND} if (brief := _book_brief_for_audit(root, book_id)) else {}),
         "rows_to_rewrite": [
             row for category in TIMELINE_CATEGORIES for row in proposal[category] if str(row.get("id")) in scope
         ],
@@ -9595,6 +9769,12 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             }
             if closed:
                 repair_capsule["closed_chapters"] = closed
+            # The author's notes on these chapters, whichever round this is: a second
+            # round asked only for the auditor's findings undid the first (M140).
+            corrections = _author_corrections(root, book_id, ids)
+            if corrections:
+                repair_capsule["author_corrections"] = corrections
+                repair_capsule["corrections_stand"] = AUTHOR_CORRECTIONS_STAND
             if chunk.get("correction"):
                 repair_capsule["correction"] = chunk["correction"]
             with_beats = not chunk.get("bare_neighbours")
@@ -9612,7 +9792,7 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                 "spine": spine,
                 "written_so_far": [
                     {**row, "closed": True} if str(row.get("id")) in closed else row
-                    for row in _repair_neighbourhood(current, ids, slice_findings, beats=with_beats)
+                    for row in _repair_neighbourhood(current, ids, [*slice_findings, *corrections], beats=with_beats)
                 ],
                 "repair": repair_capsule,
                 "chapters_to_rewrite": [chapters[value] for value in ids],

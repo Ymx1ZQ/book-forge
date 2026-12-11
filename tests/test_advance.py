@@ -462,8 +462,15 @@ class BlockedAuditStageTests(unittest.TestCase):
 
     def test_a_clean_verdict_lets_the_stage_go(self):
         self.audit.write_text(json.dumps({"schema": 1, "state": "design_clean", "findings": [],
-                                          "question": self.bf._auditor_question_hash()}))
+                                          "question": self.bf._auditor_question_hash(),
+                                          "brief": self.bf._book_inputs_hash(self.project, self.book)}))
         self.assertFalse(self.bf._advance_needs_design(self.project, self.book))
+
+    def test_a_clean_verdict_reached_without_the_brief_keeps_the_stage_due(self):
+        """M140. The audit that cleared it never read the brief or the author's corrections."""
+        self.audit.write_text(json.dumps({"schema": 1, "state": "design_clean", "findings": [],
+                                          "question": self.bf._auditor_question_hash()}))
+        self.assertTrue(self.bf._advance_needs_design(self.project, self.book))
 
     def test_a_clean_verdict_from_an_earlier_auditor_keeps_the_stage_due(self):
         """M116. A book audited clean before the audit read the timeline reported

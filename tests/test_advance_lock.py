@@ -284,7 +284,8 @@ class UnauditedDesignTests(unittest.TestCase):
     def audit_record(self, findings):
         self.bf._write_json(self.root / "books" / self.book / "design-audit.json",
                             {"schema": 1, "state": "design_clean" if not findings else "blocked", "findings": findings,
-                             "question": self.bf._auditor_question_hash()})
+                             "question": self.bf._auditor_question_hash(),
+                             "brief": self.bf._book_inputs_hash(self.root, self.book)})
 
     def test_contracts_on_disk_with_a_pending_audit_still_need_the_design_stage(self):
         self.assertTrue(self.bf._advance_needs_design(self.root, self.book))
