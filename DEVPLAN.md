@@ -7163,3 +7163,13 @@ Seen 2026-12-11: an author's note scoped to one chapter said the two leads meet 
 - [x] Tests for each of the above; docs in `references/design.md`.
 
 Result: 10 tests in `tests/test_book_brief_audit.py` and 1 in `tests/test_advance.py`; two hand-built verdicts in the advance tests now carry the hash. The verdict stores `brief`, a hash of the brief and the corrections it read. A clean verdict reached without them does not stand, so every designed book is audited again at its next `design book`, and drafting holds until then.
+
+### M141 — A book repair keeps the chapters one finding ties together in one slice ✅
+
+Seen 2026-12-12, before a run of about 20 author findings over 22 chapters, three of which tie chapters together (one chapter becomes a dream and its content moves into another). The book repair cut its targets into consecutive slices of four by id, whatever the findings said, so a pair could land in two slices. The later slice then reads the earlier one's rewrite, not the original: once the source chapter has become a dream, the slice that must absorb its content no longer sees that content. The per-slice contract check also runs against a half-moved book, where the moved content sits in both chapters. Halving an empty answer cut in the middle, which could split a pair too.
+
+- [x] Book repair slices are built from the groups of chapters that one finding's `repair_scope` ties together, the grouping the universe repair already uses (M137). Slices pack whole groups up to four chapters. A group wider than four goes as one slice, with a line saying so.
+- [x] An empty answer halves the slice at a group boundary. A slice that holds one group is asked again without the neighbours' beats before the group is split. A chapter alone still stops there.
+- [x] Tests; docs in `references/design.md`.
+
+Result: 8 tests in `tests/test_repair_slice_groups.py`. The grouping is `_finding_groups`, shared with the universe repair. An answer cut at its output ceiling still splits a group at once, because a shorter input does not shorten the answer.

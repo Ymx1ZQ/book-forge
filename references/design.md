@@ -81,7 +81,10 @@ Use this route only for `design`.
   row from that file to withdraw a correction. To show the repair a chapter it
   must agree with, cite that chapter's id in the finding's text (`… as in
   CH-0020`). The repair then reads its beats. Name it in `repair_scope` only
-  if it should be rewritten.
+  if it should be rewritten. A round asks for its chapters about four at a
+  time. Chapters that one finding names together go in the same call, even if
+  that call then holds more than four, so a chapter that hands its content to
+  another is rewritten in the same answer as the chapter that takes it.
 - The book audit's window passes read the book brief's premise, plot and
   reader knowledge, and the author's corrections. What they state outranks the
   canon rows and the timeline. A chapter that contradicts them is blocking. A

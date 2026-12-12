@@ -8604,19 +8604,9 @@ def _record_repair_call(round_dir: Path, slug: str, row: dict[str, object]) -> N
     _write_json(path, {"schema": 1, "calls": [*calls, {**row, "at": time.time()}]})
 
 
-# A repair answer for 45 rows reasoned for 44,288 tokens and wrote nothing (M137).
-UNIVERSE_REPAIR_SLICE_ROWS = 6
-
-
-def _universe_repair_slices(findings: list[dict[str, object]], ids: list[str], creatable: set[str],
-                   limit: int = UNIVERSE_REPAIR_SLICE_ROWS) -> list[list[str]]:
-    """The rows a universe repair asks for together, in order (M137).
-
-    Rows one finding names stay in one slice, so the designer settles that finding
-    in one answer; a finding naming more rows than `limit` gets a slice of its own.
-    Slices holding a row to create go first: a later slice then reads the created
-    row as canon and does not invent the same person again to fill a tier.
-    """
+def _finding_groups(findings: list[dict[str, object]], ids: list[str]) -> list[list[str]]:
+    """The ids that one finding's `repair_scope` ties together, through any chain of
+    findings, each group sorted and the groups ordered by their first id."""
     parent = {value: value for value in ids}
 
     def find(value: str) -> str:
@@ -8632,7 +8622,23 @@ def _universe_repair_slices(findings: list[dict[str, object]], ids: list[str], c
     groups: dict[str, list[str]] = {}
     for value in sorted(ids):
         groups.setdefault(find(value), []).append(value)
-    ordered = sorted(groups.values(), key=lambda group: (not (set(group) & creatable), group[0]))
+    return sorted(groups.values(), key=lambda group: group[0])
+
+
+# A repair answer for 45 rows reasoned for 44,288 tokens and wrote nothing (M137).
+UNIVERSE_REPAIR_SLICE_ROWS = 6
+
+
+def _universe_repair_slices(findings: list[dict[str, object]], ids: list[str], creatable: set[str],
+                   limit: int = UNIVERSE_REPAIR_SLICE_ROWS) -> list[list[str]]:
+    """The rows a universe repair asks for together, in order (M137).
+
+    Rows one finding names stay in one slice, so the designer settles that finding
+    in one answer; a finding naming more rows than `limit` gets a slice of its own.
+    Slices holding a row to create go first: a later slice then reads the created
+    row as canon and does not invent the same person again to fill a tier.
+    """
+    ordered = sorted(_finding_groups(findings, ids), key=lambda group: (not (set(group) & creatable), group[0]))
     slices: list[list[str]] = []
     current: list[str] = []
     for group in ordered:
@@ -9513,18 +9519,48 @@ def _blocking(audit: dict[str, object]) -> list[dict[str, object]]:
 REPAIR_SLICE_SIZE = 4
 
 
-def _repair_chunk(ids: list[str]) -> dict[str, object]:
-    return {"category": "repair", "ids": list(ids), "part": ids[0] if len(ids) == 1 else f"{ids[0]}-{ids[-1]}"}
+def _repair_chunk(ids: list[str], groups: list[list[str]] | None = None) -> dict[str, object]:
+    ids = sorted(ids)
+    return {
+        "category": "repair",
+        "ids": ids,
+        "groups": [list(group) for group in groups] if groups else [[value] for value in ids],
+        "part": ids[0] if len(ids) == 1 else f"{ids[0]}-{ids[-1]}",
+    }
 
 
-def _repair_slices(scope: list[str]) -> list[dict[str, object]]:
-    """The chapters a round must rewrite, a few per call."""
-    return [_repair_chunk(scope[index:index + REPAIR_SLICE_SIZE]) for index in range(0, len(scope), REPAIR_SLICE_SIZE)]
+def _repair_slices(scope: list[str], findings: list[dict[str, object]] = ()) -> list[dict[str, object]]:
+    """The chapters a round must rewrite, a few per call.
+
+    Chapters one finding ties together go in one call (M141). Cut by position, a
+    chapter that becomes a dream and the chapter that takes its content landed in
+    two calls: the second read the first's rewrite, where that content was gone,
+    and the contract check ran on a book with the content in both. A group wider
+    than a slice goes as one call."""
+    slices: list[list[list[str]]] = []
+    current: list[list[str]] = []
+    for group in _finding_groups(list(findings), scope):
+        if current and sum(map(len, current)) + len(group) > REPAIR_SLICE_SIZE:
+            slices.append(current)
+            current = []
+        current = [*current, group]
+    if current:
+        slices.append(current)
+    return [_repair_chunk([value for group in part for value in group], part) for part in slices]
 
 
 def _halve_repair_slice(chunk: dict[str, object]) -> list[dict[str, object]]:
-    """Ask for half as many chapters. One chapter cannot be split further."""
+    """Ask for half as many chapters, cutting between groups while there are two (M141).
+    One group is cut in the middle; one chapter cannot be split further."""
     ids = list(chunk.get("ids") or [])
+    groups = [list(group) for group in chunk.get("groups") or [[value] for value in ids]]
+    if len(groups) > 1:
+        sizes = [len(group) for group in groups]
+        cut = min(range(1, len(groups)), key=lambda k: abs(2 * sum(sizes[:k]) - len(ids)))
+        return [
+            _repair_chunk([value for group in part for value in group], part)
+            for part in (groups[:cut], groups[cut:])
+        ]
     if len(ids) <= 1:
         return []
     middle = len(ids) // 2
@@ -9755,7 +9791,13 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             advisors.append(_repair_timeline_rows(root, book_id, round_number, round_dir, findings, timeline_scope, runner))
         # The chapters are rewritten against the timeline as it now stands, as the audit reads it.
         timeline = _audit_timeline(root)
-        pending = _repair_slices(targets)
+        pending = _repair_slices(targets, findings)
+        for chunk in pending:
+            if len(chunk["ids"]) > REPAIR_SLICE_SIZE:
+                print(
+                    f"[designer] repair asks for {', '.join(chunk['ids'])} in one call: the findings tie them together",
+                    file=sys.stderr,
+                )
         while pending:
             chunk = pending.pop(0)
             ids = list(chunk["ids"])
@@ -9824,13 +9866,17 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                     rows.pop(key)
                 print(f"[designer] repair {slug} returned closed {', '.join(returned_closed)}; kept as written", file=sys.stderr)
             if not rows:
-                halves = _halve_repair_slice(chunk)
-                if not halves and not chunk.get("bare_neighbours"):
-                    # One chapter and still nothing: what is left to cut is the
+                # An answer cut at its ceiling needs fewer chapters to write; cutting
+                # what it reads does not shorten it.
+                cut_short = repaired.get("finish") == "length" and len(ids) > 1
+                if len(chunk.get("groups") or [ids]) == 1 and not chunk.get("bare_neighbours") and not cut_short:
+                    # One chapter, or chapters one finding ties together, and still
+                    # nothing: what is left to cut before splitting them is the
                     # neighbours' beats, which may be what the provider refused.
                     print(f"[designer] repair {slug} returned no answer; asking again without the neighbours' beats", file=sys.stderr)
                     pending = [{**chunk, "bare_neighbours": True}] + pending
                     continue
+                halves = _halve_repair_slice(chunk)
                 if not halves:
                     _write_json(
                         round_dir / "repair-telemetry.json",
