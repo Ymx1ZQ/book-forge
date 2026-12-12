@@ -3736,6 +3736,22 @@ def recover_run(project: Path | str, *, now: float | None = None) -> dict[str, o
                 task["state"] = "pending"
                 task.pop("attempt", None)
                 orphaned.append(str(attempt["id"]))
+            elif attempt.get("provider_accepted") and orphaned_owner and _is_design_pass_task(str(attempt["task"])):
+                # A design or an audit is many calls under one claim, and the passes
+                # that answered are in the call cache: asked again, it replays them and
+                # pays again for the call that was in flight. Nobody will read that
+                # call's late answer, so the one choice a person was asked to make
+                # here was always retry (M143), the choice M142 makes in a live run.
+                attempt["state"] = "orphaned"
+                attempt["resolution"] = "retry"
+                task["state"] = "pending"
+                task.pop("attempt", None)
+                orphaned.append(str(attempt["id"]))
+                print(
+                    f"[recover] {attempt['task']}: its process died after the provider had accepted session "
+                    f"{attempt.get('session_id')}; asking again, which may pay for that call twice",
+                    file=sys.stderr,
+                )
             elif attempt.get("provider_accepted"):
                 attempt["state"] = "outcome_unknown"
                 task["state"] = "outcome_unknown"
@@ -3756,6 +3772,11 @@ def recover_run(project: Path | str, *, now: float | None = None) -> dict[str, o
             run["state"] = "blocked"
             _write_json(run_path, run)
     return {"orphaned": orphaned, "outcome_unknown": unknown, "released": released}
+
+
+def _is_design_pass_task(task_id: str) -> bool:
+    """A universe or book design, or its audit: many calls under one claim, each remembered (M143)."""
+    return re.fullmatch(r"(?:DESIGN|AUDIT)-(?:UNI|BOOK)-\d{4}", task_id) is not None
 
 
 def _is_chapter_verification(task_id: str) -> bool:
@@ -6783,6 +6804,13 @@ def _run_design_role(
     except ProviderOutcomeUnknown as exc:
         if exc.session_id:
             mark_provider_accepted(root, str(claim["attempt"]), exc.session_id)
+        if _is_design_pass_task(task_id):
+            # A design or an audit that went quiet after the provider opened a
+            # session is the silence the branch below already settles and the next
+            # dispatch asks again (M143); the line says what it may cost.
+            note = _quiet_pass(root, None, exc)
+            _set_attempt_failure(root, str(claim["attempt"]), block=True, reason=note)
+            raise ProviderProducedNothing(note) from exc
         plan = _load_plan(root)
         attempt = _attempt(plan, str(claim["attempt"]))
         attempt["state"] = "outcome_unknown"

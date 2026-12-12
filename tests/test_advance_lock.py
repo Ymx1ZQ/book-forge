@@ -350,12 +350,13 @@ class DeadOwnerTests(unittest.TestCase):
         self.bf.recover_run(self.root)
         self.assertEqual(self.attempt(claim["attempt"])["state"], "orphaned")
 
-    def test_an_accepted_claim_with_a_dead_owner_still_needs_a_person(self):
+    def test_an_accepted_audit_claim_with_a_dead_owner_is_asked_again(self):
+        """M143: its answered passes are in the call cache; test_dead_owner_design_retry."""
         claim = self.claim()
         self.bf.mark_provider_accepted(self.project, claim["attempt"], "ses-1")
         self.set_owner(claim["attempt"], 2 ** 22 - 1)
         self.bf.recover_run(self.root)
-        self.assertEqual(self.attempt(claim["attempt"])["state"], "outcome_unknown")
+        self.assertEqual(self.attempt(claim["attempt"])["state"], "orphaned")
 
     def test_a_live_owner_is_left_alone(self):
         claim = self.claim()

@@ -7183,3 +7183,14 @@ Seen 2026-12-12: a book re-audit after a 22-chapter repair died on one window pa
 - [x] Tests; docs in `references/run.md`.
 
 Result: 5 tests in `tests/test_quiet_after_session.py`, covering the window pass (once and every time), the chapter slice, the repair slice and the cast pass. Two tests in `tests/test_silent_provider.py` that described the old stop are updated. Drafting and review calls still halt on an unknown outcome for `resume --resolve-unknown`.
+
+### M143 — A design or audit claim whose process died after the provider accepted a call is retried ✅
+
+Seen 2026-12-12, after M142: a book audit's process had died on a hung window pass. On the rerun, `recover_run` found its claim `running`, with a dead owner and `provider_accepted`, and set it `outcome_unknown`. The run blocked ("Run does not accept dispatch while blocked") until `resume --resolve-unknown AUDIT-BOOK-0001:retry`. A design or audit claim covers many calls, and each answered pass is in the call cache, so a retry replays those passes and asks only for the call that was in flight when the process died. That is the case M142 already asks again inside a live run. Nobody reads a late answer from a dead process, so the person's choice is always retry.
+
+- [x] `recover_run` settles a `DESIGN-` or `AUDIT-` claim (universe or book) whose owner process is dead and which the provider accepted as `resume --resolve-unknown TASK:retry` would: attempt `orphaned` with resolution `retry`, task `pending`, run not blocked. Stderr names the session and says a retry may pay for it twice. A claim whose lease merely expired, with its owner alive or unknown, is left as before.
+- [x] Drafting, review and translation claims still become `outcome_unknown`.
+- [x] A single-call design or audit (`_run_design_role`: the spine, a short book's audit, the universe's whole-world pass) that goes quiet after a session is settled as the silence it is: attempt `validation_failed`, task blocked, raised as `ProviderProducedNothing`. The next dispatch returns it to pending, and `advance` asks again as it does after a refusal.
+- [x] Tests; docs in `references/lifecycle.md` and `references/run.md`.
+
+Result: 6 tests in `tests/test_dead_owner_design_retry.py`. The dead-owner test in `tests/test_advance_lock.py` that expected `outcome_unknown` for an audit claim now expects `orphaned`.
