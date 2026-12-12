@@ -65,18 +65,25 @@ Use this route only for `design`.
   a review made outside the engine, such as the author's notes on the plan.
   FILE has the shape `design universe --findings` takes. A finding names
   chapters of the book (`CH-0008`). It may also name `ERA-` or `EVT-` rows,
-  which the round rewrites first, and other universe rows (`PLC-0003`), which
-  travel with it as context. A finding that names an id that is neither a
-  chapter of the book nor a universe row refuses the file before any call, and
-  so does one that names no chapter and no timeline row: send that one to
-  `design universe --findings`. The findings join the stored verdict's blocking
+  which the round rewrites first, the book's withheld facts (`WH-0002`), and
+  other universe rows (`PLC-0003`), which travel with it as context. The round
+  rewrites a named withheld fact before the chapters. The designer is given
+  the brief, the corrections and the findings, and returns the same ids. The
+  withheld checks run on the answer, and a refused answer is asked for again
+  once with the problem quoted. The chapters the round then rewrites read the
+  corrected facts. To change what a chapter promises, name the chapter that
+  plants it. A finding that names an id that is neither a chapter or withheld
+  fact of the book nor a universe row refuses the file before any call, and so
+  does one that names no chapter, withheld fact or timeline row: send that one
+  to `design universe --findings`. The findings join the stored verdict's blocking
   findings, if that verdict judged the design on disk, and the withheld leaks.
   Then they go through the repair rounds, and the audit runs as usual. A
   finding that names only closed chapters reopens the latest of them, and its
   prose is drafted again. Use `design reshape` to add, drop or merge chapters.
   Each finding is also kept in `books/BOOK-ID/author-corrections.json` with the
-  rows it names and the file it came from. Every later audit window and repair
-  slice reads the corrections that name its chapters. A repair keeps them, and
+  rows it names and the file it came from. Every later audit pass and repair
+  slice reads the corrections that name its chapters, and every audit pass
+  reads those that name a withheld fact. A repair keeps them, and
   an audit finding that asks to undo one is answered by keeping it. Delete a
   row from that file to withdraw a correction. To show the repair a chapter it
   must agree with, cite that chapter's id in the finding's text (`… as in
@@ -85,11 +92,13 @@ Use this route only for `design`.
   time. Chapters that one finding names together go in the same call, even if
   that call then holds more than four, so a chapter that hands its content to
   another is rewritten in the same answer as the chapter that takes it.
-- The book audit's window passes read the book brief's premise, plot and
-  reader knowledge, and the author's corrections. What they state outranks the
-  canon rows and the timeline. A chapter that contradicts them is blocking. A
-  chapter that follows them where a canon row says otherwise is not a finding.
-  The row is what the finding names. An `ERA-` or `EVT-` row is rewritten in
+- Every book audit pass reads the book brief's premise, plot and reader
+  knowledge, and the author's corrections. What they state outranks the canon
+  rows, the timeline, the book's withheld facts and the promises its chapters
+  plant. A chapter that contradicts them is blocking. A chapter that follows
+  them where a canon row, a withheld fact or a promise says otherwise is not a
+  finding. The row, the withheld fact or the planting chapter is what the
+  finding names. A withheld fact is rewritten in the round. An `ERA-` or `EVT-` row is rewritten in
   the round, with the brief in front of the designer. Any other universe row
   stops the run, the finding is written to `books/BOOK-ID/universe-findings.json`,
   and the error gives the `design universe --findings` command for it. A clean

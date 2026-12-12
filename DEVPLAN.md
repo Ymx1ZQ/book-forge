@@ -7194,3 +7194,15 @@ Seen 2026-12-12, after M142: a book audit's process had died on a hung window pa
 - [x] Tests; docs in `references/lifecycle.md` and `references/run.md`.
 
 Result: 6 tests in `tests/test_dead_owner_design_retry.py`. The dead-owner test in `tests/test_advance_lock.py` that expected `outcome_unknown` for an audit claim now expects `orphaned`.
+
+### M144 — A book repair rewrites the withheld facts a finding names, and the brief outranks them ✅
+
+Seen 2026-12-12: a book's design held a withheld fact (`WH-`) that contradicted its brief and an author's correction. The brief said a gesture and a pet name are what a dream adds around one true memory; the withheld fact said they were that memory. The book audit's brief check (M140) ranks the brief above canon rows and the timeline but says nothing of the book's own withheld facts or the promises its chapters plant. The schedule pass, which does not read the brief, took the withheld fact and an open promise as the authority and blocked the chapter that followed the brief. The designer flipped five times across rounds. A book repair rewrites chapters and `ERA-`/`EVT-` rows only, and `design book --findings` refuses a `WH-` id. So the author had no way to correct the withheld fact.
+
+- [x] `design book --findings` accepts the book's `WH-` ids. A finding may name only `WH-` rows.
+- [x] A repair round rewrites the `WH-` rows its findings name before the chapters (`_repair_withheld_rows`). The designer is given the brief, the corrections naming those rows, the findings, the other withheld rows and the chapters the findings name or cite, with their beats. It returns the same ids, none added or removed, and the withheld contract checks run on the result. The chapter slices then read the new rows. The design files are written, and every audit pass is forgotten, since every pass reads the withheld facts.
+- [x] `BOOK_BRIEF_CHECK` covers the book's own design. A withheld fact or a planted promise that contradicts the brief or a correction is blocking, and the finding names the `WH-` row or the planting chapter, never the chapter that follows the brief. The schedule passes read the brief, the check and the corrections for their chapters. A correction naming a `WH-` row reaches every pass, because every pass reads the withheld facts.
+- [x] The designer prompt describes the withheld repair chunk.
+- [x] Tests; docs in `references/design.md`.
+
+Result: a review naming a `WH-` row rewrites it before the chapters, and the chapters read the corrected fact. Every audit pass reads the brief, and the brief outranks the withheld facts and planted promises. Suite 1622 OK.

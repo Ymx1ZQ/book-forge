@@ -62,10 +62,13 @@ class AuditScopeTests(unittest.TestCase):
         self.assertNotIn("author_corrections", window)
         self.assertNotIn("corrections_path", window)
 
-    def test_a_schedule_pass_reads_neither(self):
+    def test_a_schedule_pass_reads_the_brief_and_the_corrections_naming_its_chapters(self):
+        # M144: read against itself, the ledger held a withheld fact over the brief.
         schedule = self.bf._audit_chunk_scope(self.scope, self.chunk("schedule", 1, 4))
-        for key in ("brief", "brief_path", "author_corrections", "corrections_path", "brief_check"):
-            self.assertNotIn(key, schedule)
+        self.assertEqual(schedule["brief"], self.scope["brief"])
+        self.assertEqual([row["id"] for row in schedule["author_corrections"]], ["AC-001"])
+        later = self.bf._audit_chunk_scope(self.scope, self.chunk("schedule", 5, 6))
+        self.assertNotIn("author_corrections", later)
 
 
 class NeighbourhoodTests(unittest.TestCase):
