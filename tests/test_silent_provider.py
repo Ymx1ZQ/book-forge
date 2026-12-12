@@ -141,9 +141,10 @@ class ACallThatNeverAnswersIsAPassToReAskTests(unittest.TestCase):
         self.assertTrue(unread, "the window that was never answered is recorded as unread")
         self.assertIn("5-6", provider.asked, "the audit went on to the windows after it")
 
-    def test_an_accepted_call_that_goes_quiet_still_stops_for_a_person(self):
-        """A session id on the wire means a retry may pay twice, which is not the
-        engine's call to make."""
+    def test_an_accepted_call_that_goes_quiet_is_its_own_class(self):
+        """A session id on the wire means a retry may pay twice. A pass of a design,
+        audit or repair is asked again anyway, and says so (M142,
+        test_quiet_after_session); the class keeps the two apart for the line."""
         self.assertTrue(issubclass(self.bf.ProviderProducedNothing, self.bf.BookForgeError))
         self.assertFalse(issubclass(self.bf.ProviderProducedNothing, self.bf.ProviderOutcomeUnknown))
         self.assertFalse(issubclass(self.bf.ProviderOutcomeUnknown, self.bf.ProviderProducedNothing))
@@ -187,7 +188,7 @@ class ADesignChunkThatGoesQuietTests(unittest.TestCase):
         """The caller already splits on an answer that came back empty, and a call
         that never answered is the same event."""
         source = MODULE_PATH.read_text()
-        self.assertIn("except ProviderProducedNothing as timeout:", source)
+        self.assertIn("except (ProviderProducedNothing, ProviderOutcomeUnknown) as timeout:", source)
         self.assertIn("return None, envelope", source)
 
 

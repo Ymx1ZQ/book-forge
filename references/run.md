@@ -131,6 +131,7 @@ A call an endpoint refuses for its content (403 `data_inspection_failed` or `con
 It halts on exactly two things, and both are reported by name:
 
 - **An unknown outcome.** The provider accepted the call and we do not know whether it finished, so a retry may pay for it twice. That is a judgement about money: resolve it with `resume --resolve-unknown TASK:retry|abandon`.
+  A pass inside a design, a canon audit or a design repair is the exception. When its call goes quiet after the provider opened a session, the pass is asked again the way a silent one is: halved, or asked alone, then set aside unread. Stderr names the session, which may be paid for twice. Nothing comes back to read either way.
 - **An exhausted retry budget.** A task failed the same way three times running. Read its last failure before spending a fourth call.
 
 With `--until chapters` or later, a book whose design audit blocks only on later chapters goes to the chapter stage with no repair round first. When the chapter stage reaches a chapter the audit still holds after the design stage has run for it on each of the stage's three attempts, the driver returns without translating or exporting: `halted` says why, and the receipt's `held` maps each open chapter still held to the findings that hold it. `--until design` and `design book` still finish only on a whole-book `design_clean`.

@@ -7173,3 +7173,13 @@ Seen 2026-12-12, before a run of about 20 author findings over 22 chapters, thre
 - [x] Tests; docs in `references/design.md`.
 
 Result: 8 tests in `tests/test_repair_slice_groups.py`. The grouping is `_finding_groups`, shared with the universe repair. An answer cut at its output ceiling still splits a group at once, because a shorter input does not shorten the answer.
+
+### M142 — A design, audit or repair pass whose call goes quiet after the provider opened a session is asked again ✅
+
+Seen 2026-12-12: a book re-audit after a 22-chapter repair died on one window pass with "OpenCode call for canon-auditor produced no result in 900s", exit 2, five windows already answered. The provider had opened a session (two `step_start` events, no text), so the timeout was raised as `ProviderOutcomeUnknown`, which these loops let through to stop the run for a person. A timeout before any session (`ProviderProducedNothing`) is already treated as a pass that gave no answer: halved and asked again. In both cases the run has nothing to read, and asking again is the only way forward. A person asked to decide would answer retry every time.
+
+- [x] The book audit's window and schedule passes, the book design's chapter slices and the book repair's slices treat `ProviderOutcomeUnknown` like `ProviderProducedNothing`. The session is marked accepted, and the line names it and says a retry may pay for it twice. The pass then goes the way a silent one does (halved, or asked again alone, then set aside unread).
+- [x] The universe cast audit's passes wait and ask once more on it, then set the pass aside unread, as they do for silence.
+- [x] Tests; docs in `references/run.md`.
+
+Result: 5 tests in `tests/test_quiet_after_session.py`, covering the window pass (once and every time), the chapter slice, the repair slice and the cast pass. Two tests in `tests/test_silent_provider.py` that described the old stop are updated. Drafting and review calls still halt on an unknown outcome for `resume --resolve-unknown`.

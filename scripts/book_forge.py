@@ -466,6 +466,23 @@ class ProviderOutcomeUnknown(BookForgeError):
         super().__init__(message)
 
 
+def _quiet_pass(root: Path, attempt_id: str | None, exc: BookForgeError) -> str:
+    """What a design, audit or repair pass says when its call gave nothing (M142).
+
+    A timeout after the provider opened a session is `ProviderOutcomeUnknown`, and
+    the loops that ask a book in passes used to stop on it for a person to decide
+    whether a retry may pay twice. Nothing came back to read either way, so asking
+    again is the only way on, and a person asked would say so every time: a
+    re-audit after a 22-chapter repair died on one window with five answered.
+    The session is recorded as accepted, and the line says what it may cost."""
+    session = getattr(exc, "session_id", None) if isinstance(exc, ProviderOutcomeUnknown) else None
+    if not session:
+        return str(exc)
+    if attempt_id:
+        mark_provider_accepted(root, attempt_id, str(session))
+    return f"{exc} (the provider had opened session {session}; asking again may pay for it twice)"
+
+
 class ReasoningCeilingSpent(BookForgeError):
     """The model answered, was charged for it, and left no text to read.
 
@@ -5283,11 +5300,11 @@ def _run_design_chunk(
         for attempt in range(3):
             try:
                 answer = runner("designer", envelope, attempt_dir)
-            except ProviderProducedNothing as timeout:
-                # Nothing accepted, nothing paid for. A call that goes quiet is the
-                # same event as an answer that came back empty, and the caller below
-                # already splits, then asks for less, on exactly that.
-                print(f"[designer] {slug}{suffix}: {timeout}", file=sys.stderr)
+            except (ProviderProducedNothing, ProviderOutcomeUnknown) as timeout:
+                # A call that goes quiet is the same event as an answer that came back
+                # empty, and the caller below already splits, then asks for less, on
+                # exactly that; an opened session is said so (M142).
+                print(f"[designer] {slug}{suffix}: {_quiet_pass(root, str(claim['attempt']), timeout)}", file=sys.stderr)
                 return None, envelope
             results.append(answer)
             mark_provider_accepted(root, str(claim["attempt"]), str(answer["session_id"]))
@@ -7378,12 +7395,12 @@ def _run_book_audit_chunked(
         else:
             try:
                 result = runner("canon-auditor", envelope, attempt_dir)
-            except ProviderProducedNothing as timeout:
-                # Nothing was accepted, so nothing was paid for and this is a pass
-                # that gave no answer — which the rescue below already knows how to
-                # handle. It used to end the run: landfall's re-audit died here with
-                # six windows already answered.
-                print(f"[canon-auditor] {slug}: {timeout}", file=sys.stderr)
+            except (ProviderProducedNothing, ProviderOutcomeUnknown) as timeout:
+                # A pass that gave no answer, which the rescue below already knows how
+                # to handle. It used to end the run: one re-audit died here with six
+                # windows already answered, another with five after the provider had
+                # opened a session (M142).
+                print(f"[canon-auditor] {slug}: {_quiet_pass(root, str(claim['attempt']), timeout)}", file=sys.stderr)
                 silent = timeout
         if silent is None:
             results.append(result)
@@ -7773,9 +7790,13 @@ def _audit_cast_against_briefs(
                 rows = _validate_audit_output(bound)
                 failure = None
                 break
-            except (ContextOverflowError, ProviderOutcomeUnknown, RunPaused, ProviderLimitReached):
+            except (ContextOverflowError, RunPaused, ProviderLimitReached):
                 raise
             except BookForgeError as exc:
+                # A call that went quiet after the provider opened a session is waited
+                # out and asked once more, like silence (M142).
+                if isinstance(exc, ProviderOutcomeUnknown):
+                    print(f"[canon-auditor] {slug}: {_quiet_pass(root, str(claim['attempt']), exc)}", file=sys.stderr)
                 failure, result, bound = exc, None, None
                 if ask == 1:
                     _wait_before_retry("canon-auditor", slug, ask, exc, runner)
@@ -9847,10 +9868,10 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             _write_bytes_atomic(round_dir / f"envelope-repair-{slug}.json", repair_envelope["bytes"])
             try:
                 repaired = runner("designer", repair_envelope, round_dir)
-            except ProviderProducedNothing as timeout:
-                # Nothing accepted, nothing paid for: the same event as an answer
-                # that will not parse, and the halving below is what handles it.
-                print(f"[designer] repair {slug}: {timeout}", file=sys.stderr)
+            except (ProviderProducedNothing, ProviderOutcomeUnknown) as timeout:
+                # The same event as an answer that will not parse, and the halving
+                # below is what handles it; an opened session is said so (M142).
+                print(f"[designer] repair {slug}: {_quiet_pass(root, None, timeout)}", file=sys.stderr)
                 repaired = {"text": ""}
             else:
                 advisors.append({"role": "designer", "slice": slug, **_chorus_telemetry(repaired, repair_envelope)})
