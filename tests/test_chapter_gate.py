@@ -256,7 +256,7 @@ class RunTests(GateProject):
         self.assertIn("the design stage stopped: Repaired design has blocking findings", err.getvalue())
 
     def test_a_pivotal_chapter_no_finding_holds_goes_to_its_own_workflow(self):
-        pivotal = {"reason": "The choice the book turns on."}
+        pivotal = "climax"
         outline_path = self.project / f"books/{self.book}/outline.yaml"
         outline = json.loads(outline_path.read_text())
         next(row for row in outline["chapters"] if row["id"] == "CH-0002")["pivotal"] = pivotal

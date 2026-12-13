@@ -3161,7 +3161,7 @@ def telemetry_report(project: Path | str, *, strict: bool = False) -> dict[str, 
 
     for (book_id, chapter_id), count in sorted(calls_by_chapter.items()):
         contract_path = root / "books" / book_id / "chapters" / f"{chapter_id}.json"
-        pivotal = contract_path.is_file() and bool(_read_json(contract_path).get("pivotal"))
+        pivotal = contract_path.is_file() and _is_pivotal(_read_json(contract_path))
         limit = 7 if pivotal else 5
         if count > limit:
             violations.append({"code": "chapter_call_budget", "task": f"{book_id}/{chapter_id}", "detail": f"{count} > {limit}"})
@@ -6011,6 +6011,20 @@ def _book_obligations(root: Path, book_id: str) -> tuple[dict[str, dict[str, obj
 
 ENGAGEMENT_TURN_KINDS = frozenset({"decision", "loss", "danger", "question", "reveal"})
 CHAPTER_EXEMPT_KINDS = frozenset({"prologue", "interlude", "epilogue"})
+# What a contract's `pivotal` may hold (M145). A label says where the chapter sits;
+# `true` is the designer marking it without one. Either sends it through the two
+# blind drafts and the judge.
+PIVOTAL_LABELS = frozenset({"opener", "midpoint", "climax", "finale", "user-selected"})
+
+
+def _is_pivotal(contract: dict[str, object]) -> bool:
+    """Whether a chapter is drafted twice and judged (M145).
+
+    The run sent any truthy value to the pivotal workflow, and the workflow took
+    only a label: a designer that wrote `true` stopped the book at its first
+    pivotal chapter."""
+    value = contract.get("pivotal")
+    return value is True or (isinstance(value, str) and value in PIVOTAL_LABELS)
 
 _BEAT_BOOKKEEPING_PATTERNS = (
     re.compile(r"refs?:", re.IGNORECASE),
@@ -6232,6 +6246,13 @@ def validate_book_design(
             findings.append({"code": "chapter.target-words", "severity": "blocking", "chapter": chapter.get("id")})
         if _title_is_beat_prefix(chapter):
             findings.append({"code": "chapter.title-from-beat", "severity": "warning", "chapter": chapter.get("id"), "title": chapter.get("title")})
+        pivotal = chapter.get("pivotal")
+        # By identity: 1 == True, and a 1 is not what the field holds.
+        if not any(pivotal is value for value in (None, False, True)) and not (isinstance(pivotal, str) and pivotal in PIVOTAL_LABELS):
+            findings.append({
+                "code": "chapter.pivotal-value", "severity": "blocking", "chapter": chapter.get("id"), "pivotal": pivotal,
+                "message": f"{chapter.get('id')} has pivotal {pivotal!r}; it is null, or one of {', '.join(sorted(PIVOTAL_LABELS))}",
+            })
         chapter_id = str(chapter.get("id") or "")
         chapter_kind = chapter.get("chapter_kind")
         if chapter_kind and chapter_kind not in CHAPTER_EXEMPT_KINDS:
@@ -11107,7 +11128,7 @@ def draft_chapter(
     contract = _read_json(contract_path)
     if contract.get("book") != book_id or contract.get("id") != chapter_id:
         raise BookForgeError("Chapter contract identity mismatch")
-    if contract.get("pivotal"):
+    if _is_pivotal(contract):
         raise BookForgeError("Pivotal chapters must use the judge workflow")
     _require_clean_design(root, book_id, chapter_id, provider)
     # The design stage may have repaired this very contract.
@@ -11138,14 +11159,7 @@ def draft_chapter(
             mark_provider_accepted(root, claim["attempt"], str(result["session_id"]))
             parsed = validate_writer_output(contract, str(result["text"]))
         except ProviderOutcomeUnknown as exc:
-            if exc.session_id:
-                mark_provider_accepted(root, claim["attempt"], exc.session_id)
-            plan = _load_plan(root)
-            attempt = _attempt(plan, claim["attempt"])
-            attempt["state"] = "outcome_unknown"
-            task = next(row for row in plan["tasks"] if row["id"] == attempt["task"])
-            task["state"] = "outcome_unknown"
-            _save_plan(root, plan)
+            _hold_unknown_outcome(root, claim["attempt"], exc)
             raise
         except BookForgeError as exc:
             last_error = str(exc)
@@ -12386,7 +12400,7 @@ def _run_next_step(
                 # The design stage may have repaired contracts and reopened a chapter
                 # before this one, so the book is read again from its first chapter.
                 return _run_next_step(root, book_id=book_id, task_id=task_id, provider=provider)
-            if contract.get("pivotal") and not draft_path.exists():
+            if _is_pivotal(contract) and not draft_path.exists():
                 return produce_pivotal_chapter(root, str(book["id"]), str(contract["id"]), provider=provider)
             if draft_path.exists():
                 return review_and_close_chapter(root, str(book["id"]), str(contract["id"]), provider=provider)
@@ -15050,6 +15064,101 @@ def review_and_close_chapter(
     }
 
 
+def _hold_unknown_outcome(root: Path, attempt_id: str, exc: ProviderOutcomeUnknown) -> None:
+    """Record an attempt whose provider may have answered, so `resume` asks about it."""
+    if exc.session_id:
+        mark_provider_accepted(root, attempt_id, exc.session_id)
+    plan = _load_plan(root)
+    attempt = _attempt(plan, attempt_id)
+    attempt["state"] = "outcome_unknown"
+    task = next(row for row in plan["tasks"] if row["id"] == attempt["task"])
+    task["state"] = "outcome_unknown"
+    _save_plan(root, plan)
+
+
+def _draft_pivot_variants(root, book_id, chapter_id, contract, pending, runner) -> tuple[dict[str, dict[str, object]], int]:
+    """Draft the pivotal variants in `pending` side by side, each kept as it passes (M145).
+
+    `pending` maps a label to its task id, output prefix and brief. A variant that
+    fails the writer checks is asked again once with the error, as an ordinary
+    draft is; the workflow used to stop at the first one. The claims and the plan
+    are touched only on this thread: only the provider calls run in parallel.
+    Returns the variants kept and the number of calls made.
+    """
+    state = _read_json(root / "books" / book_id / "state.yaml")
+    kept: dict[str, dict[str, object]] = {}
+    errors: dict[str, BookForgeError] = {}
+    calls = 0
+    for call_number in (1, 2):
+        specs = []
+        for label, (task_id, output_prefix, brief) in pending.items():
+            capsule = {**contract, "variant_brief": brief, "anonymous": True}
+            if label in errors:
+                capsule["repair"] = {"attempt": call_number, "validation_error": str(errors[label])}
+            envelope = build_envelope(
+                root,
+                role="writer",
+                task_capsule=capsule,
+                imports=list(contract.get("imports", [])),
+                state={"book_state": state, "previous_chapter_tail": state.get("previous_chapter_tail", "")},
+                tools=[],
+                max_output_tokens=min(6000, max(1000, int(contract["target_words"]) * 2)),
+            )
+            claim = claim_task(root, task_id, request_hash=str(envelope["hash"]))
+            _write_bytes_atomic(Path(claim["capsule"]).parent / "envelope.json", envelope["bytes"])
+            specs.append((label, output_prefix, envelope, claim))
+        with ThreadPoolExecutor(max_workers=max(1, len(specs))) as executor:
+            futures = {
+                label: executor.submit(runner, "writer", envelope, Path(claim["capsule"]).parent)
+                for label, _, envelope, claim in specs
+            }
+        calls += len(specs)
+        unknown: ProviderOutcomeUnknown | None = None
+        errors = {}
+        for label, output_prefix, envelope, claim in specs:
+            try:
+                result = futures[label].result()
+                mark_provider_accepted(root, claim["attempt"], str(result["session_id"]))
+                value = validate_writer_output(contract, str(result["text"]))
+            except ProviderOutcomeUnknown as exc:
+                _hold_unknown_outcome(root, claim["attempt"], exc)
+                unknown = unknown or exc
+                continue
+            except BookForgeError as exc:
+                _set_attempt_failure(root, claim["attempt"], block=call_number == 2, reason=str(exc))
+                errors[label] = exc
+                continue
+            outputs = {
+                f"{output_prefix}/draft.md": str(value["prose_markdown"]).rstrip() + "\n",
+                f"{output_prefix}/beat-map.json": _json_bytes({"schema": 1, "beats": value["beat_map"]}),
+                f"{output_prefix}/consequences.json": _json_bytes({"schema": 1, "consequences": value["consequences"]}),
+            }
+            manifest = stage_outputs(root, claim["attempt"], outputs)
+            record_execution(
+                root,
+                claim["attempt"],
+                claim["fence"],
+                output_hash=_sha256_bytes(_json_bytes(manifest)),
+                telemetry=_provider_telemetry(result, envelope),
+            )
+            promote_task(root, claim["attempt"], claim["fence"])
+            kept[label] = value
+        if unknown is not None:
+            raise unknown
+        if not errors:
+            return kept, calls
+        if call_number == 2:
+            raise BookForgeError(
+                f"Pivotal draft of {chapter_id} blocked after one repair: "
+                + "; ".join(f"variant {label}: {exc}" for label, exc in sorted(errors.items()))
+            )
+        for label, exc in sorted(errors.items()):
+            print(f"[writer] {chapter_id} variant {label} failed the checks, asking again: {str(exc)[:200]}", file=sys.stderr)
+        _wait_before_retry("writer", chapter_id, call_number, next(iter(errors.values())), runner)
+        pending = {label: pending[label] for label in errors}
+    return kept, calls
+
+
 def produce_pivotal_chapter(
     project: Path | str,
     book_id: str,
@@ -15060,10 +15169,10 @@ def produce_pivotal_chapter(
     root = _project_root(project)
     runner = provider or run_opencode_role
     contract = _read_json(root / "books" / book_id / "chapters" / f"{chapter_id}.json")
-    if contract.get("pivotal") not in {"opener", "midpoint", "climax", "finale", "user-selected"}:
-        raise BookForgeError("Chapter is not explicitly pivotal")
-    task_specs = []
+    if not _is_pivotal(contract):
+        raise BookForgeError(f"{chapter_id} is not pivotal: its contract's pivotal is {contract.get('pivotal')!r}")
     disk_candidates = {}
+    pending: dict[str, tuple[str, str, str]] = {}
     for label, brief in (
         ("A", "Favor intimate restraint, subtext, and a precise interior turn."),
         ("B", "Favor external pressure, irreversible action, and dramatic contrast."),
@@ -15092,49 +15201,12 @@ def produce_pivotal_chapter(
                 "consequences": _read_json(root / output_prefix / "consequences.json")["consequences"],
             }
             continue
-        capsule = {**contract, "variant_brief": brief, "anonymous": True}
-        envelope = build_envelope(
-            root,
-            role="writer",
-            task_capsule=capsule,
-            imports=list(contract.get("imports", [])),
-            state={"book_state": _read_json(root / "books" / book_id / "state.yaml")},
-            tools=[],
-            max_output_tokens=min(6000, max(1000, int(contract["target_words"]) * 2)),
-        )
-        claim = claim_task(root, task_id, request_hash=str(envelope["hash"]))
-        task_specs.append((label, task_id, output_prefix, envelope, claim, Path(claim["capsule"]).parent))
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        futures = {
-            executor.submit(runner, "writer", envelope, attempt_dir): (label, task_id, output_prefix, envelope, claim)
-            for label, task_id, output_prefix, envelope, claim, attempt_dir in task_specs
-        }
-        fresh_results = {}
-        for future, metadata in futures.items():
-            fresh_results[metadata[0]] = (*metadata, future.result())
+        pending[label] = (task_id, output_prefix, brief)
+    fresh, writer_calls = _draft_pivot_variants(root, book_id, chapter_id, contract, pending, runner)
     candidates = {}
     source_labels = {}
     for label in ("A", "B"):
-        if label in disk_candidates:
-            value = disk_candidates[label]
-        else:
-            label, task_id, output_prefix, envelope, claim, result = fresh_results[label]
-            mark_provider_accepted(root, claim["attempt"], str(result["session_id"]))
-            value = validate_writer_output(contract, str(result["text"]))
-            outputs = {
-                f"{output_prefix}/draft.md": str(value["prose_markdown"]).rstrip() + "\n",
-                f"{output_prefix}/beat-map.json": _json_bytes({"schema": 1, "beats": value["beat_map"]}),
-                f"{output_prefix}/consequences.json": _json_bytes({"schema": 1, "consequences": value["consequences"]}),
-            }
-            manifest = stage_outputs(root, claim["attempt"], outputs)
-            record_execution(
-                root,
-                claim["attempt"],
-                claim["fence"],
-                output_hash=_sha256_bytes(_json_bytes(manifest)),
-                telemetry=_provider_telemetry(result, envelope),
-            )
-            promote_task(root, claim["attempt"], claim["fence"])
+        value = disk_candidates[label] if label in disk_candidates else fresh[label]
         anonymous = f"candidate-{_sha256_bytes(str(value['prose_markdown']).encode())[:10]}"
         if anonymous in candidates:
             anonymous += f"-{label.lower()}"
@@ -15231,7 +15303,7 @@ def produce_pivotal_chapter(
         },
     )
     closure = review_and_close_chapter(root, book_id, chapter_id, provider=runner)
-    return {"state": closure["state"], "book": book_id, "chapter": chapter_id, "calls": len(task_specs) + 1 + int(closure["calls"]), "winner": winner_label}
+    return {"state": closure["state"], "book": book_id, "chapter": chapter_id, "calls": writer_calls + 1 + int(closure["calls"]), "winner": winner_label}
 
 
 def add_translation(project: Path | str, book_id: str, locale: str) -> dict[str, object]:
@@ -17691,7 +17763,7 @@ def _translate_one(
         )
     last_error = ""
     calls = 0
-    must_review = bool(contract.get("pivotal"))
+    must_review = _is_pivotal(contract)
     # Two repairs, not one. Every other role that produces text and is judged gets
     # told what was wrong and asked again — the review's repair does, and that
     # second ask has landed twice in production on exactly these locale rules,

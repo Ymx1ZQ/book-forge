@@ -7206,3 +7206,14 @@ Seen 2026-12-12: a book's design held a withheld fact (`WH-`) that contradicted 
 - [x] Tests; docs in `references/design.md`.
 
 Result: a review naming a `WH-` row rewrites it before the chapters, and the chapters read the corrected fact. Every audit pass reads the brief, and the brief outranks the withheld facts and planted promises. Suite 1622 OK.
+
+### M145 — A chapter the designer marks pivotal is drafted through the pivotal workflow, which retries a variant like an ordinary draft ✅
+
+Seen 2026-12-14: the first draft of a designed book stopped with "Chapter is not explicitly pivotal". The designer had written `"pivotal": true` into six contracts. The designer prompt names the field and never says what it holds. The run routes any truthy value to the pivotal workflow, which accepts only a label (`opener`, `midpoint`, `climax`, `finale`, `user-selected`). The label is read nowhere else. The pivotal workflow also crashed on the first variant that failed the writer checks (a word count outside the range, a withheld word), where an ordinary draft is asked again once with the error. It did not pass the previous chapter's tail either.
+
+- [x] One predicate, `_is_pivotal`: a label or `true`. The run, the draft gate, the review limit and the translation review read it.
+- [x] `validate_book_design` refuses any other `pivotal` value (`chapter.pivotal-value`), so the designer's repair fixes it. The designer prompt says what the field holds and that a pivotal chapter is drafted twice and judged.
+- [x] A pivotal variant that fails the writer checks is asked again once with the error, as an ordinary draft is. The variants read the previous chapter's tail. A variant whose provider outcome is unknown is recorded as an ordinary draft's is, after the other variant is kept.
+- [x] Tests; docs.
+
+Result: a contract marked `true` goes through the pivotal workflow, and any value other than null, `true` or a label blocks the design. A blind draft that fails the writer checks is asked again once, and a variant that passed is kept. Suite 1635: 1634 OK; the one failure was a gate test whose fixture used an object no code writes, now a label (`test_chapter_gate` 39 OK).

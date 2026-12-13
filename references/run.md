@@ -9,7 +9,11 @@ For an ordinary chapter, the first unit drafts once and the next unit runs two
 independent reviews concurrently with the style reviewers, one reviser, and the
 sequence check, then promotes. A pivotal chapter runs two blind drafts, one
 judge, and then the same review, reviser and sequence check in a single bounded
-workflow.
+workflow. A chapter is pivotal when its contract's `pivotal` is `true` or one of
+`opener`, `midpoint`, `climax`, `finale`, `user-selected`; the design refuses any
+other value except `null`. A blind draft that fails the writer checks is asked
+again once with the error, as an ordinary draft is, and the draft that passed is
+kept.
 
 A draft whose narration corrects itself (`—Wait`, `Wait, no`, `Wait:` inside a
 sentence, `—no, that was`) is refused with each such sentence quoted, and the
