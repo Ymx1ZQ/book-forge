@@ -7217,3 +7217,12 @@ Seen 2026-12-14: the first draft of a designed book stopped with "Chapter is not
 - [x] Tests; docs.
 
 Result: a contract marked `true` goes through the pivotal workflow, and any value other than null, `true` or a label blocks the design. A blind draft that fails the writer checks is asked again once, and a variant that passed is kept. Suite 1635: 1634 OK; the one failure was a gate test whose fixture used an object no code writes, now a label (`test_chapter_gate` 39 OK).
+
+### M146 — The pivotal judge steps down and falls back when it spends its ceiling ✅
+
+Seen 2026-12-14: on the first pivotal chapter of a book, the judge (DeepSeek V4.1 Flash at `max`) answered twice with 0 output tokens after 38000 of reasoning, finish `length`. The run stopped with "Model output contains no JSON object". The judge called the runner directly, so it never had the step-down and fallback the reviewers, the designer and the auditor have (M59, M64): it asked again at the same effort and spent the same ceiling. Both blind drafts had passed and stay on disk.
+
+- [x] The judge asks through `_ask_past_empty` with its role's ladder and fallback: one rung lower, then once on the fallback model. A judge that still writes nothing stops the chapter without a second round of asks. An answer that is written but malformed is asked again once, as before.
+- [x] Tests; docs.
+
+Result: a judge that writes nothing at `max` is asked at `high`, then once on the fallback model; silent on all three, it stops the chapter after three asks instead of six, and the next run goes straight to the judge with the drafts on disk. Suite 1638 OK.

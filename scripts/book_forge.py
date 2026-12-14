@@ -15236,13 +15236,20 @@ def produce_pivotal_chapter(
         tools=[],
         max_output_tokens=6000,
     )
+    judge_variant, judge_ladder = _role_ladder(root, "judge")
     for attempt_number in (1, 2):
         if attempt_number > 1:
             _reopen_task(root, judge_id)
         judge_claim = None
         try:
             judge_claim = claim_task(root, judge_id, request_hash=str(judge_envelope["hash"]))
-            judge_result = runner("judge", judge_envelope, Path(judge_claim["capsule"]).parent)
+            # An answer that spent the ceiling on reasoning is asked one rung lower,
+            # then once on the fallback (M146): asked again at `max`, the judge spent
+            # the same 38000 tokens twice and wrote nothing.
+            judge_result = _ask_past_empty(
+                runner, "judge", judge_envelope, Path(judge_claim["capsule"]).parent, judge_variant, judge_ladder,
+                asks=2, only_lower=True, fallback=_role_fallback(root, "judge"),
+            )
             mark_provider_accepted(root, judge_claim["attempt"], str(judge_result["session_id"]))
             decision = _parse_contract_json(str(judge_result["text"]))
             ranking = decision.get("ranking")
@@ -15257,7 +15264,8 @@ def produce_pivotal_chapter(
                     _set_attempt_failure(root, judge_claim["attempt"], block=False, reason=str(error)[:200])
                 except BookForgeError:
                     pass
-            if attempt_number == 1:
+            # Every rung and the fallback wrote nothing: a second round would ask them all again.
+            if attempt_number == 1 and not isinstance(error, ReasoningCeilingSpent):
                 print(
                     f"[judge] {chapter_id} failed, asking again: {str(error)[:200]}",
                     file=sys.stderr,

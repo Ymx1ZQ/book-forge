@@ -132,10 +132,62 @@ class VariantRetryTests(PivotalTests):
         self.assertTrue(all("She closed the door on the tide." in text for text in seen))
 
 
+class SilentJudgeProvider(PivotalProvider):
+    """A judge that spends its ceiling and writes nothing except at `answers_at` efforts or on another model."""
+
+    def __init__(self, answers_at=(), fallback_answers=True):
+        super().__init__()
+        self.answers_at = set(answers_at)
+        self.fallback_answers = fallback_answers
+        self.judge_asks = []
+
+    def __call__(self, role, envelope, attempt_dir, variant=None, model=None):
+        result = super().__call__(role, envelope, attempt_dir)
+        if role == "judge":
+            with self.lock:
+                self.judge_asks.append((model, variant))
+            answers = variant in self.answers_at or (model is not None and self.fallback_answers)
+            if not answers:
+                result = {**result, "text": "", "tokens": {"input": 100, "output": 0, "reasoning": 38000}, "finish": "length"}
+        return result
+
+
+class JudgeStepDownTests(PivotalTests):
+    def test_a_judge_that_spends_its_ceiling_is_asked_one_rung_lower(self):
+        provider = SilentJudgeProvider(answers_at={"high"})
+        result = self.bf.produce_pivotal_chapter(self.project, self.book, "CH-0001", provider=provider)
+        self.assertEqual(result["state"], "closed")
+        self.assertEqual(provider.judge_asks, [(None, None), (None, "high")])
+
+    def test_then_once_on_the_fallback_model(self):
+        provider = SilentJudgeProvider()
+        result = self.bf.produce_pivotal_chapter(self.project, self.book, "CH-0001", provider=provider)
+        self.assertEqual(result["state"], "closed")
+        self.assertEqual(len(provider.judge_asks), 3)
+        self.assertIsNotNone(provider.judge_asks[-1][0])
+
+    def test_a_judge_silent_everywhere_stops_without_a_second_round(self):
+        provider = SilentJudgeProvider(fallback_answers=False)
+        with self.assertRaises(self.bf.ReasoningCeilingSpent):
+            self.bf.produce_pivotal_chapter(self.project, self.book, "CH-0001", provider=provider)
+        self.assertEqual(len(provider.judge_asks), 3)
+        # The drafts stay; asked again, the chapter goes straight to the judge.
+        provider = PivotalProvider()
+        result = self.bf.produce_pivotal_chapter(self.project, self.book, "CH-0001", provider=provider)
+        self.assertEqual(result["state"], "closed")
+        self.assertEqual(provider.calls.count("writer"), 0)
+        self.assertEqual(provider.calls.count("judge"), 1)
+
+
 for name in [name for name in dir(PivotalTests) if name.startswith("test_")]:
     if name in vars(VariantRetryTests):
         continue
     setattr(VariantRetryTests, name, None)
+
+for name in [name for name in dir(PivotalTests) if name.startswith("test_")]:
+    if name in vars(JudgeStepDownTests):
+        continue
+    setattr(JudgeStepDownTests, name, None)
 
 del PivotalTests
 
