@@ -7226,3 +7226,14 @@ Seen 2026-12-14: on the first pivotal chapter of a book, the judge (DeepSeek V4.
 - [x] Tests; docs.
 
 Result: a judge that writes nothing at `max` is asked at `high`, then once on the fallback model; silent on all three, it stops the chapter after three asks instead of six, and the next run goes straight to the judge with the drafts on disk. Suite 1638 OK.
+
+### M147 — The style row follows the universe brief, and DeepSeek V4.1 Flash 1214 is in the catalogue ✅
+
+Seen 2026-12-15: an author changed the universe brief's style answer. They wanted no model author named, no digressions, no introspection, feelings named in a phrase. The canon style row `STYLE-0001#prose`, which every chapter imports, still named a model author and asked for digressions. Nothing could rewrite it without a full `design universe --refresh`. The style is not a universe repair category, `design universe --findings` refused `STYLE-0001`, and the universe audit's brief check covered people, places, factions, eras and events but not the style. The same day the author moved the project to DeepSeek V4.1 Flash 1214. The catalogue had no entry for it, so `bakeoff` and the project pin refused it.
+
+- [x] `design universe --findings` accepts `STYLE-0001`. The round rewrites the style object, with the briefs, the findings and the current style in front of the designer, before the canon rows. The answer must be a non-empty object, and a refused answer is asked for again once with the problem quoted. `universe/style.md` and `universe/design.json` are written.
+- [x] `UNIVERSE_BRIEF_CHECK` covers the style: a style row that contradicts what a brief states about the style is blocking and names `STYLE-0001`. Every universe verdict is audited again once.
+- [x] `openrouter/deepseek/deepseek-v4.1-flash-1214` in `CHORUS_MODEL_CONFIGS`, on the full-precision endpoints at list price, the vendor last. The alibaba endpoint stays off: it inspects content. The engine's default pin stays 1017; a project moves by its own `model`.
+- [x] Designer prompt; tests; docs.
+
+Result: a review naming `STYLE-0001` rewrites the style object in one designer call and writes `universe/style.md`; the universe audit blocks on a style that contradicts a brief; `deepseek-v4.1-flash-1214` resolves for `bakeoff` and project pins. Suite 1649 OK.

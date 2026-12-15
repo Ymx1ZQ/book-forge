@@ -178,6 +178,25 @@ CHORUS_MODEL_CONFIGS: dict[str, dict[str, object]] = {
         "variants": {"low": "low", "medium": "medium", "high": "high", "max": "max"},
         "limit": {"context": 1048576, "output": 131072},
     },
+    # Released 2026-12, and the default of the delegate and OpenCode configs from
+    # 2026-12-15; a project moves to it by its own `model` (M147). The full-precision
+    # endpoints at list price, the vendor last as on 1017. Alibaba stays off: on 1017
+    # it inspected what the model wrote and refused with `data_inspection_failed`.
+    "openrouter/deepseek/deepseek-v4.1-flash-1214": {
+        "provider": {
+            "order": ["cloudflare", "fireworks", "parasail", "deepseek"],
+            "only": ["cloudflare", "fireworks", "parasail", "deepseek"],
+            "allow_fallbacks": True,
+        },
+        "refusal_route": {
+            "order": ["fireworks", "deepseek"],
+            "only": ["fireworks", "deepseek"],
+            "allow_fallbacks": True,
+        },
+        "default_effort": "high",
+        "variants": {"low": "low", "medium": "medium", "high": "high", "max": "max"},
+        "limit": {"context": 1048576, "output": 131072},
+    },
     "openrouter/z-ai/glm-5.3-flash": {
         "provider": {"order": ["z-ai"], "only": ["z-ai"], "allow_fallbacks": False},
         "default_effort": "high",
@@ -7605,7 +7624,10 @@ UNIVERSE_BRIEF_CHECK = (
     "that contradicts it (another hair colour, another relation to someone, another job or workplace, another "
     "date) is blocking: cite the row's field as usual (e.g. `CHR-0002#appearance`) and the brief by its path, "
     "and name the row in `repair_scope`. A row that adds detail a brief does not state is not a finding, and "
-    "neither is a brief that says less than the canon."
+    "neither is a brief that says less than the canon. The proposal's `style` object is the canon row `STYLE-0001`, "
+    "which every chapter imports: what a brief states about the style (the register, a device it asks for or "
+    "excludes, a model it names or forbids) is the author's decision too, and a style that contradicts it is "
+    "blocking: cite `STYLE-0001#prose` and the brief, and name `STYLE-0001` in `repair_scope` (M147)."
 )
 # What each cast pass of the universe audit is asked (M136). It enters the briefs
 # hash, so a verdict written before the passes existed is audited again.
@@ -8829,6 +8851,74 @@ def _ask_designer_for_rows(
     raise BookForgeError(f"Repaired universe has blocking findings: {json.dumps(validation_errors, sort_keys=True)}")
 
 
+STYLE_ROW = "STYLE-0001"
+STYLE_REPAIR_ANSWER = (
+    "one JSON object {\"style\": {...}} holding the whole corrected style object: keep its keys and every value "
+    "the findings and the briefs do not touch, and change what they contradict; also list under \"decisions\" "
+    "each choice you made ({finding, choice, rows})"
+)
+
+
+def _repair_style_row(root, round_dir, proposal, findings, runner):
+    """Rewrite the style object a finding names, and nothing else (M147).
+
+    The style row is the one canon block every chapter imports, and it was
+    written once, by the design's tail chunk. When the author changed the style
+    answer of the brief, the row kept naming a model author and asking for
+    digressions the author had dropped, and only a redesign of the whole universe
+    could change it. Returns the proposal with the style replaced, the call's
+    telemetry and the decisions it recorded.
+    """
+    named = [row for row in findings if STYLE_ROW in {str(v) for v in row.get("repair_scope", [])}]
+    repair = {
+        "reason": "the style row contradicts what the briefs state about the style, or a finding names it",
+        "findings": named,
+        "rewrite_only": [STYLE_ROW],
+        "decide": REPAIR_DECIDES,
+        "briefs_stand": UNIVERSE_BRIEFS_STAND,
+        "answer": STYLE_REPAIR_ANSWER,
+    }
+    capsule = {
+        "scope": "universe",
+        "chunk": {"category": "repair", "part": "style"},
+        "repair": repair,
+        "style": proposal.get("style") if isinstance(proposal.get("style"), dict) else {},
+        "briefs": _universe_briefs(root),
+    }
+    problem: list[str] = []
+    for ask in (1, 2):
+        if problem:
+            capsule["repair"] = {**repair, "correction": {"problem": problem, "rule": "return the whole style object under `style`"}}
+        envelope = build_envelope(
+            root, role="designer", task_capsule=capsule, imports=["UNI-0001#kernel"], state={}, tools=[], max_output_tokens=12288
+        )
+        _write_bytes_atomic(round_dir / "envelope-repair-style.json", envelope["bytes"])
+        try:
+            answer = _ask_past_empty(
+                runner, "designer", envelope, round_dir, *_role_ladder(root, "designer"), asks=2, only_lower=True,
+                fallback=_role_fallback(root, "designer"),
+            )
+        except (ProviderProducedNothing, ProviderOutcomeUnknown) as quiet:
+            problem = [f"no answer: {_quiet_pass(root, None, quiet)}"]
+            print(f"[designer] repair style: {problem[0]}", file=sys.stderr)
+            continue
+        _write_bytes_atomic(round_dir / f"raw-repair-style{'' if ask == 1 else '-2'}.txt", str(answer.get("text", "")).encode())
+        try:
+            value = _parse_chunked_contract(str(answer.get("text", "")), max_bytes=12288 * 4)
+        except BookForgeError as exc:
+            problem = [f"the answer could not be read: {exc}"]
+            continue
+        style = value.get("style")
+        if not isinstance(style, dict) or not style:
+            problem = ["the answer holds no `style` object"]
+            print(f"[designer] repair {STYLE_ROW} refused: {problem[0]}", file=sys.stderr)
+            continue
+        decisions = value.get("decisions") if isinstance(value.get("decisions"), list) else []
+        print(f"[designer] universe repair rewrote {STYLE_ROW}", file=sys.stderr)
+        return {**proposal, "style": style}, {"role": "designer", "slice": "style", **_chorus_telemetry(answer, envelope)}, decisions
+    raise BookForgeError(f"Universe repair of {STYLE_ROW} produced no usable answer: {'; '.join(problem)}")
+
+
 def _repair_blocked_universe(root, proposal, audit, runner):
     """Rewrite the canon rows a blocking finding names, then audit again.
 
@@ -8854,11 +8944,12 @@ def _repair_blocked_universe(root, proposal, audit, runner):
         # An id a finding names with no row is a row the briefs require that was never
         # written (a character both briefs name): the repair creates it (M134).
         missing = sorted(value for value in named - set(rows) if _category_of(value))
-        if not scope and not missing:
+        style_named = STYLE_ROW in named
+        if not scope and not missing and not style_named:
             return proposal, audit
         # What the design wrote before this round is its own commit; the round is the next.
         _commit_step_so_far()
-        _log_step(7, 7, f"universe repair {round_number}/{UNIVERSE_REPAIR_ROUNDS} on {', '.join([*scope, *missing])}", "→")
+        _log_step(7, 7, f"universe repair {round_number}/{UNIVERSE_REPAIR_ROUNDS} on {', '.join([*([STYLE_ROW] if style_named else []), *scope, *missing])}", "→")
         round_dir = root / ".book-forge" / "repairs" / "universe" / f"round-{round_number}"
         round_dir.mkdir(parents=True, exist_ok=True)
         # A round folder holds this run's calls only: a previous run's telemetry read
@@ -8868,9 +8959,13 @@ def _repair_blocked_universe(root, proposal, audit, runner):
                 shutil.rmtree(stale)
             elif stale.exists():
                 stale.unlink()
-        slices = _universe_repair_slices(findings, [*scope, *missing], set(missing))
+        slices = _universe_repair_slices(findings, [*scope, *missing], set(missing)) if scope or missing else []
         decisions: list[object] = []
         advisors: list[dict[str, object]] = []
+        if style_named:
+            proposal, telemetry_row, style_decisions = _repair_style_row(root, round_dir, proposal, findings, runner)
+            advisors.append(telemetry_row)
+            decisions.extend(style_decisions)
         for number, part in enumerate(slices, 1):
             part_scope = [value for value in part if value in rows]
             part_missing = [value for value in part if value not in rows]
@@ -8946,8 +9041,10 @@ REVIEW_FINDING_KEYS = {"id", "rows", "repair_scope", "severity", "evidence"}
 
 
 def _universe_review_check(ids: list[str]) -> str | None:
-    """Why a review finding's ids are not universe rows the repair can rewrite, or None (M135)."""
-    if not ids or not all(_category_of(item) for item in ids):
+    """Why a review finding's ids are not universe rows the repair can rewrite, or None (M135).
+
+    `STYLE-0001` is the style object, rewritten by its own step (M147)."""
+    if not ids or not all(_category_of(item) or item == STYLE_ROW for item in ids):
         return f"names no universe row it can repair: {ids or 'none'}"
     return None
 

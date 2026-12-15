@@ -50,6 +50,11 @@ Use this route only for `design`.
   go through the repair rounds above, then the audit runs as usual. A finding
   that names no universe row refuses the file before any call. The audit does
   not re-check the review's own findings: run the review again on the result.
+  A finding may name `STYLE-0001`, the style every chapter imports. The round
+  rewrites the style object before the canon rows, with the briefs in front of
+  the designer, and writes `universe/style.md`. The universe audit also reads
+  the style against the briefs, so a style that contradicts a changed brief
+  blocks and is repaired like a canon row.
 - `design book --book BOOK-ID` makes the same two-call pattern for premise,
   causal arc, entry/exit state, chapter contracts, relation imports, and exact
   obligation targets.
