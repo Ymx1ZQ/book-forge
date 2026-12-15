@@ -6911,6 +6911,54 @@ def _reader_state_is_live(root: Path, book_id: str) -> bool:
     return path.is_file() and "Entry: {" not in path.read_text(encoding="utf-8") and path.read_text(encoding="utf-8").strip() != "# Reader State"
 
 
+READER_STATE_PLACEHOLDER = {"kept": "reader-state.md"}
+
+
+def _reader_state_ends(text: str) -> tuple[object, object]:
+    """The designed entry and exit a reader-state file holds, or None for each it lacks."""
+    ends = []
+    for label in ("Entry", "Intended exit"):
+        match = re.search(rf"^{label}: (\{{.*\}})$", text, re.MULTILINE)
+        try:
+            ends.append(json.loads(match.group(1)) if match else None)
+        except ValueError:
+            ends.append(None)
+    return ends[0], ends[1]
+
+
+def _designed_reader_state(root: Path, book_id: str) -> bytes | None:
+    """The `reader-state.md` the design wrote, from the journal copy of a close that replaced it (M149).
+
+    The first close of a book replaces the designed entry and exit with the
+    reader's state, and the journal keeps a verified copy of what it replaced.
+    None when no close left one, or every copy holds placeholders.
+    """
+    outline = root / "books" / book_id / "outline.yaml"
+    chapters = [str(row.get("id")) for row in _read_json(outline).get("chapters", []) if isinstance(row, dict)] if outline.is_file() else []
+    for chapter in chapters:
+        before = _before_chapter_closed(root, book_id, chapter, f"books/{book_id}/reader-state.md")
+        if before is None:
+            continue
+        entry, exit_ = _reader_state_ends(before.decode("utf-8", errors="replace"))
+        if isinstance(entry, dict) and isinstance(exit_, dict) and READER_STATE_PLACEHOLDER not in (entry, exit_):
+            return before
+    return None
+
+
+def _settle_reader_ends(root: Path, book_id: str, proposal: dict[str, object]) -> dict[str, object]:
+    """The proposal with the designed entry and exit in place of placeholders (M149)."""
+    if READER_STATE_PLACEHOLDER not in (proposal.get("entry_state"), proposal.get("exit_boundary")):
+        return proposal
+    path = root / "books" / book_id / "reader-state.md"
+    entry, exit_ = _reader_state_ends(path.read_text(encoding="utf-8") if path.is_file() else "")
+    if not isinstance(entry, dict) or not isinstance(exit_, dict) or READER_STATE_PLACEHOLDER in (entry, exit_):
+        designed = _designed_reader_state(root, book_id)
+        if designed is None:
+            return proposal
+        entry, exit_ = _reader_state_ends(designed.decode("utf-8"))
+    return {**proposal, "entry_state": entry, "exit_boundary": exit_}
+
+
 def _book_proposal_from_artifacts(root: Path, book_id: str) -> dict[str, object]:
     book_root = root / "books" / book_id
     design_text = (book_root / "design.md").read_text(encoding="utf-8")
@@ -6924,12 +6972,21 @@ def _book_proposal_from_artifacts(root: Path, book_id: str) -> dict[str, object]
     live = _reader_state_is_live(root, book_id)
     premise_match = re.search(r"<!--\s*bf:block\s+premise\s*-->([\s\S]*?)(?=\n##\s|<!--)", design_text)
     withheld_match = re.search(r"^## Withheld\s*\n+(\[.*\])\s*$", design_text, re.MULTILINE)
+    entry = json.loads(entry_match.group(1)) if entry_match else (dict(READER_STATE_PLACEHOLDER) if live else {})
+    exit_ = json.loads(exit_match.group(1)) if exit_match else (dict(READER_STATE_PLACEHOLDER) if live else {})
+    if not live and READER_STATE_PLACEHOLDER in (entry, exit_):
+        # A design that loaded its proposal while a chapter was closed wrote the
+        # placeholders back after the chapter was reset (M149): the designed ends
+        # are in the journal copy the first close replaced.
+        designed = _designed_reader_state(root, book_id)
+        if designed is not None:
+            entry, exit_ = _reader_state_ends(designed.decode("utf-8"))
     return {
         "premise": premise_match.group(1).strip() if premise_match else "",
         "withheld": json.loads(withheld_match.group(1)) if withheld_match else [],
-        "entry_state": json.loads(entry_match.group(1)) if entry_match else ({"kept": "reader-state.md"} if live else {}),
+        "entry_state": entry,
         "arc": json.loads(arc_match.group(1)),
-        "exit_boundary": json.loads(exit_match.group(1)) if exit_match else ({"kept": "reader-state.md"} if live else {}),
+        "exit_boundary": exit_,
         "chapters": outline.get("chapters", []),
     }
 
@@ -10314,6 +10371,12 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                 f"{finding_id}, so it will be drafted again",
                 file=sys.stderr,
             )
+        if reopen and not _reader_state_is_live(root, book_id):
+            # The proposal was loaded while a closed chapter made the reader state live,
+            # so it carries placeholders for the entry and exit. The reopen reset the
+            # last closed chapter and the designed ends are back on disk: the rounds
+            # that follow audit and write them, not the placeholders (M149).
+            proposal = _settle_reader_ends(root, book_id, proposal)
         # The proposal changed, so the audit that judged the old one is stale and the
         # task is genuinely due again — and what it was told is stale with it, or the
         # remembered verdict would answer a question the repair has just moved.
@@ -10421,8 +10484,16 @@ def _write_book_design_outputs(
     that follows reads the closed chapters as they stand on disk."""
     live = _reader_state_is_live(root, book_id)
     proposal, kept = _hold_closed_contracts(root, book_id, proposal, set(reopened), report_drift)
+    placeholder = READER_STATE_PLACEHOLDER in (proposal.get("entry_state"), proposal.get("exit_boundary"))
     for path, value in _book_design_outputs(root, book_id, proposal).items():
         if live and path.endswith("/reader-state.md"):
+            continue
+        if placeholder and path.endswith("/reader-state.md"):
+            # A placeholder stands for a live reader state; written into a file that is
+            # not live it erases the designed entry and exit (M149).
+            designed = _designed_reader_state(root, book_id)
+            if designed is not None:
+                _write_bytes_atomic(root / path, designed)
             continue
         chapter = re.fullmatch(rf"books/{re.escape(book_id)}/chapters/(CH-\d{{4}})\.json", path)
         if chapter and chapter.group(1) in kept:
@@ -15110,7 +15181,11 @@ def review_and_close_chapter(
     if chapter_id in state.get("closed_chapters", []):
         raise BookForgeError("Chapter is already closed")
     state.setdefault("closed_chapters", []).append(chapter_id)
-    state.setdefault("consequences", []).extend(value["consequences"])
+    # Each row names the chapter that closed with it, so a reset can take back that
+    # chapter's rows when no copy of the state before its close is left (M149).
+    state.setdefault("consequences", []).extend(
+        {**row, "chapter": chapter_id} if isinstance(row, dict) else row for row in value["consequences"]
+    )
     state["previous_chapter_tail"] = str(validated["prose_markdown"])[-2000:]
     stored_dispositions = []
     for disposition in value["dispositions"]:
@@ -19777,6 +19852,13 @@ def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confi
                 state = json.loads(earlier.decode("utf-8"))
                 restored.append("state.yaml")
         state["closed_chapters"] = [item for item in closed if item != chapter]
+        if was_last and "state.yaml" in not_restored:
+            # No copy of the state before the close is left: the rows the close wrote
+            # name their chapter, and go with it (M149). Untagged rows stay.
+            state["consequences"] = [
+                row for row in state.get("consequences", [])
+                if not (isinstance(row, dict) and row.get("chapter") == chapter)
+            ]
         if was_last:
             # The tail is what the next chapter is written against, and it was this
             # chapter's. Recover it from the chapter that is now last rather than
@@ -19786,8 +19868,32 @@ def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confi
                 previous = book / "manuscript" / "chapters" / f"{state['closed_chapters'][-1]}.md"
                 if previous.is_file():
                     state["previous_chapter_tail"] = previous.read_text(encoding="utf-8")[-2000:]
-        # Below the last chapter `consequences` is left whole on purpose: the rows
-        # carry no chapter, and the chapters that stay are written against them.
+        # Below the last chapter `consequences` is left whole on purpose: the chapters
+        # that stay are written against them.
+        if not state["closed_chapters"]:
+            # With no chapter closed the book stands where `add-book` left it. A first
+            # close has no journal copy of that state, and the rows it wrote stayed:
+            # every new draft read the deleted chapter's facts as the book's (M149).
+            # Run again on a chapter already reset, this repairs a book left that way.
+            state["consequences"] = []
+            state["previous_chapter_tail"] = ""
+            if "state.yaml" in not_restored:
+                not_restored.remove("state.yaml")
+            if "state.yaml" not in restored:
+                restored.append("state.yaml")
+            reader_path = book / "reader-state.md"
+            reader_text = reader_path.read_text(encoding="utf-8") if reader_path.is_file() else ""
+            if _reader_state_is_live(root, book_id) or READER_STATE_PLACEHOLDER in _reader_state_ends(reader_text):
+                designed = _designed_reader_state(root, book_id)
+                if designed is None:
+                    if "reader-state.md" not in not_restored:
+                        not_restored.append("reader-state.md")
+                else:
+                    _write_bytes_atomic(reader_path, designed)
+                    if "reader-state.md" in not_restored:
+                        not_restored.remove("reader-state.md")
+                    if "reader-state.md" not in restored:
+                        restored.append("reader-state.md")
         _write_json(state_path, state)
         for state_path in sorted(book.glob("translations/*/state.yaml")):
             _forget_chapter_in_locale(state_path, chapter)
