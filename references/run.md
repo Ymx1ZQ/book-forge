@@ -13,7 +13,12 @@ workflow. A chapter is pivotal when its contract's `pivotal` is `true` or one of
 `opener`, `midpoint`, `climax`, `finale`, `user-selected`; the design refuses any
 other value except `null`. A blind draft that fails the writer checks is asked
 again once with the error, as an ordinary draft is, and the draft that passed is
-kept.
+kept. The two drafts differ in where the turn comes from: variant A from a choice
+the viewpoint character makes inside a scene, variant B from pressure outside it.
+Neither brief names a register, and the writer is told that the style directives
+and the style row win over the brief. A project sets its own briefs in
+`book-forge.yaml`, under `"pivotal": {"variant_briefs": {"A": "…", "B": "…"}}`.
+The two must differ.
 
 A draft whose narration corrects itself (`—Wait`, `Wait, no`, `Wait:` inside a
 sentence, `—no, that was`) is refused with each such sentence quoted, and the
@@ -121,6 +126,17 @@ roles:
 
 `fallback: false` stops the role after its own asks. The receipt of an answer
 from the fallback names the pin it fell back from.
+
+What moves a project's models. The top-level `model` in `book-forge.yaml` is the
+model of every role that runs on the engine's own pin, and of `opencode.json`.
+A short catalogue name (`deepseek-v4.1-flash-1214`) is accepted, and a model the
+catalogue does not configure is refused. Each role keeps its own effort. When the
+model's ladder lacks that effort, the model's operating point is used instead.
+`roles.<role>` (`model`, `variant`) overrides one role and wins over `model`.
+The sequence checker and the translation critic keep pins of their own. The
+chorus models are listed under `chorus.models`. After any of these edits, run
+`runtime sync`. Until then, dispatch refuses every role whose agent file
+disagrees with the config.
 
 Do not load a whole manuscript. Context packets contain the chapter contract, explicit canon imports, current state, and only the required previous boundary. The cold-reader receives only the synthetic previous-chapters summary (reader_state compact + previous boundaries synopsis), not the full canon — exactly what a fresh linear reader knows.
 

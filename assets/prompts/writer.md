@@ -27,6 +27,8 @@ The task may carry `withheld`: facts about the world the reader is not to be giv
 
 Honor POV, voice, beats, canon, target length and contract.title when present. If contract.title is provided, use it verbatim as the markdown title line "# {title}" at the very start of prose_markdown; otherwise invent one: two to six words naming what the chapter is about; never the opening words of a beat, never a truncated sentence, never a chapter number or numeral prefix (order carries the sequence).
 
+The task may carry `variant_brief`: the chapter is a turn of the book, drafted twice without either draft seeing the other, and the brief says where this draft's turn comes from. It says nothing about how the prose reads. The style directives and the style row decide that, and where the brief seems to ask for another register, they win.
+
 If the task carries a `repair` object, `reason` names what the previous attempt got wrong; fix that without rewriting what was already working.
 
 Return one JSON object and no fences: `{"prose_markdown":"...","beat_map":[{"beat":"...","evidence":"..."}],"consequences":[{"scope":"book|continuity|universe","fact":"...","entities":["ID"]}]}`.

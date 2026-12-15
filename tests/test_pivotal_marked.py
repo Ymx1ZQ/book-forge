@@ -30,7 +30,7 @@ class ShortOnceProvider(PivotalProvider):
         result = super().__call__(role, envelope, attempt_dir)
         if role == "writer":
             task = envelope["payload"]["task"]
-            label = "A" if "intimate" in task["variant_brief"] else "B"
+            label = "A" if "a choice the viewpoint character makes" in task["variant_brief"] else "B"
             with self.lock:
                 self.variant_tasks.append((label, task))
                 if label == self.short and self.times:

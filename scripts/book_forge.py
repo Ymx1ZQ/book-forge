@@ -359,6 +359,26 @@ def _chorus_synthesizer(config: dict[str, object] | None) -> str:
         raise BookForgeError(f"chorus.synthesizer names a model the catalogue does not configure: {named}") from exc
 
 
+def _project_model(config: dict[str, object] | None) -> str:
+    """The model a project's roles run on unless `roles.<role>` names another (M148).
+
+    `init` writes the engine pin into `book-forge.yaml` as `model`, and for a
+    long time nothing read it back: a project that set it to another model and
+    ran `runtime sync` kept every role where it was. A short catalogue name is
+    accepted; a model the catalogue does not configure is refused.
+    """
+    named = str((config or {}).get("model") or "").strip()
+    if not named:
+        return MODEL
+    try:
+        return _resolve_catalogue_model(named)
+    except BookForgeError:
+        raise BookForgeError(
+            f"book-forge.yaml model names a model the catalogue does not configure: {named}. "
+            f"Known: {', '.join(sorted(CHORUS_MODEL_CONFIGS))}"
+        ) from None
+
+
 def _role_pin(config: dict[str, object] | None, role: str) -> tuple[str, str]:
     """The (model, variant) a role runs under, as a full `openrouter/...` path.
 
@@ -388,12 +408,15 @@ def _role_pin(config: dict[str, object] | None, role: str) -> tuple[str, str]:
         raise BookForgeError(f"Role cannot run headlessly: {role}")
     if role == "translation-critic":
         return _translation_critic_pin(config, _role_pin(config, "translator")[0])
-    model, variant = (SEQUENCE_CHECKER_MODEL if role == "sequence-checker" else MODEL), ROLE_SPECS[role][1]
+    model, variant = (SEQUENCE_CHECKER_MODEL if role == "sequence-checker" else _project_model(config)), ROLE_SPECS[role][1]
     override = _role_overrides(config).get(role)
     # Each role is pinned on its own, model and effort; no role inherits either from
     # another. The reviser once followed an overridden writer's whole pin, and with
     # the writer at `low` it lost the `medium` its repairs were measured to need.
     if not override:
+        if variant not in (CHORUS_MODEL_CONFIGS[model].get("variants") or {}):
+            # The project's model lacks the role's own step: its operating point stands in.
+            variant = str(CHORUS_MODEL_CONFIGS[model].get("default_effort", DEFAULT_EFFORT))
         return model, variant
     requested_model = str(override.get("model") or "").strip()
     if requested_model:
@@ -447,7 +470,7 @@ def _translation_critic_pin(config: dict[str, object] | None, translator_model: 
                 f"roles.translation-critic.variant {variant} is not a step {model} offers: {', '.join(sorted(ladder))}"
             )
         return model, variant
-    model = CHORUS_SYNTHESIZER if CHORUS_SYNTHESIZER != translator_model else MODEL
+    model = CHORUS_SYNTHESIZER if CHORUS_SYNTHESIZER != translator_model else _project_model(config)
     if model == translator_model:
         # Both defaults are the translator's. Any other catalogue model is a better
         # reader than the one being read, and the order is fixed so the choice is
@@ -814,9 +837,10 @@ def _opencode_config(chorus_models: list[str] | None = None, config: dict[str, o
         pinned = _role_pin(config, role_name)[0]
         if pinned not in models:
             models.append(pinned)
-    # Ensure primary MODEL is included even if caller filters.
-    if MODEL not in models:
-        models = [MODEL] + [m for m in models if m != MODEL]
+    # The project's own model leads, even if the caller filtered it out (M148).
+    primary = _project_model(config)
+    if primary not in models:
+        models = [primary] + [m for m in models if m != primary]
     models_dict: dict[str, object] = {}
     for mid in models:
         cfg = CHORUS_MODEL_CONFIGS.get(mid)
@@ -870,8 +894,8 @@ def _opencode_config(chorus_models: list[str] | None = None, config: dict[str, o
         openrouter["options"] = provider_options
     return {
         "$schema": "https://opencode.ai/config.json",
-        "model": MODEL,
-        "small_model": MODEL,
+        "model": primary,
+        "small_model": primary,
         "provider": {"openrouter": openrouter},
     }
 
@@ -1345,8 +1369,9 @@ def _write_agents(stage: Path, chorus_models: list[str] | None = None, config: d
         _write_bytes_atomic(agents / f"{name}.md", body.encode("utf-8"))
     # Chorus advisors — one per model in the catalog, plus synthesizer.
     models = list(chorus_models)
-    if MODEL not in models:
-        models = [MODEL] + [m for m in models if m != MODEL]
+    primary = _project_model(config)
+    if primary not in models:
+        models = [primary] + [m for m in models if m != primary]
     for mid in models:
         name = _chorus_advisor_name(mid)
         cfg = CHORUS_MODEL_CONFIGS.get(mid, {})
@@ -1701,8 +1726,9 @@ def _validate_existing(project: Path, title: str, source_language: str) -> dict[
         "title": title,
         "source_language": source_language,
         "universe": "UNI-0001",
-        "model": MODEL,
     }
+    # A project may have moved its `model` since it was made (M148): that is not a
+    # different project, so a second `init` does not refuse it.
     for key, value in expected.items():
         if config.get(key) != value:
             raise BookForgeError(f"Existing project differs at {key}")
@@ -1847,7 +1873,7 @@ def sync_runtime(project: Path | str) -> dict[str, object]:
     return {
         "synced": True,
         "project": str(root),
-        "model": MODEL,
+        "model": _project_model(config),
         "default_effort": DEFAULT_EFFORT,
         "variants": VARIANT_EFFORTS,
         "roles": {name: dict(zip(("model", "variant"), _role_pin(config, name))) for name in ROLE_SPECS},
@@ -2365,8 +2391,9 @@ def verify_runtime(project: Path | str) -> dict[str, object]:
     if tuple(map(int, numbers[:3])) < (1, 18, 18):
         raise BookForgeError(f"OpenCode 1.18.18 or newer is required; found {version}")
     models = subprocess.run([binary, "models", "openrouter"], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True).stdout
-    if MODEL not in models:
-        raise BookForgeError(f"Pinned model is unavailable: {MODEL}")
+    primary = _project_model(_read_json(root / "book-forge.yaml"))
+    if primary not in models:
+        raise BookForgeError(f"Pinned model is unavailable: {primary}")
     help_result = subprocess.run([binary, "run", "--help"], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
     help_text = help_result.stdout + help_result.stderr
     for required in ("--format", "--session", *OPENCODE_RUN_FLAGS):
@@ -2376,13 +2403,13 @@ def verify_runtime(project: Path | str) -> dict[str, object]:
         [binary, "--pure", "debug", "config"], cwd=root, capture_output=True, text=True, check=True
     ).stdout
     resolved = json.loads(debug)
-    if resolved.get("model") != MODEL:
+    if resolved.get("model") != primary:
         raise BookForgeError("Resolved OpenCode model differs from the project pin")
     config = _read_json(root / "book-forge.yaml")
     chorus_models = _chorus_models_from_config(config)
     return {
         "version": version,
-        "model": MODEL,
+        "model": primary,
         "variants": list(VARIANT_EFFORTS),
         "json_events": "--format" in help_text,
         "session_resume": "--session" in help_text,
@@ -4552,7 +4579,7 @@ def build_envelope(
         # envelope still gets built and the call still runs; what it records is the
         # engine default, which is what it recorded for every role before pins were
         # per-role. A role that must account for itself is checked at the receipt.
-        pinned_model, pinned_variant = MODEL, DEFAULT_EFFORT
+        pinned_model, pinned_variant = _project_model(config), DEFAULT_EFFORT
     # A writer candidate is the writer with another pin: it reads the same prompt,
     # is held to the same register, and is measured against the same budget. Asking
     # it under its own name would give it a smaller envelope than the role it is
@@ -15173,6 +15200,38 @@ def _hold_unknown_outcome(root: Path, attempt_id: str, exc: ProviderOutcomeUnkno
     _save_plan(root, plan)
 
 
+PIVOT_VARIANT_BRIEFS = {
+    "A": "Turn the chapter on a choice the viewpoint character makes inside a scene: what they decide and what it "
+         "costs them, shown in what they do and say.",
+    "B": "Turn the chapter on pressure from outside: an event or another person forces an action that cannot be undone.",
+}
+
+
+def _pivot_variant_briefs(config: dict[str, object] | None) -> dict[str, str]:
+    """The two routes a pivotal chapter is drafted along, in label order (M148).
+
+    The briefs once asked one variant for "intimate restraint, subtext, and a
+    precise interior turn", a register, and it reached a writer whose style
+    directives asked for feelings named openly. The defaults now name only where
+    the turn comes from; a project may set its own under
+    `pivotal.variant_briefs` (`A`, `B`), and the two must differ.
+    """
+    section = (config or {}).get("pivotal")
+    named = section.get("variant_briefs") if isinstance(section, dict) else None
+    if named is None:
+        return dict(PIVOT_VARIANT_BRIEFS)
+    if not isinstance(named, dict) or set(named) - set(PIVOT_VARIANT_BRIEFS):
+        raise BookForgeError("pivotal.variant_briefs in book-forge.yaml is an object with the keys A and B, each a sentence")
+    briefs = dict(PIVOT_VARIANT_BRIEFS)
+    for label, value in named.items():
+        if not isinstance(value, str) or not value.strip():
+            raise BookForgeError(f"pivotal.variant_briefs.{label} in book-forge.yaml is empty")
+        briefs[label] = value.strip()
+    if briefs["A"] == briefs["B"]:
+        raise BookForgeError("pivotal.variant_briefs A and B are the same brief: two drafts along one route compare nothing")
+    return briefs
+
+
 def _draft_pivot_variants(root, book_id, chapter_id, contract, pending, runner) -> tuple[dict[str, dict[str, object]], int]:
     """Draft the pivotal variants in `pending` side by side, each kept as it passes (M145).
 
@@ -15270,10 +15329,7 @@ def produce_pivotal_chapter(
         raise BookForgeError(f"{chapter_id} is not pivotal: its contract's pivotal is {contract.get('pivotal')!r}")
     disk_candidates = {}
     pending: dict[str, tuple[str, str, str]] = {}
-    for label, brief in (
-        ("A", "Favor intimate restraint, subtext, and a precise interior turn."),
-        ("B", "Favor external pressure, irreversible action, and dramatic contrast."),
-    ):
+    for label, brief in _pivot_variant_briefs(_project_config(root)).items():
         task_id = f"PIVOT-{label}-{book_id}-{chapter_id}"
         output_prefix = f"books/{book_id}/work/{chapter_id}/variants/{label}"
         plan = _load_plan(root)

@@ -7237,3 +7237,22 @@ Seen 2026-12-15: an author changed the universe brief's style answer. They wante
 - [x] Designer prompt; tests; docs.
 
 Result: a review naming `STYLE-0001` rewrites the style object in one designer call and writes `universe/style.md`; the universe audit blocks on a style that contradicts a brief; `deepseek-v4.1-flash-1214` resolves for `bakeoff` and project pins. Suite 1649 OK.
+
+### M148 — The project's `model` moves every role, and the pivotal variant briefs give way to the project's style ✅
+
+Seen 2026-12-15, moving a project from DeepSeek V4.1 Flash 1017 to 1214. Setting the top-level `model` in `book-forge.yaml` and running `runtime sync` left every role on 1017. `_role_pin` read the engine constant, and only a `roles.<role>` override moved a role. The key `init` writes into every project was read by nothing except `init`'s own re-run check, so the project needed fourteen identical overrides. On the same project, the pivotal chapter's variant A brief, "Favor intimate restraint, subtext, and a precise interior turn", reached the writer beside style directives asking for feelings named openly. Nothing told the writer which of the two wins, and the project could not change the brief.
+
+- [x] The top-level `model` is the project's default pin: every role whose default is the engine model runs on it, and so do `opencode.json`'s `model`, the runtime check, the translation critic's step-aside and the envelope of an undeclared role. A short catalogue name is accepted; a model outside the catalogue is refused when the config is read. A role's own effort missing from the new model's ladder becomes the model's operating point, as for an override. `roles.<role>` still wins. Re-running `init` on a project that moved its model no longer refuses it.
+- [x] The default variant briefs name where the turn comes from (a choice made inside the scene, or pressure from outside it) and say nothing about register. A project may set its own under `pivotal.variant_briefs` (`A`, `B`). The writer prompt says the brief chooses the dramatic route, and the style directives and the style row decide how the prose reads and win over the brief.
+- [x] Tests; docs (what moves a project's models).
+
+Result: `model` in `book-forge.yaml` moves every role on the engine pin and `opencode.json`; the default variant briefs name no register, a project sets its own under `pivotal.variant_briefs`, and the writer prompt puts the style above the brief. Suite 1668 OK.
+
+### M149 — Resetting a chapter takes its consequences and its reader state with it 🔄
+
+Seen 2026-12-15. A book's first and only closed chapter was reset. `state.yaml` lost the chapter from `closed_chapters` but kept the six `consequences` rows its close had written: who signed what, which place was named, two typed lines of the deleted prose. Every new draft of the chapter read them as book state, and two writer models both rewrote the deleted version's facts, against an author correction. The reset restores `state.yaml` from the journal copy of what the file held before the close. A book's first close has no such copy, because the file it replaced was written by `add-book`, so the rows stayed. In the same book, a design run that loaded its proposal while the chapter was closed wrote `reader-state.md` back after the reset with `{"kept": "reader-state.md"}` placeholders. The designed entry and exit were lost from the file every design pass reads them from.
+
+- [~] A close writes `chapter` on each consequence row it adds to `state.yaml`. A reset of the last closed chapter with no journal copy drops the rows that name it. Untagged rows stay, and the result lists `state.yaml` under `not_restored` as before.
+- [ ] A reset that leaves no chapter closed returns `state.yaml` to the book's opening state: no consequences, no tail. It does so whether or not the chapter was last and whether or not a journal copy exists. Running the reset again on a chapter already reset repairs a book left with stale rows.
+- [ ] Reader state: a reset that leaves no chapter closed puts back the designed `reader-state.md`, recovered from the journal copy of the first close that wrote it, when the file holds a live state or the placeholder. A design pass never writes the placeholder into a reader state that is not live. When it loads a placeholder from such a file, it recovers the designed entry and exit from the same journal copy.
+- [ ] Tests; docs.
