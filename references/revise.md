@@ -11,6 +11,7 @@ book-forge revise --book <id> --chapter <ch> --note "<what to change>" [--anchor
 book-forge revise --book <id> --chapter <ch> --notes <notes.json>   # [{"note": "...", "anchor": "..."}, ...]
 book-forge revise --book <id> --chapter <ch> --notes <notes.json>   # {"notes": [...], "keep": ["sentence", ...]}
 book-forge revise --book <id> --chapter <ch> --keep <keep.json>     # ["sentence", ...]; with or without notes
+book-forge revise --book <id> --chapter <ch> --note "<a fact about the book>" --correction   # also recorded as an author correction
 book-forge revise --book <id> --chapter <ch> --sequence
 book-forge humanize --book <id> [--chapter <ch>]
 ```
@@ -42,6 +43,26 @@ the reason: the technical editor's when its change reverted, otherwise the
 reviser's own. Each one also prints a line on stderr. `state` is `revised`
 as soon as one note changed the chapter, so read `not_applied` before taking
 every note as done.
+
+## Author corrections
+
+A note that states a fact about the book, not about one wording ("she signs the
+report in CH-0032; do not name it here"), is lost with the prose when the
+chapter is reset and drafted again. Mark it as a correction: `--correction`
+marks every note of the call, and in a notes file a note can carry
+`"correction": true` of its own. Before any call, the note is recorded once in
+`books/<book>/author-corrections.json`, naming the chapter, as `design book
+--findings` records its findings, and the answer lists its ids under
+`corrections`. The note is also applied to the prose as any other note is.
+
+Every later draft of the chapter reads the corrections that name it: the
+writer, each pivotal variant and a bake-off candidate. The contract half of the
+technical review reports prose that contradicts one as blocking, and the
+chapter reviser keeps them. The design audits read them as they read every
+correction, so the design is audited again before the next chapter is drafted.
+A finding of that audit that names only closed chapters reopens the latest of
+them, as with `design book --findings`. Delete a row from the file to withdraw
+a correction.
 
 ## Kept sentences
 

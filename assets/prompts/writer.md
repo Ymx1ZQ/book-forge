@@ -29,6 +29,8 @@ Honor POV, voice, beats, canon, target length and contract.title when present. I
 
 The task may carry `variant_brief`: the chapter is a turn of the book, drafted twice without either draft seeing the other, and the brief says where this draft's turn comes from. It says nothing about how the prose reads. The style directives and the style row decide that, and where the brief seems to ask for another register, they win.
 
+The task may carry `author_corrections`: the author's notes on this chapter, given on its design or on an earlier draft you do not see. What each one says about the story holds in your draft as the contract does, and wins over a canon block, a summary or the book state that says otherwise. A note about the wording of an earlier draft asks for what it describes; `corrections_stand` says the same.
+
 If the task carries a `repair` object, `reason` names what the previous attempt got wrong; fix that without rewriting what was already working.
 
 Return one JSON object and no fences: `{"prose_markdown":"...","beat_map":[{"beat":"...","evidence":"..."}],"consequences":[{"scope":"book|continuity|universe","fact":"...","entities":["ID"]}]}`.

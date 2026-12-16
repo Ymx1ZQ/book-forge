@@ -7808,6 +7808,32 @@ def _author_corrections(root: Path, book_id: str, rows: list[str] | set[str] | N
     return [row for row in corrections if {str(value) for value in row.get("rows") or []} & wanted]
 
 
+# What the prose roles read beside a chapter's corrections (M150). The writer has no
+# earlier draft in front of it, so a correction given on one is read for its fact.
+WRITER_CORRECTIONS_STAND = (
+    "author_corrections are the author's notes on this chapter, given on its design or on an earlier draft. "
+    "What each one says about the story binds this draft as the contract does, and outranks a canon block, a "
+    "summary or the book state that says otherwise. A note about the wording of an earlier draft asks for what "
+    "it describes, not for those words"
+)
+CORRECTIONS_CHECK = (
+    "author_corrections are the author's notes on this chapter and bind as the contract does. Prose that "
+    "contradicts one, saying, naming or showing what the correction says it must not, is a blocking finding in "
+    "the contract dimension: quote the prose and name the correction's id"
+)
+
+
+def _chapter_corrections(root: Path, book_id: str, chapter_id: str, stand: str) -> dict[str, object]:
+    """The author's corrections naming a chapter, for a prose role's capsule, or {} (M150)."""
+    rows = _author_corrections(root, book_id, [chapter_id])
+    if not rows:
+        return {}
+    return {
+        "author_corrections": [{"id": str(row.get("id") or ""), "issue": str(row["issue"]).strip()} for row in rows],
+        "corrections_stand": stand,
+    }
+
+
 def _record_author_corrections(root: Path, book_id: str, findings: list[dict[str, object]], source: str) -> int:
     """Keep a review's findings as the author's corrections of the book, once each (M140).
 
@@ -10721,11 +10747,45 @@ def _self_corrections(prose: str) -> list[str]:
     return found
 
 
+# What opens a speech at the start of a line, in the book's languages: a quotation
+# mark, a guillemet, or the dash some languages open dialogue with (M150).
+SPEECH_OPENERS = ('"', "“", "”", "„", "«", "»", "‘", "'", "—", "–")
+# A line that makes its block Markdown structure, whose newlines are its own.
+STRUCTURE_LINE = re.compile(r"^\s*(?:[-*+]\s+\S|\d+[.)]\s|>|\||```|~~~)")
+SCENE_BREAK_LINE = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
+
+
+def _speech_paragraphs(text: str) -> str:
+    """Each line of a block that holds speech, set as a paragraph of its own (M150).
+
+    A writer that ends each speech with one newline gives Markdown one paragraph for
+    the whole exchange: the edition runs it together, and the passage reviser and the
+    translator read it as one block. A block of two or more lines in which a line
+    opens with a quotation mark or a dialogue dash is such an exchange, and each of
+    its lines becomes a paragraph. Every other block is returned as it was.
+    """
+    blocks = text.split("\n\n")
+    changed = False
+    for index, block in enumerate(blocks):
+        lines = [line for line in block.split("\n") if line.strip()]
+        if len(lines) < 2 or not any(line.lstrip().startswith(SPEECH_OPENERS) for line in lines):
+            continue
+        if any(STRUCTURE_LINE.match(line) and not SCENE_BREAK_LINE.match(line) for line in lines):
+            continue
+        lead = block[: len(block) - len(block.lstrip("\n"))]
+        trail = block[len(block.rstrip("\n")):]
+        blocks[index] = lead + "\n\n".join(line.rstrip() for line in lines) + trail
+        changed = True
+    return "\n\n".join(blocks) if changed else text
+
+
 def validate_writer_output(contract: dict[str, object], text_value: str) -> dict[str, object]:
     value = _parse_contract_json(text_value)
     prose = value.get("prose_markdown")
     if not isinstance(prose, str) or not prose.strip():
         raise BookForgeError("Writer output has no prose_markdown")
+    prose = _speech_paragraphs(prose)
+    value["prose_markdown"] = prose
     if not isinstance(value.get("beat_map"), list) or len(value["beat_map"]) < len(contract.get("beats", [])):
         raise BookForgeError("Writer output has an incomplete beat map")
     if not isinstance(value.get("consequences"), list):
@@ -11332,7 +11392,7 @@ def draft_chapter(
     runner = provider or run_opencode_role
     last_error = ""
     for call_number in (1, 2):
-        capsule = dict(contract)
+        capsule = {**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)}
         if last_error:
             capsule["repair"] = {"attempt": call_number, "validation_error": last_error}
         state_path = root / "books" / book_id / "state.yaml"
@@ -11818,7 +11878,7 @@ def draft_bakeoff(
             root,
             role=role,
             prompt_role="writer",
-            task_capsule=dict(contract),
+            task_capsule={**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)},
             imports=list(contract.get("imports", [])),
             state={
                 "book_state": _read_json(root / "books" / book_id / "state.yaml"),
@@ -13160,6 +13220,11 @@ def _call_parallel_reviews(
             # against the prose and the contract, so it is asked without the canon
             # whose size follows how far the book has got.
             capsule["has_full_canon"] = False
+            # The author's word on this chapter is part of what the prose answers to (M150).
+            corrections = _chapter_corrections(root, book_id, chapter_id, CORRECTIONS_CHECK)
+            if corrections:
+                capsule["author_corrections"] = corrections["author_corrections"]
+                capsule["corrections_check"] = corrections["corrections_stand"]
         envelope = build_envelope(
             root,
             role=role,
@@ -15107,7 +15172,11 @@ def review_and_close_chapter(
     rejected = _read_json(rejected_path) if rejected_path.is_file() else None
     malformed = ""
     for ask_number in range(1, MALFORMED_ANSWER_ASKS + 1):
-        capsule = {"book": book_id, "chapter": chapter_id, "contract": contract, "draft": draft, "findings": findings, "technical_consequences": technical["consequences"]}
+        capsule = {
+            "book": book_id, "chapter": chapter_id, "contract": contract, "draft": draft, "findings": findings,
+            "technical_consequences": technical["consequences"],
+            **_chapter_corrections(root, book_id, chapter_id, AUTHOR_CORRECTIONS_STAND),
+        }
         if rejected:
             # What the last verifier refused, beside the findings rather than among
             # them: it is context for the repair, not a finding owed a disposition.
@@ -15317,13 +15386,14 @@ def _draft_pivot_variants(root, book_id, chapter_id, contract, pending, runner) 
     Returns the variants kept and the number of calls made.
     """
     state = _read_json(root / "books" / book_id / "state.yaml")
+    corrections = _chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)
     kept: dict[str, dict[str, object]] = {}
     errors: dict[str, BookForgeError] = {}
     calls = 0
     for call_number in (1, 2):
         specs = []
         for label, (task_id, output_prefix, brief) in pending.items():
-            capsule = {**contract, "variant_brief": brief, "anonymous": True}
+            capsule = {**contract, **corrections, "variant_brief": brief, "anonymous": True}
             if label in errors:
                 capsule["repair"] = {"attempt": call_number, "validation_error": str(errors[label])}
             envelope = build_envelope(
@@ -19062,6 +19132,8 @@ def assemble_edition(project: Path | str, book_id: str, language: str, draft: bo
         # without touching a manuscript, and a translation inherits it unretranslated.
         number = int(contract.get("order") or len(chapters) + 1)
         markdown = _close_spaced_dashes(text_value) if closed_dashes else text_value
+        # A chapter promoted before M150 may set its speeches one newline apart.
+        markdown = _speech_paragraphs(markdown)
         chapters.append({"id": chapter_id, "number": number, "title": next((line[2:].strip() for line in text_value.splitlines() if line.startswith("# ")), chapter_id), "markdown": markdown})
         input_hashes[str(path.relative_to(root))] = _sha256_bytes(text_value.encode())
     if translated:
@@ -20512,6 +20584,26 @@ def revise_passages(
     before_text = source_path.read_text(encoding="utf-8")
     parts = _split_paragraphs(before_text)
     rows, allowed = _resolve_passage_notes(notes, parts)
+    # A note that states a fact about the book outlives this prose (M150): recorded
+    # before the call, it reaches every later draft of the chapter, its checks and
+    # the design audits, as a correction given to `design book --findings` does.
+    flagged = [str(note.get("note") or "").strip() for note in notes if note.get("correction")]
+    corrections: list[str] = []
+    if flagged:
+        feedback_source = f"books/{book_id}/feedback/{chapter_id}.json"
+        added = _record_author_corrections(
+            root, book_id, [{"issue": text, "repair_scope": [chapter_id]} for text in flagged], feedback_source,
+        )
+        corrections = [
+            str(row.get("id")) for row in _author_corrections(root, book_id, [chapter_id])
+            if str(row["issue"]).strip() in flagged
+        ]
+        print(
+            f"[reviser] {chapter_id}: {added} new correction(s) in books/{book_id}/{AUTHOR_CORRECTIONS_FILE} "
+            f"({', '.join(corrections)}); every later draft of the chapter, its checks and the design audits "
+            "read them, and the design is audited again before the next chapter is drafted",
+            file=sys.stderr,
+        )
     keep = _kept_sentences(root, book_id, chapter_id, before_text)
     order = int(contract.get("order", 0))
     task_id = f"REVISE-PASSAGE-{book_id}-{chapter_id}"
@@ -20627,6 +20719,7 @@ def revise_passages(
         "not_applied": not_applied,
         "locales": locales,
         "receipt": receipt["attempt"],
+        **({"corrections": corrections} if corrections else {}),
     }
 
 
@@ -20725,11 +20818,18 @@ def _notes_file(path: Path | str) -> tuple[list[dict[str, object]], list[str]]:
 
 
 def _cli_notes(args) -> list[dict[str, object]]:
-    """The notes of `revise`: one from --note/--anchor, a list from --notes, or none beside --keep."""
+    """The notes of `revise`: one from --note/--anchor, a list from --notes, or none beside --keep.
+
+    `--correction` marks every note given as an author's correction (M150); in a notes
+    file, a note can carry `"correction": true` of its own.
+    """
+    marked = {"correction": True} if getattr(args, "correction", False) else {}
     if args.notes:
-        return _notes_file(args.notes)[0]
+        return [{**row, **marked} for row in _notes_file(args.notes)[0]]
     if args.note:
-        return [{"note": args.note, **({"anchor": args.anchor} if args.anchor else {})}]
+        return [{"note": args.note, **({"anchor": args.anchor} if args.anchor else {}), **marked}]
+    if marked:
+        raise BookForgeError("revise --correction needs --note or --notes: the correction is the note")
     if getattr(args, "keep", None):
         return []
     raise BookForgeError("revise needs --note, --notes or --keep")
@@ -21264,6 +21364,7 @@ def build_parser() -> argparse.ArgumentParser:
     revise.add_argument("--anchor", help="Words of the passage the note is about")
     revise.add_argument("--notes", type=Path, help="JSON list of {note, anchor?} for several notes in one call, or {\"notes\": [...], \"keep\": [sentences]}")
     revise.add_argument("--keep", type=Path, help="JSON list of sentences every later revision of the chapter keeps word for word")
+    revise.add_argument("--correction", action="store_true", help="The notes state facts about the book: record them in author-corrections.json, which every later draft of the chapter, its checks and the design audits read")
     revise.add_argument("--sequence", action="store_true", help="Read the chapter for order, staging, timeline and local repetition, and apply the checker's edits")
     humanize = commands.add_parser("humanize", help="Revise the passages of promoted chapters that read as generated prose")
     humanize.add_argument("--book", required=True)
@@ -21450,8 +21551,8 @@ def _run_command(args: argparse.Namespace) -> int:
         elif args.command == "reset":
             print(json.dumps(reset_book(args.project, args.book, scope=args.scope, confirm=args.yes, locale=args.locale, chapter=args.chapter), sort_keys=True))
         elif args.command == "revise" and args.sequence:
-            if args.note or args.notes or args.anchor:
-                raise BookForgeError("revise --sequence takes no --note, --notes or --anchor")
+            if args.note or args.notes or args.anchor or args.correction:
+                raise BookForgeError("revise --sequence takes no --note, --notes, --anchor or --correction")
             if args.keep:
                 keep_sentences(args.project, args.book, args.chapter, _cli_keep(args))
             print(json.dumps(sequence_check_chapter(args.project, args.book, args.chapter), sort_keys=True))
