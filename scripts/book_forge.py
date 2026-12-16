@@ -4019,7 +4019,13 @@ def _dependency_hash(root: Path, dependency: str, registry: dict[str, object], i
     artifact = registry["artifacts"].get(dependency)
     if not artifact:
         raise BookForgeError(f"Dangling artifact dependency: {dependency}")
-    return str(artifact["hash"])
+    # The file as it is, not the hash the registry last recorded for it (M152).
+    # The registry learns a hand-edited style's hash, or the terms a chapter just
+    # appended to the glossary, only at the next reconcile, which runs after the
+    # chapter made from them is registered: pinning the recorded hash tied the
+    # chapter to the text from before. Reconcile compares the same way, so whether
+    # a dependent reads as stale no longer depends on the order of the rows.
+    return str(_file_hash(root / str(artifact["path"])) or artifact["hash"])
 
 
 def register_artifact(
@@ -4137,9 +4143,13 @@ def _ensure_artifact(root: Path, artifact_id: str, spec: dict[str, object]) -> b
     index = rebuild_indexes(root)
     dependencies = known + missing
     row["dependencies"] = dependencies
-    row["dependency_hashes"] = {
-        dependency: _dependency_hash(root, dependency, registry, index) for dependency in dependencies
-    }
+    # Only the missing ones: re-pinning the rest would mark them current against
+    # whatever changed since the row was written.
+    pins = dict(row.get("dependency_hashes") or {})
+    for dependency in dependencies:
+        if dependency not in pins:
+            pins[dependency] = _dependency_hash(root, dependency, registry, index)
+    row["dependency_hashes"] = pins
     row["entities"] = list(row.get("entities", [])) + entities
     registry["edges"] = sorted(
         [{"from": dependency, "to": target_id} for target_id, artifact in registry["artifacts"].items() for dependency in artifact.get("dependencies", [])],
@@ -4278,14 +4288,20 @@ ADOPTABLE_KINDS = ("source-chapter", "translation-chapter")
 
 
 def adopt_artifact(project: Path | str, artifact_id: str, reason: str = "", keep_dependents: bool = False) -> dict[str, object]:
-    """Accept a hand edit of a source chapter as its current version.
+    """Accept a hand edit of a source chapter or a translation as its current version.
 
     The registry pins the hash of the last promoted text, so a chapter fixed by
     hand fails every later reconcile. Adopting re-registers the file's present
     hash and keeps the old and new hash on record; dependents (the translations)
     then read as stale through the ordinary dependency comparison. With
-    `keep_dependents` the dependents' pinned dependency hashes are moved to the
-    new text, so work already done on them stays current (a wording-only fix).
+    `keep_dependents` every dependent still pinned to an earlier text is moved to
+    this one, so work already done on them stays current (a wording-only fix).
+    That holds when the file has not changed since an earlier adopt, which is how
+    a dependent an adopt without the flag left stale is confirmed (M152).
+
+    Adopting a translation also pins it to the locale's present style, glossary
+    and metadata: the person adopting it accepts it as it reads under them. Its
+    source pin is left alone; a source change is carried by its own rules.
     """
     root = _project_root(project)
     registry = _artifact_registry(root)
@@ -4298,32 +4314,58 @@ def adopt_artifact(project: Path | str, artifact_id: str, reason: str = "", keep
     if not target.is_file():
         raise BookForgeError(f"Artifact path does not exist: {artifact['path']}")
     old_hash = str(artifact["hash"])
-    new_hash = _file_hash(target)
+    new_hash = str(_file_hash(target))
+    is_source = artifact.get("kind") == "source-chapter"
     if new_hash != old_hash:
         artifact["hash"] = new_hash
-        kept: list[str] = []
-        old_snapshot = _snapshot_dir(root) / f"{old_hash}.md"
-        changes = _paragraph_changes(old_snapshot.read_text(encoding="utf-8") if old_snapshot.is_file() else None, target.read_text(encoding="utf-8")) if artifact.get("kind") == "source-chapter" else None
-        _snapshot_source(root, target)
-        if keep_dependents:
-            index = rebuild_indexes(root)
-            for other_id, other in sorted(registry["artifacts"].items()):
-                if artifact_id in other.get("dependencies", []):
-                    other["dependency_hashes"][artifact_id] = _dependency_hash(root, artifact_id, registry, index)
-                    kept.append(str(other_id))
+        if is_source:
+            _snapshot_source(root, target)
+    moved: list[tuple[str, str | None]] = []
+    if keep_dependents:
+        for other_id, other in sorted(registry["artifacts"].items()):
+            if artifact_id in other.get("dependencies", []):
+                pins = other.setdefault("dependency_hashes", {})
+                if pins.get(artifact_id) != new_hash:
+                    moved.append((str(other_id), pins.get(artifact_id)))
+                    pins[artifact_id] = new_hash
+    repinned: list[str] = []
+    if artifact.get("kind") == "translation-chapter":
+        index = rebuild_indexes(root)
+        pins = artifact.setdefault("dependency_hashes", {})
+        for dependency in artifact.get("dependencies", []):
+            if str(dependency).startswith("LOCALE-"):
+                present = _dependency_hash(root, dependency, registry, index)
+                if pins.get(dependency) != present:
+                    pins[dependency] = present
+                    repinned.append(str(dependency))
+    if new_hash != old_hash or moved or repinned:
         _write_json(root / ".book-forge" / "artifact-deps.json", registry)
-        journal = root / ".book-forge" / "adopted.jsonl"
         row = {"at": time.time(), "artifact": artifact_id, "path": str(artifact["path"]), "old_hash": old_hash, "new_hash": new_hash, "reason": reason}
         if keep_dependents:
-            row["kept_dependents"] = kept
+            row["kept_dependents"] = [name for name, _ in moved]
+        if repinned:
+            row["repinned"] = repinned
+        carried = [(name, was) for name, was in moved if is_source and registry["artifacts"][name].get("kind") == "translation-chapter"]
+        if carried:
+            # Each translation carries the change from the text it was pinned to,
+            # which is older than `old_hash` when an earlier adopt left it stale.
+            text = target.read_text(encoding="utf-8")
+            changes: dict[str | None, object] = {}
             carries = _read_carries(root)
-            for name in kept:
-                if registry["artifacts"][name].get("kind") == "translation-chapter":
-                    carries.append({"at": row["at"], "source": artifact_id, "translation": name, "old_hash": old_hash, "new_hash": new_hash, "reason": reason, "changes": changes})
+            for name, was in carried:
+                if was not in changes:
+                    snapshot = _snapshot_dir(root) / f"{was}.md"
+                    changes[was] = _paragraph_changes(snapshot.read_text(encoding="utf-8") if was and snapshot.is_file() else None, text)
+                carries.append({"at": row["at"], "source": artifact_id, "translation": name, "old_hash": was or old_hash, "new_hash": new_hash, "reason": reason, "changes": changes[was]})
             _write_json(_carries_path(root), {"schema": 1, "carries": carries})
-        _append_journal(journal, [row])
+        _append_journal(root / ".book-forge" / "adopted.jsonl", [row])
     stale = reconcile_artifacts(root)
-    return {"artifact": artifact_id, "old_hash": old_hash, "new_hash": new_hash, "stale": stale}
+    result: dict[str, object] = {"artifact": artifact_id, "old_hash": old_hash, "new_hash": new_hash, "stale": stale}
+    if keep_dependents:
+        result["kept"] = [name for name, _ in moved]
+    if repinned:
+        result["repinned"] = repinned
+    return result
 
 
 def reconcile_artifacts(project: Path | str) -> list[str]:
@@ -18207,6 +18249,7 @@ def _translate_one(
                     _record_unapplied(root, book_id, locale, chapter_id, actionable)
             calls += 1
         _record_chapter_notes(locale_root, chapter_id, list(value["glossary_updates"]))
+        glossary_before = _file_hash(locale_root / "glossary.md")
         glossary = _append_glossary((locale_root / "glossary.md").read_text(encoding="utf-8"), list(value["glossary_updates"]))
         completed = list(state.get("completed_chapters", []))
         if chapter_id not in completed:
@@ -18249,14 +18292,16 @@ def _translate_one(
             telemetry=_provider_telemetry(result, envelope, attempt_number),
         )
         promote_task(root, claim["attempt"], claim["fence"])
-        _register_then_reconcile(root, book_id, locale, completed)
+        _register_then_reconcile(root, book_id, locale, completed, glossary_before=glossary_before)
         if again:
-            _mark_translation_current(root, book_id, chapter_id, locale)
+            _mark_translation_current(root, book_id, chapter_id, locale, whole=True)
         return {"chapter": chapter_id, "locale": locale, "calls": calls, "receipt": receipt, **({"again": True} if again else {})}
     raise BookForgeError("Unreachable translation state")
 
 
-def _register_then_reconcile(root: Path, book_id: str, locale: str, completed: list[str]) -> None:
+def _register_then_reconcile(
+    root: Path, book_id: str, locale: str, completed: list[str], *, glossary_before: str | None = None
+) -> None:
     """Record the promoted chapter in the registry, then reconcile.
 
     Registration comes first and does not depend on reconcile: reconcile raises
@@ -18264,11 +18309,43 @@ def _register_then_reconcile(root: Path, book_id: str, locale: str, completed: l
     skipped the registration, leaving translated chapters out of the registry so
     a later source edit never marked them stale. The whole promoted chain is
     closed, not just this chapter: an earlier chapter translated before the
-    registry existed would leave `previous` dangling."""
+    registry existed would leave `previous` dangling.
+
+    `glossary_before` is the glossary's hash before this chapter's terms were
+    appended to it; the locale's translations pinned to it follow the append."""
     try:
         _ensure_translation_artifacts(root, book_id, locale, completed)
+        if glossary_before:
+            _follow_glossary_append(root, book_id, locale, glossary_before)
     finally:
         reconcile_artifacts(root)
+
+
+def _follow_glossary_append(root: Path, book_id: str, locale: str, before: str) -> list[str]:
+    """Move the locale's translations from the glossary a promotion appended to (M152).
+
+    The pipeline only appends rows (`_append_glossary`), so a chapter's new terms
+    leave every row an earlier chapter was translated against as it was. Without
+    this, each chapter made every chapter before it stale. Only translations pinned
+    to the glossary exactly as it was before the append move: one pinned to an
+    older text stands on a glossary somebody has changed since, and stays stale."""
+    glossary_id = f"LOCALE-GLOSSARY-{book_id}-{locale}"
+    registry = _artifact_registry(root)
+    glossary = (registry.get("artifacts") or {}).get(glossary_id)
+    if not isinstance(glossary, dict):
+        return []
+    after = _file_hash(root / str(glossary["path"]))
+    if not after or after == before:
+        return []
+    moved: list[str] = []
+    for artifact_id, row in registry["artifacts"].items():
+        pins = row.get("dependency_hashes") or {}
+        if row.get("kind") == "translation-chapter" and pins.get(glossary_id) == before:
+            pins[glossary_id] = after
+            moved.append(str(artifact_id))
+    if moved:
+        _write_json(root / ".book-forge" / "artifact-deps.json", registry)
+    return moved
 
 
 def _record_refusals(locale_root: Path, locale: str, refused: list[dict[str, object]], *, now: float | None = None) -> list[dict[str, object]]:
@@ -20142,7 +20219,8 @@ def _stale_translations(root: Path, book_id: str, locale: str) -> dict[str, str]
     `adopt --keep-translations` moves that pin to the new text. And a translation
     adopted after its source was adopted at its present text was carried by hand:
     a continuity fix adopted in the source, then written into each language and
-    adopted there.
+    adopted there. Only an adoption that changed the translation's text counts;
+    adopting it as it stands accepts its locale aids, not a source change (M152).
     """
     locale_root = root / "books" / book_id / "translations" / locale
     state_path = locale_root / "state.yaml"
@@ -20180,6 +20258,7 @@ def _stale_translations(root: Path, book_id: str, locale: str) -> dict[str, str]
         ]
         if source_adopted and any(
             row.get("artifact") == translation_id and float(row.get("at") or 0) > max(source_adopted)
+            and row.get("old_hash") != row.get("new_hash")
             for row in adoptions
         ):
             continue
@@ -20689,8 +20768,12 @@ def _retranslate_passages(
     }
 
 
-def _mark_translation_current(root: Path, book_id: str, chapter_id: str, locale: str) -> None:
-    """Record that the translation was made from the source as it is now."""
+def _mark_translation_current(root: Path, book_id: str, chapter_id: str, locale: str, *, whole: bool = False) -> None:
+    """Record that the translation was made from the source as it is now.
+
+    `whole` is for a chapter translated again from the start: it was made from
+    every one of its inputs as they are, so every pin moves (M152). A revision
+    carried paragraph by paragraph moves only the source pin."""
     registry = _artifact_registry(root)
     artifacts = registry.get("artifacts") or {}
     source_id = f"SOURCE-{book_id}-{chapter_id}"
@@ -20698,7 +20781,13 @@ def _mark_translation_current(root: Path, book_id: str, chapter_id: str, locale:
     row = artifacts.get(translation_id)
     if not isinstance(row, dict) or source_id not in artifacts:
         return
-    row.setdefault("dependency_hashes", {})[source_id] = artifacts[source_id]["hash"]
+    pins = row.setdefault("dependency_hashes", {})
+    if whole:
+        index = rebuild_indexes(root)
+        for dependency in row.get("dependencies", []):
+            pins[dependency] = _dependency_hash(root, dependency, registry, index)
+    else:
+        pins[source_id] = _file_hash(root / str(artifacts[source_id]["path"])) or artifacts[source_id]["hash"]
     _write_json(root / ".book-forge" / "artifact-deps.json", registry)
     reconcile_artifacts(root)
     _write_derived_dependency_views(root)

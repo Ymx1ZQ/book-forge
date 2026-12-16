@@ -31,6 +31,14 @@ included, is refused until they have. A translation kept through
 source edit adopted, then written into the translation and adopted there. A
 change to canon, glossary, style or metadata regenerates nothing.
 
+The registry ties each translated chapter to the style, glossary and metadata
+it was made under. A chapter translated after a hand edit of the style is tied to
+the edited style. The terms a chapter appends to the glossary leave the chapters
+before it current, because an append changes no row they were made against. A
+hand edit of the glossary or the style makes the chapters translated before it
+read as stale in `status` telemetry. Adopting such a chapter as it stands
+accepts it under the present style and glossary.
+
 ## Reading the translation back
 
 A translation used to be one call that nobody read, while the prose had a cold reader, a technical editor, four style reviewers and a reviser. `translation.review` in `book-forge.yaml` turns the read-back on, and it is on unless the project sets it to `false`.
