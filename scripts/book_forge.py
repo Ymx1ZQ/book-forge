@@ -3374,7 +3374,7 @@ def status_project(
         for candidate in candidate_books:
             state_path = root / "books" / str(candidate) / "translations" / canonical / "state.yaml"
             if state_path.is_file():
-                locale_rows.append({"book": candidate, "state": _read_json(state_path)})
+                locale_rows.append({"book": candidate, "state": _locale_state_now(root, str(candidate), canonical)})
         if not locale_rows:
             raise BookForgeError(f"No translation workspace for locale {canonical} in the selected scope")
         scope["locale"] = canonical
@@ -16381,6 +16381,15 @@ def _translation_validation(source: str, value: dict[str, object], checks: dict[
     translated_headings = len(re.findall(r"(?m)^#{1,6}\s", translated))
     if source_headings != translated_headings or source.count("\n***\n") != translated.count("\n***\n"):
         problems.append("scene or heading structure differs")
+    # A revision carries into the translation by paragraph position (M151): one
+    # translated with its speeches split apart cannot take a revision of its source.
+    source_count, translated_count = _paragraph_count(source), _paragraph_count(translated)
+    if source_count != translated_count:
+        problems.append(
+            f"{translated_count} paragraphs against {source_count} in the source: keep the source's paragraphing, "
+            "one paragraph for each of its paragraphs, a blank line exactly where it has one and a single newline "
+            "where it has one"
+        )
     source_words = re.findall(r"\b[\w’'-]+\b", source, re.UNICODE)
     translated_words = re.findall(r"\b[\w’'-]+\b", translated, re.UNICODE)
     ratio = len(translated_words) / max(1, len(source_words))
@@ -18047,12 +18056,24 @@ def _translate_one(
     source = source_path.read_text(encoding="utf-8")
     state_path = locale_root / "state.yaml"
     state = _read_json(state_path)
-    previous = state.get("boundary", "")
+    # Translated before, and stale since (M151): the chapter is translated whole again.
+    again = chapter_id in [str(item) for item in state.get("completed_chapters", [])]
     previous_chapter = _previous_translated_chapter(root, book_id, chapter_id, state.get("completed_chapters", []))
+    boundaries = state.get("boundaries") if isinstance(state.get("boundaries"), dict) else {}
+    if previous_chapter and previous_chapter in boundaries:
+        previous = str(boundaries[previous_chapter])
+    elif again:
+        # The locale's `boundary` is the end of the last chapter translated, which is
+        # not the chapter before this one once this one is translated again.
+        previous = ""
+    else:
+        previous = state.get("boundary", "")
     previous_id = f"TRANSLATION-{book_id}-{previous_chapter}-{locale}" if previous_chapter else None
     task_id = f"TRANSLATE-{book_id}-{chapter_id}-{locale}"
     plan = _load_plan(root)
-    if not any(task["id"] == task_id for task in plan["tasks"]):
+    if again and any(task["id"] == task_id for task in plan["tasks"]):
+        _reopen_task(root, task_id)
+    elif not any(task["id"] == task_id for task in plan["tasks"]):
         deps = [previous_id.replace("TRANSLATION-", "TRANSLATE-", 1)] if previous_id else []
         add_task(
             root,
@@ -18194,7 +18215,10 @@ def _translate_one(
         state.update(
             {
                 "completed_chapters": completed,
-                "boundary": value["boundary"],
+                # The end of each chapter is kept by chapter, so a chapter translated
+                # again reads the one before it; `boundary` stays the last chapter's.
+                "boundaries": {**boundaries, chapter_id: value["boundary"]},
+                "boundary": value["boundary"] if completed[-1] == chapter_id else state.get("boundary", ""),
                 "boundary_hashes": {**state.get("boundary_hashes", {}), chapter_id: _sha256_bytes(str(value["boundary"]).encode())},
                 "status": "current" if completed == all_source else "in_progress",
                 "current": True,
@@ -18226,7 +18250,9 @@ def _translate_one(
         )
         promote_task(root, claim["attempt"], claim["fence"])
         _register_then_reconcile(root, book_id, locale, completed)
-        return {"chapter": chapter_id, "locale": locale, "calls": calls, "receipt": receipt}
+        if again:
+            _mark_translation_current(root, book_id, chapter_id, locale)
+        return {"chapter": chapter_id, "locale": locale, "calls": calls, "receipt": receipt, **({"again": True} if again else {})}
     raise BookForgeError("Unreachable translation state")
 
 
@@ -18301,14 +18327,19 @@ def translate_next(
     refused: list[dict[str, object]] = []
     while True:
         source_chapters = sorted((root / "books" / book_id / "manuscript" / "chapters").glob("CH-*.md"))
+        # A chapter translated from a source that changed since is due with the
+        # untranslated ones, in chapter order (M151).
+        stale = _stale_translations(root, book_id, canonical)
         next_source = next(
             (path for path in source_chapters
-             if not (locale_root / "chapters" / path.name).is_file()
+             if (not (locale_root / "chapters" / path.name).is_file() or path.stem in stale)
              and path.stem not in {str(row["chapter"]) for row in refused}),
             None,
         )
         if not next_source:
             break
+        if next_source.stem in stale:
+            print(f"[translator] {next_source.stem} is translated again: {stale[next_source.stem]}", file=sys.stderr)
         _refuse_flagged_chapter(root, book_id, next_source.stem, accept_flags=accept_flags)
         try:
             results.append(_translate_one(root, book_id, canonical, next_source.stem, provider=provider))
@@ -18337,11 +18368,13 @@ def translate_next(
             file=sys.stderr,
         )
     return {
-        "state": _locale_run_state(locale_root, refused=bool(refused)),
+        "state": "stale" if _stale_translations(root, book_id, canonical) else _locale_run_state(locale_root, refused=bool(refused)),
         "book": book_id,
         "locale": canonical,
         "calls": sum(int(result["calls"]) for result in results),
         "chapters": [result["chapter"] for result in results],
+        **({"translated_again": [result["chapter"] for result in results if result.get("again")]}
+           if any(result.get("again") for result in results) else {}),
         "refused": standing,
     }
 
@@ -19057,6 +19090,14 @@ def assemble_edition(project: Path | str, book_id: str, language: str, draft: bo
             or _canonical_locale(str(state.get("locale", ""))) != canonical
         ):
             raise BookForgeError("Publication refused: locale workspace contains mixed identity or language metadata")
+        # A draft too: it goes to a reader, and a chapter translated from an older
+        # source shows that reader text the book no longer has (M151).
+        stale = _stale_translations(root, book_id, canonical)
+        if stale:
+            raise BookForgeError(
+                f"Publication refused: {', '.join(stale)} translated from a source that changed since; "
+                f"`translate next {book_id} {canonical}` translates {'it' if len(stale) == 1 else 'each'} again"
+            )
         if draft:
             completed = state.get("completed_chapters") or []
             if not isinstance(completed, list) or not completed:
@@ -19757,6 +19798,8 @@ def _forget_chapter_in_locale(state_path: Path, chapter: str) -> None:
     was_last = completed[-1] == chapter
     state["completed_chapters"] = [item for item in completed if item != chapter]
     state["boundary_hashes"] = {key: value for key, value in state.get("boundary_hashes", {}).items() if key != chapter}
+    if isinstance(state.get("boundaries"), dict):
+        state["boundaries"] = {key: value for key, value in state["boundaries"].items() if key != chapter}
     hashes = state.get("input_hashes")
     if isinstance(hashes, dict):
         for section in ("source", "canon"):
@@ -20079,6 +20122,108 @@ HUMANIZE_INPUT_BUDGET = 14000
 def _split_paragraphs(text: str) -> list[str]:
     """Blocks between blank lines. Joining them with a blank line is the text again."""
     return text.split("\n\n")
+
+
+def _paragraph_count(text: str) -> int:
+    """The paragraphs that pair by position with another language's, the text's own ends left out."""
+    return len(_split_paragraphs(text.strip()))
+
+
+def _stale_translations(root: Path, book_id: str, locale: str) -> dict[str, str]:
+    """Translated chapters whose source changed after they were translated, each with its cause (M151).
+
+    `state.yaml` records the hash of the source each chapter was translated from,
+    and a revision that carries its changed paragraphs into the translation records
+    the new one. A revision it could not carry, or carried in part, leaves the old
+    hash, and the translation still holds the old text of those paragraphs.
+
+    Two other records say a translation follows its source, and either one is
+    enough. The registry pins the source hash each translation stands on, and
+    `adopt --keep-translations` moves that pin to the new text. And a translation
+    adopted after its source was adopted at its present text was carried by hand:
+    a continuity fix adopted in the source, then written into each language and
+    adopted there.
+    """
+    locale_root = root / "books" / book_id / "translations" / locale
+    state_path = locale_root / "state.yaml"
+    if not state_path.is_file():
+        return {}
+    recorded = (_read_json(state_path).get("input_hashes") or {}).get("source") or {}
+    kept = {str(row.get("translation")): str(row.get("new_hash")) for row in _read_carries(root)}
+    registry_path = root / ".book-forge" / "artifact-deps.json"
+    artifacts = (_read_json(registry_path).get("artifacts") or {}) if registry_path.is_file() else {}
+    adoptions: list[dict[str, object]] = []
+    journal = root / ".book-forge" / "adopted.jsonl"
+    if journal.is_file():
+        for line in journal.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                adoptions.append(row)
+    stale: dict[str, str] = {}
+    for path in sorted((locale_root / "chapters").glob("CH-*.md")):
+        chapter = path.stem
+        source = root / "books" / book_id / "manuscript" / "chapters" / f"{chapter}.md"
+        made_from = recorded.get(chapter)
+        if not made_from or not source.is_file():
+            continue
+        now = _file_hash(source)
+        source_id, translation_id = f"SOURCE-{book_id}-{chapter}", f"TRANSLATION-{book_id}-{chapter}-{locale}"
+        pinned = ((artifacts.get(translation_id) or {}).get("dependency_hashes") or {}).get(source_id)
+        if now in (made_from, kept.get(translation_id), pinned):
+            continue
+        source_adopted = [
+            float(row.get("at") or 0) for row in adoptions
+            if row.get("artifact") == source_id and row.get("new_hash") == now
+        ]
+        if source_adopted and any(
+            row.get("artifact") == translation_id and float(row.get("at") or 0) > max(source_adopted)
+            for row in adoptions
+        ):
+            continue
+        stale[chapter] = "the source changed after the chapter was translated"
+    return stale
+
+
+def _unpaired_translations(root: Path, book_id: str, locale: str, skip: dict[str, str]) -> dict[str, str]:
+    """Translated chapters whose paragraphs do not pair with their source's by position."""
+    locale_root = root / "books" / book_id / "translations" / locale
+    unpaired: dict[str, str] = {}
+    for path in sorted((locale_root / "chapters").glob("CH-*.md")):
+        source = root / "books" / book_id / "manuscript" / "chapters" / path.name
+        if path.stem in skip or not source.is_file():
+            continue
+        ours = _paragraph_count(source.read_text(encoding="utf-8"))
+        theirs = _paragraph_count(path.read_text(encoding="utf-8"))
+        if ours != theirs:
+            unpaired[path.stem] = (
+                f"{theirs} paragraphs against {ours} in the source: a revision of the chapter translates it whole again"
+            )
+    return unpaired
+
+
+def _locale_state_now(root: Path, book_id: str, locale: str) -> dict[str, object]:
+    """A locale's `state.yaml` with the chapters whose source moved since, read now.
+
+    The file is written when a chapter is translated, so on its own it reports a
+    translation current long after a revision of its source left it behind.
+    """
+    state = _read_json(root / "books" / book_id / "translations" / locale / "state.yaml")
+    stale = _stale_translations(root, book_id, locale)
+    if stale:
+        causes = {str(key): list(value) for key, value in (state.get("stale_causes") or {}).items()}
+        for chapter, why in stale.items():
+            causes[chapter] = [*causes.get(chapter, []), why]
+        state["current"] = False
+        state["status"] = "stale"
+        state["stale_prose"] = sorted({*(str(item) for item in state.get("stale_prose") or []), *stale})
+        state["stale_causes"] = causes
+    unpaired = _unpaired_translations(root, book_id, locale, stale)
+    if unpaired:
+        state["unpaired"] = unpaired
+    return state
 
 
 def _replace_paragraph(old: str, new: str) -> str:
@@ -20465,10 +20610,16 @@ def _retranslate_passages(
     state_rel = f"books/{book_id}/translations/{locale}/state.yaml"
     translated = (root / target_rel).read_text(encoding="utf-8")
     source_parts, target_parts = _split_paragraphs(source_text), _split_paragraphs(translated)
-    if len(source_parts) != len(target_parts):
+    if _paragraph_count(source_text) != _paragraph_count(translated):
+        # The source hash this translation was made from stays recorded, so the
+        # chapter reads as stale and `translate next` translates it whole (M151).
         return {
-            "locale": locale, "state": "skipped",
-            "why": f"{len(target_parts)} paragraphs against {len(source_parts)} in the source; the pairing does not hold",
+            "locale": locale, "state": "stale",
+            "why": (
+                f"{_paragraph_count(translated)} paragraphs against {_paragraph_count(source_text)} in the source, so "
+                f"the changed paragraphs cannot be carried by position; `translate next {book_id} {locale}` "
+                "translates the chapter again"
+            ),
         }
     order = int(contract.get("order", 0))
     neighbours = sorted({m for n in changed for m in (n - 1, n + 1)} - set(changed))
@@ -21688,7 +21839,7 @@ def _run_command(args: argparse.Namespace) -> int:
                 print(json.dumps({"pending": pending_carries(args.project, book_id=args.book, locale=args.locale)}, sort_keys=True, ensure_ascii=False))
         elif args.command == "translate" and args.action == "status":
             canonical = _canonical_locale(args.locale)
-            print(json.dumps(_read_json(_project_root(args.project) / "books" / args.book / "translations" / canonical / "state.yaml"), sort_keys=True))
+            print(json.dumps(_locale_state_now(_project_root(args.project), args.book, canonical), sort_keys=True))
         elif args.command == "translate":
             print(json.dumps(run_translate_locked(args.project, args.book, args.locale, run_all=args.action == "run", retry_dead=args.retry_dead, accept_flags=args.accept_flags), sort_keys=True))
         elif args.command == "audit":

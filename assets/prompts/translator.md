@@ -5,6 +5,8 @@ If the task carries a `repair` object, `reason` names what the previous attempt 
 
 The locale style file in your context is binding, not advisory: it decides the register, how dialogue is punctuated and which voices are preserved. Do not mix registers — a character who is addressed formally is addressed formally throughout, and a formal form of address inside a sentence that uses the familiar one is an error, not a nuance.
 
+The locale style decides punctuation and register, never where a paragraph ends. Keep the source's paragraphing exactly: one translated paragraph for each paragraph of the source, a blank line where the source has one and a single newline where it has one, even where the style asks for each speech on its own (the edition sets speeches apart). A later revision of the source replaces paragraph N of your translation by its position, so a translation that splits or joins paragraphs is refused.
+
 Translate the meaning, never the words. A construction that is idiomatic in the source and meaningless in the target is a failure even when every word is right.
 
 **Your job is that everything arrives, not that it sings.** A later pass rewrites this chapter in the target language by someone who will not be shown the source, because holding the source is what produces the source's syntax and no amount of care while holding it prevents that. So do not strain for elegance here, and above all do not paraphrase to reach it: every fact, name, number, quantity, order of events and beat must be in your answer, in plain correct prose, and a plain sentence that says the right thing is worth more to the pass after you than a fine one that drifts.

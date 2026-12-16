@@ -6,14 +6,30 @@ Use this route only when the user explicitly requests a target locale.
    model call. Never create it implicitly.
 2. `translate next BOOK TAG` translates one next chapter; `translate run` walks
    the current source chapters serially.
-3. `translate status` is zero-model and reports completion/currentness.
+3. `translate status` is zero-model and reports completion/currentness. A
+   chapter whose source changed after it was translated is listed in
+   `stale_prose` with its cause, and `current` is false. A chapter whose
+   paragraph count differs from its source is listed in `unpaired`: a revision
+   of it cannot be carried paragraph by paragraph and translates it whole again.
 
 Each chapter receives source prose, its contract, explicit canon, prior
 translated boundary, locale style, glossary, and localized metadata. The normal
 path is one low-reasoning translator call; validation permits at most one repair.
-Source prose remains authoritative. If source, canon, glossary, style, metadata,
-or a prior boundary changes, preserve existing translated prose and report the
-minimal stale suffix instead of silently regenerating it.
+Source prose remains authoritative. The translation keeps the source's
+paragraphing, one paragraph for each of its paragraphs, because a revision of
+the source is carried into the translation by paragraph position; validation
+refuses a translation with a different count, and the repair ask names both.
+The locale style decides punctuation, never where a paragraph ends: the edition
+sets each speech apart in every language.
+
+A revision whose changed paragraphs reached the translation leaves it current.
+One that could not reach it, or reached it in part, leaves it stale:
+`translate next` and `run` translate a stale chapter whole again, in chapter
+order with the untranslated ones, and publication of the locale, a draft
+included, is refused until they have. A translation kept through
+`adopt --keep-translations` stays current, and so does one carried by hand: a
+source edit adopted, then written into the translation and adopted there. A
+change to canon, glossary, style or metadata regenerates nothing.
 
 ## Reading the translation back
 
