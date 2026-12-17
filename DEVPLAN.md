@@ -7301,3 +7301,12 @@ Seen 2026-12-17. A chapter close ran the continuity reviser, which changed one s
 - [x] Tests; docs.
 
 Result: `translate next` and `run` carry a stale chapter's changed paragraphs with the passage translator and its check. They translate it whole only when the text it was made from is not on record, the paragraphs do not pair, more than ten changed, or a paragraph comes back untranslated. A carry leaves the next chapter current. A revision of a chapter whose translation was already behind carries every paragraph changed since the translation was made. In the project where this was seen, both stale chapters pair with their old and new source and changed by one paragraph each. Suite 1727: OK.
+
+### M154 — A universe repair slice the validator refuses no longer ends the run, and a row it rewrites keeps the fields it leaves out 🔄
+
+Seen 2026-12-17. `design universe --findings` with eighteen findings from the author's notes was cut into four slices. The second slice's answer rewrote a character's appearance, past, voice, wound, want, need, flaw, arc and secret, and left out the `summary`. The engine replaced the row with the answer as given, so the summary was gone, and the validator refused the canon with `canon-row.content-missing`. That finding does not say which field is missing, so each new ask was refused again. After three refusals the run ended: slices three and four and rounds two and three never ran, and nothing was written. A finding from a review carries into the next round only if the auditor finds it again, so a refused slice also loses the author's findings.
+
+- [~] A row the repair rewrites is the present row with the answer's fields laid over it: a field the answer leaves out keeps its present text, and the answer contract says so. Every repair that rewrites rows does this, the timeline repair included.
+- [ ] The validator's `canon-row.content-missing` names the field the row needs, so a refused created row is asked again for that field. Each ask keeps its raw answer.
+- [ ] A slice still refused after its asks, unreadable, naming none of its rows, or left without an answer keeps its rows as they were, and the round goes on with the next slice. Its findings carry into the next round beside the audit's. A round in which no slice changed anything ends the run with the reasons. A finding still carried after the last round ends the run with that finding, so a review is never reported clean with part of it left out.
+- [ ] Tests; docs.
