@@ -130,9 +130,13 @@ translation critic checks each new paragraph against the new source; one it
 finds wrong is translated once more with its note. The chapter is then current
 against the revised source. A translation whose paragraph count differs from
 the source cannot be paired by position: its locale reports `stale`, and
-`translate next <book> <locale>` translates the chapter whole again. So does a
+`translate next <book> <locale>` translates the chapter whole again. A
 translation whose new paragraphs were not all returned (`partial`) or whose
-call failed.
+call failed is stale too: `translate next` carries the changed paragraphs once
+more, and translates the chapter whole if they still do not all come back. A
+translation already behind its source before the revision, after a continuity
+repair for instance, receives every paragraph changed since it was made, or
+stays stale for `translate next` when those cannot be paired.
 
 Run `translate review <book> <locale> --chapter <ch>` afterwards for the full
 read-back of the chapter in its language.

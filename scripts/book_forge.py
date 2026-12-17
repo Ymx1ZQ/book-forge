@@ -18402,6 +18402,9 @@ def translate_next(
     _auto_ledger(root, book_id, provider, "a source change before translating")
     results = []
     refused: list[dict[str, object]] = []
+    # A chapter whose carry was tried in this run is translated whole if it is
+    # still stale: one carry each, so a carry that records nothing cannot loop.
+    carried_here: set[str] = set()
     while True:
         source_chapters = sorted((root / "books" / book_id / "manuscript" / "chapters").glob("CH-*.md"))
         # A chapter translated from a source that changed since is due with the
@@ -18415,9 +18418,17 @@ def translate_next(
         )
         if not next_source:
             break
+        _refuse_flagged_chapter(root, book_id, next_source.stem, accept_flags=accept_flags)
+        if next_source.stem in stale and next_source.stem not in carried_here:
+            carried_here.add(next_source.stem)
+            carry = _carry_source_change(root, book_id, canonical, next_source.stem, provider or run_opencode_role)
+            if carry is not None:
+                results.append(carry)
+                if not run_all:
+                    break
+                continue
         if next_source.stem in stale:
             print(f"[translator] {next_source.stem} is translated again: {stale[next_source.stem]}", file=sys.stderr)
-        _refuse_flagged_chapter(root, book_id, next_source.stem, accept_flags=accept_flags)
         try:
             results.append(_translate_one(root, book_id, canonical, next_source.stem, provider=provider))
         except TranslationRefused as no:
@@ -18452,8 +18463,57 @@ def translate_next(
         "chapters": [result["chapter"] for result in results],
         **({"translated_again": [result["chapter"] for result in results if result.get("again")]}
            if any(result.get("again") for result in results) else {}),
+        **({"carried": {str(result["chapter"]): result["carried"] for result in results if "carried" in result}}
+           if any("carried" in result for result in results) else {}),
         "refused": standing,
     }
+
+
+# A passage translation asks for 600 output tokens and 500 more per paragraph,
+# up to the translator's 6000: past ten paragraphs the answer is cut.
+CARRY_MAX_PARAGRAPHS = 10
+
+
+def _carry_source_change(root: Path, book_id: str, locale: str, chapter_id: str, runner) -> dict[str, object] | None:
+    """Carry a stale chapter's changed paragraphs into its translation (M153).
+
+    The continuity reviser and the sequence checker adopt their source edits
+    without reaching the translations, and a hand edit adopted without
+    `--keep-translations` does the same. A one-sentence fix should not replace a
+    translated chapter, which may have been aligned by hand or already be with
+    the author. The paragraphs that changed since the text the chapter was
+    translated from are translated again with the passage translator and its
+    check, as a revision does. Returns None, and the chapter is translated whole,
+    when that text is not on record, the paragraphs do not pair by position, too
+    many changed, or a paragraph came back untranslated.
+    """
+    state_path = root / "books" / book_id / "translations" / locale / "state.yaml"
+    made_from = ((_read_json(state_path).get("input_hashes") or {}).get("source") or {}).get(chapter_id) if state_path.is_file() else None
+    snapshot = _snapshot_dir(root) / f"{made_from}.md"
+    source_path = root / "books" / book_id / "manuscript" / "chapters" / f"{chapter_id}.md"
+    target_path = root / "books" / book_id / "translations" / locale / "chapters" / f"{chapter_id}.md"
+    if not made_from or not snapshot.is_file() or not source_path.is_file() or not target_path.is_file():
+        return None
+    old, new = snapshot.read_text(encoding="utf-8"), source_path.read_text(encoding="utf-8")
+    old_parts, new_parts = _split_paragraphs(old), _split_paragraphs(new)
+    counts = {_paragraph_count(old), _paragraph_count(new), _paragraph_count(target_path.read_text(encoding="utf-8"))}
+    if len(old_parts) != len(new_parts) or len(counts) != 1:
+        return None
+    changed = [number for number, (before, after) in enumerate(zip(old_parts, new_parts), 1) if before.strip() != after.strip()]
+    if len(changed) > CARRY_MAX_PARAGRAPHS:
+        return None
+    contract = _read_json(root / "books" / book_id / "chapters" / f"{chapter_id}.json")
+    try:
+        outcome = _retranslate_passages(root, book_id, locale, chapter_id, contract, new, changed, runner)
+    except BookForgeError as exc:
+        print(f"[translator] {chapter_id}: the changed paragraphs were not carried ({str(exc)[:160]}); the chapter is translated whole", file=sys.stderr)
+        return None
+    if outcome.get("state") != "retranslated":
+        print(f"[translator] {chapter_id}: paragraphs {outcome.get('not_retranslated')} were not carried; the chapter is translated whole", file=sys.stderr)
+        return None
+    print(f"[translator] {chapter_id}: paragraph(s) {', '.join(str(n) for n in changed) or 'none'} carried from the changed source", file=sys.stderr)
+    calls = int(bool(changed)) + int(bool(outcome.get("retranslated"))) + int(bool(outcome.get("checked_wrong_then_repaired")))
+    return {"chapter": chapter_id, "locale": locale, "calls": calls, "carried": changed}
 
 
 
@@ -20715,10 +20775,11 @@ def _retranslate_passages(
         "context": [{"n": m, "translation": target_parts[m - 1].strip()} for m in neighbours if 1 <= m <= len(target_parts)],
     }
     budget = min(ROLE_BUDGETS["translator"][1], 600 + 500 * len(changed))
+    # A source that changed only in its whitespace has nothing to ask about.
     value = _ask_for_paragraphs(
         root, f"PASSAGE-TRANSLATE-{book_id}-{chapter_id}-{locale}", "translator", "passage-translator",
         capsule, budget, runner, chapter_order=order,
-    )
+    ) if changed else {}
     answers = _paragraph_answers(value, changed)
     flagged: dict[int, str] = {}
     if answers:
@@ -20757,6 +20818,7 @@ def _retranslate_passages(
     apply_id = f"PASSAGE-APPLY-{book_id}-{chapter_id}-{locale}"
     _ensure_open_task(root, apply_id, "translator", priority=85, chapter_order=order)
     _execute_materialized_task(root, apply_id, {target_rel: "\n\n".join(new_parts), state_rel: _json_bytes(state)})
+    _keep_next_translation_current(root, f"TRANSLATION-{book_id}-{chapter_id}-{locale}")
     if not missing:
         _mark_translation_current(root, book_id, chapter_id, locale)
     return {
@@ -20766,6 +20828,27 @@ def _retranslate_passages(
         "checked_wrong_then_repaired": sorted(flagged),
         "not_retranslated": missing,
     }
+
+
+def _keep_next_translation_current(root: Path, translation_id: str) -> None:
+    """Keep the chapter after a carried one current (M153).
+
+    The next chapter's translation depends on this one for the boundary it read,
+    and a carry of some paragraphs leaves the recorded boundary as it was. A
+    chapter translated whole writes a new boundary and does not come here."""
+    registry = _artifact_registry(root)
+    row = (registry.get("artifacts") or {}).get(translation_id)
+    present = _file_hash(root / str(row["path"])) if isinstance(row, dict) else None
+    if not present:
+        return
+    moved = False
+    for other in registry["artifacts"].values():
+        pins = other.get("dependency_hashes") or {}
+        if translation_id in other.get("dependencies", []) and pins.get(translation_id) != present:
+            pins[translation_id] = present
+            moved = True
+    if moved:
+        _write_json(root / ".book-forge" / "artifact-deps.json", registry)
 
 
 def _mark_translation_current(root: Path, book_id: str, chapter_id: str, locale: str, *, whole: bool = False) -> None:
@@ -20824,6 +20907,13 @@ def revise_passages(
     before_text = source_path.read_text(encoding="utf-8")
     parts = _split_paragraphs(before_text)
     rows, allowed = _resolve_passage_notes(notes, parts)
+    # A translation already behind its source before this revision holds older
+    # text than the paragraphs this revision changes: carrying only those would
+    # record it as current and leave the earlier change out (M153).
+    behind = {
+        locale_root.name for locale_root in (root / "books" / book_id / "translations").glob("*")
+        if chapter_id in _stale_translations(root, book_id, locale_root.name)
+    }
     # A note that states a fact about the book outlives this prose (M150): recorded
     # before the call, it reaches every later draft of the chapter, its checks and
     # the design audits, as a correction given to `design book --findings` does.
@@ -20940,7 +21030,17 @@ def revise_passages(
     if kept:
         after_text = source_path.read_text(encoding="utf-8")
         for locale_root in sorted((root / "books" / book_id / "translations").glob("*")):
-            if (locale_root / "chapters" / f"{chapter_id}.md").is_file():
+            if (locale_root / "chapters" / f"{chapter_id}.md").is_file() and locale_root.name in behind:
+                carry = _carry_source_change(root, book_id, locale_root.name, chapter_id, runner)
+                locales.append(
+                    {"locale": locale_root.name, "state": "retranslated", "retranslated": carry["carried"], "since_translated": True}
+                    if carry is not None else
+                    {"locale": locale_root.name, "state": "stale", "why": (
+                        "the translation was already behind its source and the changes since it was made cannot be "
+                        f"carried paragraph by paragraph; `translate next {book_id} {locale_root.name}` translates the chapter again"
+                    )}
+                )
+            elif (locale_root / "chapters" / f"{chapter_id}.md").is_file():
                 try:
                     locales.append(_retranslate_passages(
                         root, book_id, locale_root.name, chapter_id, contract, after_text, sorted(changed_numbers), runner,

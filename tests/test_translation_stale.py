@@ -37,6 +37,11 @@ class StaleFixture(PassageFixture):
         path.write_text(SPLIT, encoding="utf-8")
         self.bf.adopt_artifact(self.project, f"TRANSLATION-{self.book}-CH-0001-it", reason="translated before M151")
 
+    def forget_the_old_source(self, chapter="CH-0001"):
+        """Without the text it was translated from, a stale chapter is translated whole (M153)."""
+        state = json.loads((self.project / f"books/{self.book}/translations/it/state.yaml").read_text())
+        (self.project / ".book-forge/source-text" / f"{state['input_hashes']['source'][chapter]}.md").unlink()
+
     def edit_the_source(self, *, keep):
         path = self.project / f"books/{self.book}/manuscript/chapters/CH-0001.md"
         path.write_text(SOURCE.replace(P3, P3_NEW), encoding="utf-8")
@@ -95,6 +100,7 @@ class StaleAfterReviseTests(StaleFixture):
 class TranslateAgainTests(StaleFixture):
     def test_translate_next_translates_a_stale_chapter_whole_and_it_is_current(self):
         self.edit_the_source(keep=False)
+        self.forget_the_old_source()
         report = self.bf.translate_next(self.project, self.book, "it", provider=Provider())
         self.assertEqual(report["chapters"], ["CH-0001"])
         self.assertEqual(report["translated_again"], ["CH-0001"])
@@ -152,6 +158,7 @@ class BoundaryTests(StaleFixture):
 
     def test_a_chapter_translated_again_keeps_the_locale_boundary_on_the_last_chapter(self):
         self.edit_the_source(keep=False)
+        self.forget_the_old_source()
         self.bf.translate_next(self.project, self.book, "it", provider=self.provider)
         self.assertEqual(self.provider.translated[-1]["chapter"], "CH-0001")
         self.assertEqual(self.provider.translated[-1]["state"]["previous_boundary"], "")

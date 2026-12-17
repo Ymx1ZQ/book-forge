@@ -23,10 +23,16 @@ The locale style decides punctuation, never where a paragraph ends: the edition
 sets each speech apart in every language.
 
 A revision whose changed paragraphs reached the translation leaves it current.
-One that could not reach it, or reached it in part, leaves it stale:
-`translate next` and `run` translate a stale chapter whole again, in chapter
-order with the untranslated ones, and publication of the locale, a draft
-included, is refused until they have. A translation kept through
+One that could not reach it, or reached it in part, leaves it stale, and so
+does a source edit the continuity reviser or the sequence checker adopted.
+`translate next` and `run` take a stale chapter in chapter order with the
+untranslated ones. They first carry only its changed paragraphs, as a revision
+does. That needs the source text the chapter was translated from on record, the
+same number of paragraphs in that text, the present source and the translation,
+and at most ten changed paragraphs. Otherwise, or when a paragraph comes back
+untranslated, they translate the chapter whole again. The report lists the
+first kind under `carried` and the second under `translated_again`.
+Publication of the locale, a draft included, is refused until they have. A translation kept through
 `adopt --keep-translations` stays current, and so does one carried by hand: a
 source edit adopted, then written into the translation and adopted there. A
 change to canon, glossary, style or metadata regenerates nothing.

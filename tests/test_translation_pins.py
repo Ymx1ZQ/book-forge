@@ -84,6 +84,8 @@ class PinnedAtThePresentFileTests(PinFixture):
         self.edit_the_style()
         self.path("manuscript/chapters/CH-0001.md").write_text(SOURCE.replace(P3, P3_NEW), encoding="utf-8")
         self.bf.adopt_artifact(self.project, f"SOURCE-{self.book}-CH-0001", reason="wording")
+        state = json.loads(self.path("translations/it/state.yaml").read_text())
+        (self.project / ".book-forge/source-text" / f"{state['input_hashes']['source']['CH-0001']}.md").unlink()
         report = self.bf.translate_next(self.project, self.book, "it", provider=Provider())
         self.assertEqual(report["translated_again"], ["CH-0001"])
         self.assertEqual(self.pin("CH-0001", self.style_id), self.file_hash("translations/it/style.md"))
