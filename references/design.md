@@ -40,7 +40,16 @@ Use this route only for `design`.
   written and audited once, after its last slice. A repair answer that spent
   its ceiling with nothing written is asked again one rung lower, then on the
   fallback model, and every call, a failed one included, is recorded in the
-  slice's `calls-repair.json`.
+  slice's `calls-repair.json`, and each answer in `raw-repair.txt`,
+  `raw-repair-2.txt` and so on.
+  A rewritten row is the present row with the answer's fields over it: a field
+  the answer leaves out keeps its present text. A row the validator refuses
+  for missing content is asked for again with the field it needs. A slice
+  still refused after its asks, unreadable, naming none of its rows, or left
+  without an answer keeps its rows as they were, and the round goes on with
+  the next slice. Its findings go into the next round beside the audit's. A
+  round in which no slice changed anything ends the run with the reasons, and
+  so does a finding still unrepaired after the last round.
 - `design universe --findings FILE` repairs the canon against a review made
   outside the engine, since the canon is never edited by hand. FILE is a JSON
   list of findings, or `{"findings": [...]}`. Each names its rows in

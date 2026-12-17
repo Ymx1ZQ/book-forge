@@ -550,6 +550,11 @@ class MalformedAnswer(BookForgeError):
     """
 
 
+class RepairRefused(BookForgeError):
+    """A repair answer the engine could not take: refused by the validator after every
+    ask, unreadable, or naming none of the rows it was asked for (M154)."""
+
+
 class ProviderProducedNothing(BookForgeError):
     """The call passed its clock, or was refused, with nothing accepted on the wire.
 
@@ -4801,7 +4806,10 @@ def validate_universe_design(project: Path | str, proposal: dict[str, object]) -
     for category in ("kernel", "places", "factions", "characters"):
         for row in proposal.get(category, []):
             if not _row_summary(row):
-                findings.append({"code": "canon-row.content-missing", "severity": "blocking", "row": row.get("id"), "category": category})
+                findings.append({
+                    "code": "canon-row.content-missing", "severity": "blocking", "row": row.get("id"), "category": category,
+                    "needs": "a non-empty `summary` string" if category != "kernel" else "a non-empty `summary` or `statement` string",
+                })
     if not isinstance(proposal.get("style"), dict) or not proposal.get("themes"):
         findings.append({"code": "creative-contract.incomplete", "severity": "blocking"})
     # M4: anti-laziness tiered checks (only when proposal has tiered structure or for 80k validation)
@@ -8965,17 +8973,24 @@ def _ask_designer_for_rows(
             _record_repair_call(round_dir, slug, {"error": str(exc)})
             raise
         _record_repair_call(round_dir, slug, {"role": "designer", **_chorus_telemetry(answer, envelope)})
-        _write_bytes_atomic(round_dir / f"raw-{slug}.txt", str(answer.get("text", "")).encode())
+        # Each ask keeps its answer: the refused ones are what a reader of the round needs (M154).
+        _write_bytes_atomic(round_dir / f"raw-{slug}{'' if attempt == 0 else f'-{attempt + 1}'}.txt", str(answer.get("text", "")).encode())
         try:
             value = _parse_chunked_contract(str(answer.get("text", "")), max_bytes=12288 * 4)
         except BookForgeError as exc:
-            raise BookForgeError(f"{label} produced no usable answer: {exc}") from exc
+            raise RepairRefused(f"{label} produced no usable answer: {exc}") from exc
         removed = (
             {str(v) for v in value.get("remove", []) if str(v) in scope}
             if removable and isinstance(value.get("remove"), list) else set()
         )
+        present = {
+            str(row.get("id")): row for category in categories for row in proposal.get(category, []) if isinstance(row, dict)
+        }
+        # A rewritten row is the present row with the answer's fields over it: an answer
+        # that rewrote nine fields of a character and left out its summary deleted the
+        # summary, and the validator refused the canon for it three times (M154).
         repaired = {
-            str(row["id"]): row
+            str(row["id"]): {**present.get(str(row["id"]), {}), **row}
             for category in categories
             for row in value.get(category, []) if isinstance(row, dict) and str(row.get("id")) in scope
         }
@@ -8986,7 +9001,7 @@ def _ask_designer_for_rows(
             if isinstance(row, dict) and str(row.get("id")) in creatable and _category_of(str(row.get("id"))) == category
         }
         if not repaired and not removed and not created:
-            raise BookForgeError(f"{label} named none of the rows it was asked to correct")
+            raise RepairRefused(f"{label} named none of the rows it was asked to correct")
         candidate = dict(proposal)
         for category in categories:
             candidate[category] = [
@@ -9000,7 +9015,7 @@ def _ask_designer_for_rows(
         if not blocking_findings:
             return candidate, value, answer, envelope
         validation_errors = blocking_findings
-    raise BookForgeError(f"Repaired universe has blocking findings: {json.dumps(validation_errors, sort_keys=True)}")
+    raise RepairRefused(f"Repaired universe has blocking findings: {json.dumps(validation_errors, sort_keys=True)}")
 
 
 STYLE_ROW = "STYLE-0001"
@@ -9081,9 +9096,18 @@ def _repair_blocked_universe(root, proposal, audit, runner):
     rows to drop (a character who is a second copy of another). Bounded by
     UNIVERSE_REPAIR_ROUNDS; a finding naming no row of the universe is left for
     the caller to halt on.
+
+    A slice whose answer cannot be taken keeps its rows as they were, and its
+    findings go into the next round beside the audit's (M154): the auditor does
+    not find a review's finding again on its own. A round that changed nothing,
+    or a finding still carried after the last round, ends the run.
     """
+    carried: list[dict[str, object]] = []
+    refusals: list[str] = []
     for round_number in range(1, UNIVERSE_REPAIR_ROUNDS + 1):
-        findings = _blocking(audit)
+        audited = _blocking(audit)
+        findings = [*audited, *(row for row in carried if row not in audited)]
+        carried, refusals = [], []
         if not findings:
             return proposal, audit
         rows = {
@@ -9146,7 +9170,8 @@ def _repair_blocked_universe(root, proposal, audit, runner):
                     "briefs_stand": UNIVERSE_BRIEFS_STAND,
                     "answer": (
                         "one JSON object keyed by category (kernel, eras, events, places, factions, characters), each a list of "
-                        "the corrected rows with the SAME ids; to drop a row that duplicates another, list its id under "
+                        "the corrected rows with the SAME ids; a field you leave out of a row keeps its present text, so "
+                        "write a row's summary again whenever what you change makes it untrue; to drop a row that duplicates another, list its id under "
                         "\"remove\"; write a row for each id in rows_to_create, from what the briefs and the findings say; "
                         "create a character under one of new_character_ids only to keep a tier inside its count, and only "
                         "one the briefs name who has no row; also list under \"decisions\" each choice you made "
@@ -9167,12 +9192,26 @@ def _repair_blocked_universe(root, proposal, audit, runner):
                 "briefs": _universe_briefs(root),
             }
             # Each slice leaves a canon the validator accepts, so the next one starts from one.
-            proposal, value, answer, envelope = _ask_designer_for_rows(
-                root, proposal, capsule, part_scope, slice_dir, runner, label="Universe repair", slug="repair",
-                creatable=[*part_missing, *new_ids],
-            )
+            try:
+                proposal, value, answer, envelope = _ask_designer_for_rows(
+                    root, proposal, capsule, part_scope, slice_dir, runner, label="Universe repair", slug="repair",
+                    creatable=[*part_missing, *new_ids],
+                )
+            except (RepairRefused, ReasoningCeilingSpent, ProviderProducedNothing, ProviderOutcomeUnknown) as refused:
+                # One refused answer used to end the run with the slices after it never asked (M154).
+                reason = f"slice {number} ({', '.join(part)}): {_quiet_pass(root, None, refused)}"
+                print(f"[designer] universe repair {round_number}/{UNIVERSE_REPAIR_ROUNDS} {reason}; its rows stay as they were", file=sys.stderr)
+                refusals.append(reason)
+                carried.extend(capsule["repair"]["findings"])
+                advisors.append({"role": "designer", "slice": number, "rows": part, "refused": str(refused)})
+                continue
             decisions.extend(value.get("decisions", []) if isinstance(value.get("decisions"), list) else [])
             advisors.append({"role": "designer", "slice": number, "rows": part, **_chorus_telemetry(answer, envelope)})
+        if slices and len(refusals) == len(slices) and not style_named:
+            _write_json(round_dir / "repair-telemetry.json", {"schema": 1, "round": round_number, "advisors": advisors})
+            raise RepairRefused(
+                f"Universe repair round {round_number} could not rewrite any row; the canon stands as it was: {'; '.join(refusals)}"
+            )
         _record_decisions(root, "universe/design-decisions.json", round_number, {"decisions": decisions}, findings)
         for path, content in _universe_design_outputs(proposal).items():
             _write_bytes_atomic(root / path, content.encode() if isinstance(content, str) else content)
@@ -9186,6 +9225,11 @@ def _repair_blocked_universe(root, proposal, audit, runner):
             "universe/design-audit.json", raise_on_blocked=False,
         )
         _commit_step_so_far(f"design repair universe round {round_number}")
+    if carried:
+        raise RepairRefused(
+            f"Universe repair left {len(carried)} finding(s) unrepaired after {UNIVERSE_REPAIR_ROUNDS} rounds: "
+            f"{'; '.join(refusals)}; findings: {json.dumps(carried, sort_keys=True)}"
+        )
     return proposal, audit
 
 
@@ -10039,6 +10083,8 @@ def _repair_timeline_rows(root, book_id, round_number, round_dir, findings, scop
             ),
             "answer": (
                 "one JSON object {\"eras\": [...], \"events\": [...]} holding the corrected rows with the SAME ids; "
+                "a field you leave out of a row keeps its present text, so write a row's summary again whenever what you "
+                "change makes it untrue; "
                 "never add an id and never remove one; also list under \"decisions\" each choice you made ({finding, choice, rows})"
             ),
         },
