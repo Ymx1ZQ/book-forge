@@ -103,7 +103,7 @@ class LeakBlocksTests(DesignedBook):
                 findings=self.review([{"id": "N-1", "rows": ["CH-0002"], "issue": "The grave is wrong."}]),
             )
         self.assertIsNone(result)
-        self.assertIn("failed the contract checks twice", str(caught.exception))
+        self.assertIn("failed the contract checks in each of 3 answers", str(caught.exception))
         corrections = [capsule["repair"].get("correction") for capsule in provider.repair_capsules]
         self.assertTrue(any("drowned" in line for line in corrections[1]["problem"]))
 

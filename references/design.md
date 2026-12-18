@@ -106,6 +106,16 @@ Use this route only for `design`.
   time. Chapters that one finding names together go in the same call, even if
   that call then holds more than four, so a chapter that hands its content to
   another is rewritten in the same answer as the chapter that takes it.
+  A call's answer that renumbers a chapter, writes a beat over the length
+  limit or fails a contract check is asked for again with the problems quoted
+  and the ones fixed before, up to three answers. Each answer is kept as
+  `raw-repair-<chapters>.txt`, then `-2` and `-3`. A call still refused, or
+  still unanswered, is halved and asked again. A single chapter still refused
+  keeps its contract as it was, and the round goes on with the other calls.
+  The findings that name it go into the next round beside the audit's. A
+  round that rewrote nothing ends the run with the reasons, and so does a
+  finding still unrepaired after the last round. Running the same command
+  again resumes: corrections already recorded are not recorded twice.
 - Every book audit pass reads the book brief's premise, plot and reader
   knowledge, and the author's corrections. What they state outranks the canon
   rows, the timeline, the book's withheld facts and the promises its chapters

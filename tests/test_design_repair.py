@@ -406,7 +406,8 @@ class SlicedRepairTests(unittest.TestCase):
 
         with self.assertRaises(self.bf.BookForgeError) as caught:
             self.bf.execute_book_design(self.project, self.book, provider=always_truncate, no_chorus=True, no_post_chorus=True)
-        self.assertIn("produced no usable answer", str(caught.exception))
+        self.assertIn("could not rewrite any chapter", str(caught.exception))
+        self.assertIn("returned no answer", str(caught.exception))
 
 
 class RepairNeighbourhoodTests(unittest.TestCase):
@@ -523,12 +524,21 @@ class OrderIsFixedTests(unittest.TestCase):
         self.assertEqual([row["order"] for row in outline], list(range(1, len(outline) + 1)))
         self.assertEqual([row["id"] for row in outline], [f"CH-{i:04d}" for i in range(1, len(outline) + 1)])
 
-    def test_renumbering_twice_fails_with_the_chapters_named(self):
-        provider, _, renumbering = self._provider(swaps=2)
-        with self.assertRaises(self.bf.BookForgeError) as caught:
-            self.bf.execute_book_design(self.project, self.book, provider=renumbering, no_chorus=True, no_post_chorus=True)
-        self.assertIn("renumbered chapters twice", str(caught.exception))
-        self.assertIn("CH-0002", str(caught.exception))
+    def test_a_second_renumbering_is_asked_a_third_time_with_the_first_problem_kept(self):
+        provider, state, renumbering = self._provider(swaps=2)
+        result = self.bf.execute_book_design(self.project, self.book, provider=renumbering, no_chorus=True, no_post_chorus=True)
+        self.assertEqual(result["state"], "design_clean")
+        self.assertEqual(len(state["corrections"]), 3)
+        self.assertTrue(any("CH-0002" in line for line in state["corrections"][2]["fixed_before"]))
+
+    def test_a_batch_renumbering_in_every_answer_is_asked_again_in_halves(self):
+        provider, state, renumbering = self._provider(swaps=3)
+        result = self.bf.execute_book_design(self.project, self.book, provider=renumbering, no_chorus=True, no_post_chorus=True)
+        self.assertEqual(result["state"], "design_clean")
+        self.assertEqual(len(state["corrections"]), 5)
+        self.assertEqual(state["corrections"][3:], [None, None])
+        outline = json.loads((self.project / f"books/{self.book}/outline.yaml").read_text())["chapters"]
+        self.assertEqual([row["order"] for row in outline], list(range(1, len(outline) + 1)))
 
     def test_a_repair_that_keeps_the_orders_is_taken_as_it_is(self):
         provider, state, renumbering = self._provider(swaps=0)
@@ -582,10 +592,9 @@ class RepairedContractChecksTests(unittest.TestCase):
         outline = json.loads((self.project / f"books/{self.book}/outline.yaml").read_text())["chapters"]
         self.assertIn("the drowned girl", outline[1]["beats"][0])
 
-    def test_failing_a_check_twice_names_the_chapter_and_the_check(self):
-        _, _, slipping = self._provider(slips=2)
-        with self.assertRaises(self.bf.BookForgeError) as caught:
-            self.bf.execute_book_design(self.project, self.book, provider=slipping, no_chorus=True, no_post_chorus=True)
-        self.assertIn("failed the contract checks twice", str(caught.exception))
-        self.assertIn("CH-0002", str(caught.exception))
-        self.assertIn("want", str(caught.exception))
+    def test_failing_a_check_twice_is_asked_a_third_time(self):
+        _, state, slipping = self._provider(slips=2)
+        result = self.bf.execute_book_design(self.project, self.book, provider=slipping, no_chorus=True, no_post_chorus=True)
+        self.assertEqual(result["state"], "design_clean")
+        self.assertEqual(len(state["corrections"]), 3)
+        self.assertTrue(any("want" in line for line in state["corrections"][2]["fixed_before"]))

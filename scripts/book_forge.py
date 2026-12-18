@@ -9893,6 +9893,8 @@ def _blocking(audit: dict[str, object]) -> list[dict[str, object]]:
 
 # The repair asked for ten chapter contracts in one answer and got an empty file.
 REPAIR_SLICE_SIZE = 4
+# Answers one book repair batch gets, whatever each is refused for, before it is halved (M155).
+REPAIR_CORRECTION_ASKS = 3
 
 
 def _repair_chunk(ids: list[str], groups: list[list[str]] | None = None) -> dict[str, object]:
@@ -10249,9 +10251,18 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
     round (`_repair_timeline_rows`), so the chapter repair and the re-audit read the
     corrected timeline; a round whose findings name only timeline rows runs too. A
     finding that names neither a chapter nor a timeline row is left for the caller.
+
+    A batch refused after REPAIR_CORRECTION_ASKS answers is halved; a chapter still
+    refused keeps its contract, and its findings go into the next round beside the
+    audit's (M155). A round that rewrote nothing, or a finding still carried after
+    the last round, ends the run.
     """
+    carried: list[dict[str, object]] = []
+    refusals: list[str] = []
     for round_number in range(1, MAX_DESIGN_REPAIR_ROUNDS + 1):
-        findings = _blocking(audit)
+        audited = _blocking(audit)
+        findings = [*audited, *(row for row in carried if row not in audited)]
+        carried, refusals = [], []
         if not findings:
             return proposal, audit
         chapters = {str(row["id"]): row for row in proposal.get("chapters", [])}
@@ -10292,6 +10303,40 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                     f"[designer] repair asks for {', '.join(chunk['ids'])} in one call: the findings tie them together",
                     file=sys.stderr,
                 )
+        def refused(chunk: dict[str, object], reason: str) -> list[dict[str, object]]:
+            """The halves to ask for in place of a refused batch, or none once it is one chapter (M155).
+
+            One refused batch used to end the run, and the chapters other batches had
+            rewritten in the round were lost with it."""
+            slug = str(chunk["part"])
+            halves = _halve_repair_slice(chunk)
+            if halves:
+                print(
+                    f"[designer] repair {slug} {reason}; splitting into {', '.join(str(half['part']) for half in halves)}",
+                    file=sys.stderr,
+                )
+                return halves
+            print(
+                f"[designer] repair {slug} {reason}; its contract stays as it was and its findings go to the next round",
+                file=sys.stderr,
+            )
+            refusals.append(f"{slug}: {reason}")
+            carried.extend(row for row in findings if set(str(v) for v in row.get("repair_scope", [])) & set(chunk["ids"]))
+            advisors.append({"role": "designer", "slice": slug, "refused": reason})
+            return []
+
+        def ask_again(chunk: dict[str, object], correction: dict[str, object], reason: str) -> list[dict[str, object]]:
+            """The batch asked once more with the problems its answer had, or halved once its asks are spent."""
+            asks = int(chunk.get("asks") or 1)
+            if asks >= REPAIR_CORRECTION_ASKS:
+                return refused(chunk, f"{reason} in each of {asks} answers; last: {'; '.join(map(str, correction['problem']))}")
+            print(f"[designer] repair {chunk['part']} {reason}; asking again: {'; '.join(map(str, correction['problem']))}", file=sys.stderr)
+            earlier = chunk.get("correction")
+            if isinstance(earlier, dict):
+                # Three answers fixed one problem each and brought back the one before (M155).
+                correction = {**correction, "fixed_before": [*earlier.get("fixed_before", []), *earlier.get("problem", [])]}
+            return [{**chunk, "asks": asks + 1, "correction": correction}]
+
         while pending:
             chunk = pending.pop(0)
             ids = list(chunk["ids"])
@@ -10348,7 +10393,11 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                 repaired = {"text": ""}
             else:
                 advisors.append({"role": "designer", "slice": slug, **_chorus_telemetry(repaired, repair_envelope)})
-            _write_bytes_atomic(round_dir / f"raw-repair-{slug}.txt", str(repaired.get("text", "")).encode())
+            asks = int(chunk.get("asks") or 1)
+            # Each answer keeps its text: the refused ones are what a reader of the round needs (M155).
+            _write_bytes_atomic(
+                round_dir / f"raw-repair-{slug}{'' if asks == 1 else f'-{asks}'}.txt", str(repaired.get("text", "")).encode(),
+            )
             try:
                 value = _parse_chunked_contract(str(repaired.get("text", "")), max_bytes=12288 * 4)
                 rows = {str(row["id"]): row for row in value.get("chapters", []) if isinstance(row, dict) and row.get("id")}
@@ -10368,21 +10417,9 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                     # nothing: what is left to cut before splitting them is the
                     # neighbours' beats, which may be what the provider refused.
                     print(f"[designer] repair {slug} returned no answer; asking again without the neighbours' beats", file=sys.stderr)
-                    pending = [{**chunk, "bare_neighbours": True}] + pending
+                    pending = [{**chunk, "bare_neighbours": True, "asks": asks + 1}] + pending
                     continue
-                halves = _halve_repair_slice(chunk)
-                if not halves:
-                    _write_json(
-                        round_dir / "repair-telemetry.json",
-                        {"schema": 1, "book": book_id, "round": round_number, "advisors": advisors},
-                    )
-                    raise BookForgeError(f"Design repair for {slug} produced no usable answer after halving to one chapter")
-                print(
-                    f"[designer] repair {slug} returned no answer; splitting into "
-                    f"{', '.join(str(half['part']) for half in halves)}",
-                    file=sys.stderr,
-                )
-                pending = halves + pending
+                pending = refused(chunk, "returned no answer") + pending
                 continue
             moved = sorted(
                 f"{key} was sent at order {chapters[key].get('order')} and came back at order {row.get('order')}"
@@ -10394,14 +10431,11 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                 # but a chapter cannot move: ids carry the reading order, other
                 # chapters point at these by id, and the writer is handed its past by
                 # id. Ask again for the same fix expressed as an exchange of content.
-                if chunk.get("correction"):
-                    raise BookForgeError(f"Design repair for {slug} renumbered chapters twice: {'; '.join(moved)}")
-                print(f"[designer] repair {slug} renumbered chapters; asking again in place", file=sys.stderr)
-                pending = [{**chunk, "correction": {
+                pending = ask_again(chunk, {
                     "problem": moved,
                     "rule": "every chapter keeps the id and the order it was given",
                     "instead": "exchange what the chapters contain, so the earlier chapter carries the earlier event and both keep their number",
-                }}] + pending
+                }, "renumbered chapters") + pending
                 continue
             long_beats = sorted(
                 f"{key} has a beat of {len(str(beat))} characters"
@@ -10409,14 +10443,11 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                 for beat in row["beats"] if len(str(beat)) > _MAX_BEAT_CHARACTERS
             )
             if long_beats:
-                if chunk.get("correction"):
-                    raise BookForgeError(f"Design repair for {slug} returned over-long beats twice: {'; '.join(long_beats)}")
-                print(f"[designer] repair {slug} returned over-long beats; asking again", file=sys.stderr)
-                pending = [{**chunk, "correction": {
+                pending = ask_again(chunk, {
                     "problem": long_beats,
                     "rule": f"a beat stays under {_MAX_BEAT_CHARACTERS} characters",
                     "instead": "split the long beat into two shorter beats, or cut it to the action the writer must stage",
-                }}] + pending
+                }, "returned over-long beats") + pending
                 continue
             # An import the universe has no block for is a designer slip, not a design
             # decision: drop it here and say so, instead of failing the whole round.
@@ -10443,17 +10474,14 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
                 if row["severity"] == "blocking" and str(row.get("chapter")) in rows
             )
             if failed:
-                if chunk.get("contract_checked"):
-                    raise BookForgeError(f"Design repair for {slug} failed the contract checks twice: {'; '.join(failed)}")
-                print(f"[designer] repair {slug} failed the contract checks; asking again: {'; '.join(failed)}", file=sys.stderr)
-                pending = [{**chunk, "contract_checked": True, "correction": {
+                pending = ask_again(chunk, {
                     "problem": failed,
                     "rule": "every rewritten chapter passes the checks the engine runs on each chapter contract",
                     "instead": (
                         "fix exactly what each problem names and keep the rest of the chapter as you returned it; "
                         "a word counted too many times is reworded so that it appears once"
                     ),
-                }}] + pending
+                }, "failed the contract checks") + pending
                 continue
             rewritten.update(rows)
             round_decisions.extend(value.get("decisions", []) if isinstance(value.get("decisions"), list) else [])
@@ -10464,6 +10492,10 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             round_dir / "repair-telemetry.json",
             {"schema": 1, "book": book_id, "round": round_number, "advisors": advisors},
         )
+        if refusals and not rewritten and not timeline_scope and not withheld_scope:
+            raise BookForgeError(
+                f"Design repair round {round_number} could not rewrite any chapter; the design stands as it was: {'; '.join(refusals)}"
+            )
         proposal = {**proposal, "chapters": [rewritten.get(str(row.get("id")), row) for row in proposal.get("chapters", [])]}
         eras = _add_missing_era_imports(root, proposal)
         blocking_findings = [row for row in validate_book_design(root, book_id, proposal) if row["severity"] == "blocking"]
@@ -10528,6 +10560,11 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             raise_on_blocked=False,
         )
         _commit_step_so_far(f"design repair {book_id} round {round_number}")
+    if carried:
+        raise BookForgeError(
+            f"Design repair left {len(carried)} finding(s) unrepaired after {MAX_DESIGN_REPAIR_ROUNDS} rounds: "
+            f"{'; '.join(refusals)}; findings: {json.dumps(carried, sort_keys=True)}"
+        )
     return proposal, audit
 
 def _reopen_task(root: Path, task_id: str) -> None:
