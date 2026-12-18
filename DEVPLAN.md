@@ -7312,3 +7312,12 @@ Seen 2026-12-17. `design universe --findings` with eighteen findings from the au
 - [x] Tests; docs.
 
 Result: a row the repair rewrites keeps every field its answer leaves out, so an answer without the summary no longer deletes it. `canon-row.content-missing` names the field the row needs, and each ask keeps its raw answer. A slice that cannot be taken keeps its rows, the slices after it are asked, and its findings go into the next round. The run ends when a round changes nothing or a finding is still unrepaired after the last round. A call that ends with no answer counts as a refused slice, while a pause or a provider limit still stops the run. Suite 1734: OK.
+
+### M155 — A book repair batch refused after its asks is halved, then kept and carried, instead of ending the run 🔄
+
+Seen 2026-12-18. `design book --findings` with eighteen findings from the author's notes rewrote the timeline row and one chapter, then asked for seventeen chapters in one call. That call returned nothing and was halved. The first half failed a contract check (a word used twice in the beats) and was asked again. The second answer had a beat over the length limit, and the engine stopped the run as "over-long beats twice": each refusal sets the same `correction` key, so a second, different problem reads as the same one coming back. The chapter already rewritten, the second half and the other batch were dropped, and only the timeline row was written. A batch that cannot be halved also stopped the run when it returned nothing. The second answer overwrote the first one's raw text.
+
+- [~] A batch gets up to three answers, whatever each one is refused for (renumbered chapters, an over-long beat, a failed contract check). Each new ask carries the latest problems and the ones fixed before. Each answer keeps its raw text.
+- [ ] A batch still refused after its asks, or still unanswered, is halved and asked again. A single chapter still refused keeps its contract as it was, and the round goes on. Its findings go into the next round beside the audit's.
+- [ ] A round that rewrote no chapter, no timeline row and no withheld fact ends the run with the reasons. So does a finding still carried after the last round.
+- [ ] Tests; docs.
