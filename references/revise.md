@@ -44,6 +44,17 @@ reviser's own. Each one also prints a line on stderr. `state` is `revised`
 as soon as one note changed the chapter, so read `not_applied` before taking
 every note as done.
 
+The reviser is also given the facts the chapter recorded in `state.yaml`, and,
+for the last closed chapter, `reader-state.md`. The next chapter's writer reads
+them as the story so far. The reviser rewrites each one its change makes untrue
+and names the paragraphs that made it untrue. A rewrite is taken only when every
+paragraph it names was kept. A taken rewrite changes:
+- the fact in `state.yaml` and in `work/<ch>/consequences.json`;
+- the reader state in `reader-state.md` and in the chapter's synthetic.
+
+The answer lists the rewritten facts under `facts`. A revision of the last
+closed chapter also refreshes the tail the next chapter is drafted from.
+
 ## Author corrections
 
 A note that states a fact about the book, not about one wording ("she signs the
@@ -63,6 +74,23 @@ correction, so the design is audited again before the next chapter is drafted.
 A finding of that audit that names only closed chapters reopens the latest of
 them, as with `design book --findings`. Delete a row from the file to withdraw
 a correction.
+
+A correction that renames quotes the old name and the new: `change 'Ada Marsh'
+to 'Ada Rowe'`. It retires each word of the old name that it changes, when two
+conditions hold: the name it ends at is in the canon, and the old word is
+nowhere in the canon. A name renamed twice ends at the last name.
+
+The engine then does four things, whichever chapter the correction was given on:
+- It tells every prose role the retired names.
+- It replaces a retired name in a draft before the reviews read it, and again
+  in the chapter's final text before the chapter closes. Each replacement
+  prints a line and is kept in `reviews/<ch>/retired-names.json`.
+- Before a chapter is drafted, it replaces retired names in the same way in
+  three places: the facts every closed chapter recorded, the tail the next
+  chapter is drafted from, and `reader-state.md`.
+- It does not rewrite a closed chapter that still uses a retired name. A stderr
+  line names that chapter and gives the `revise --correction` command that
+  corrects it.
 
 ## Kept sentences
 

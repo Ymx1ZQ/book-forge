@@ -7334,14 +7334,16 @@ Seen 2026-12-18, twice in forty minutes, on `run --next`. A cold reader and a te
 
 Result: a fragment cut at the ceiling after reasoning more than twenty times its output raises `ReasoningCeilingSpent` in `_refuse_empty_answer`, so `_ask_past_empty` asks it one rung lower and then on the fallback model; a design chunk that wrote its output budget keeps the halving remedy. `_call_parallel_reviews` asks a review that is not contract JSON again on a fresh claim, up to `MALFORMED_ANSWER_ASKS`. Suite 1745: OK.
 
-### M157 — A revision keeps the chapter's recorded facts true, and a name the author retired does not reach a later draft
+### M157 — A revision keeps the chapter's recorded facts true, and a name the author retired does not reach a later draft ✅
 
 Seen 2026-12-18 on a book of ten chapters. The author renamed a character with `revise --correction` on two chapters. The prose changed, and the canon already carried the new name. The facts those chapters closed with in `state.yaml` still named the old one, five of them, and the writer reads every fact when it drafts. The next two chapters were drafted with the retired name. The corrections name only the chapter they were given on, so no check of a later chapter read them.
 
-- [ ] The passage reviser is given the chapter's recorded facts and its reader state. It returns a rewrite of each one its change makes untrue, naming the paragraphs that made it untrue. A rewrite whose paragraphs all stand replaces the fact in `state.yaml` and in `work/<CH>/consequences.json`, and replaces the reader state the next cold reader reads. A rewrite tied to a reverted paragraph is dropped. Every `revise` of the last closed chapter refreshes the tail the next chapter is drafted from; until now only the line read did.
-- [ ] A recorded correction that renames retires the old word when two conditions hold: the new name is in the canon, and the old word is nowhere in it. A renaming correction reads `'A B' to 'A C'` in quotes.
+- [x] The passage reviser is given the chapter's recorded facts and its reader state. It returns a rewrite of each one its change makes untrue, naming the paragraphs that made it untrue. A rewrite whose paragraphs all stand replaces the fact in `state.yaml` and in `work/<CH>/consequences.json`, and replaces the reader state the next cold reader reads. A rewrite tied to a reverted paragraph is dropped. Every `revise` of the last closed chapter refreshes the tail the next chapter is drafted from; until now only the line read did.
+- [x] A recorded correction that renames retires the old word when two conditions hold: the new name is in the canon, and the old word is nowhere in it. A renaming correction reads `'A B' to 'A C'` in quotes.
   - Every prose role is told the retired names.
   - A draft that writes one has it replaced with the author's name before the reviews read it. The chapter's final text gets the same replacement before it closes. Each replacement is printed and recorded.
   - The book's facts and tail are swept the same way before a chapter is drafted.
   - A closed chapter that still carries a retired name is named, with the `revise` command that fixes it.
-- [ ] Tests; docs.
+- [x] Tests; docs.
+
+Result: `revise_passages` gives the passage reviser the chapter's facts and, for the last closed chapter, the reader state. Rewrites whose named paragraphs were all kept become outputs of the revision task: `state.yaml`, `work/<ch>/consequences.json`, `reader-state.md` and the chapter's synthetic. The tail refresh moved from the line read into `revise_passages`. `_retired_names` reads the renaming pairs of the recorded corrections against the canon. `_chapter_corrections` hands them to every prose role. `_retire_names_in_draft` replaces them in the writer's and the pivotal variants' answers and in the final text at close. `_sweep_retired_names` rewrites the facts, the tail and `reader-state.md` before a draft and names any closed chapter that still uses a retired name. Suite 1760: OK.

@@ -7874,14 +7874,224 @@ CORRECTIONS_CHECK = (
 
 
 def _chapter_corrections(root: Path, book_id: str, chapter_id: str, stand: str) -> dict[str, object]:
-    """The author's corrections naming a chapter, for a prose role's capsule, or {} (M150)."""
+    """The author's corrections naming a chapter, for a prose role's capsule, or {} (M150).
+
+    The names the author retired come with them whatever chapter they were given on
+    (M157): a rename is a fact about the book, and the chapter after it is the one
+    that drafts the old name again.
+    """
     rows = _author_corrections(root, book_id, [chapter_id])
-    if not rows:
-        return {}
-    return {
-        "author_corrections": [{"id": str(row.get("id") or ""), "issue": str(row["issue"]).strip()} for row in rows],
-        "corrections_stand": stand,
-    }
+    found: dict[str, object] = {}
+    if rows:
+        found = {
+            "author_corrections": [{"id": str(row.get("id") or ""), "issue": str(row["issue"]).strip()} for row in rows],
+            "corrections_stand": stand,
+        }
+    retired = _retired_names(root, book_id)
+    if retired:
+        found["retired_names"] = retired
+        found["retired_names_stand"] = RETIRED_NAMES_STAND
+    return found
+
+
+RETIRED_NAMES_STAND = (
+    "retired_names are names the author replaced in a correction. Never write one, in narration or dialogue: "
+    "write the name that replaced it, `now`"
+)
+# A correction that renames quotes the old words and the new: 'Ada Marsh' to 'Ada Rowe'.
+_RENAME_PAIR = re.compile(
+    "[\u2018'\"\u201c]([^\u2018\u2019'\"\u201c\u201d]{1,80})[\u2019'\"\u201d]\\s*"
+    "(?:to|with|into|becomes|is now|\u2192|->)\\s*"
+    "[\u2018'\"\u201c]([^\u2018\u2019'\"\u201c\u201d]{1,80})[\u2019'\"\u201d]"
+)
+_NAME_WORD = re.compile(r"[^\W\d_][\w'\u2019-]*")
+
+
+def _name_phrase(text: str) -> list[str] | None:
+    """The words of a proper name of one to four words, each capitalised, or None."""
+    words = [word.strip(".,;:!?") for word in text.split()]
+    if not 1 <= len(words) <= 4:
+        return None
+    if not all(_NAME_WORD.fullmatch(word) and word[0].isupper() for word in words):
+        return None
+    return words
+
+
+def _has_word(word: str, text: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text) is not None
+
+
+def _canon_text(root: Path) -> str:
+    """Every canon block and the universe design, as one text to look names up in."""
+    parts = [path.read_text(encoding="utf-8") for path in sorted((root / "universe" / "canon").glob("**/*.md"))]
+    design = root / "universe" / "design.json"
+    if design.is_file():
+        parts.append(design.read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
+
+def _retired_names(root: Path, book_id: str) -> list[dict[str, str]]:
+    """The words the author's corrections renamed and the canon no longer carries (M157).
+
+    A correction that renames ("change 'Ada Marsh' to 'Ada Rowe'") retires each word
+    of the old name it changes, when the name it ends at is in the canon and the old
+    word is nowhere in it. A word the canon still uses is a name something else
+    carries, and a correction of common words ('ravioli' to 'pansoti' here) is about
+    its own chapter: neither is retired. A name renamed twice ends at the last one.
+    """
+    corrections = _author_corrections(root, book_id)
+    if not corrections:
+        return []
+    renamed: dict[str, tuple[str, str]] = {}
+    for row in corrections:
+        for match in _RENAME_PAIR.finditer(str(row.get("issue") or "")):
+            old, new = _name_phrase(match.group(1)), _name_phrase(match.group(2))
+            if not old or not new or len(old) != len(new):
+                continue
+            for before, after in zip(old, new):
+                if before != after and len(before) >= 3:
+                    renamed.pop(before, None)
+                    renamed[before] = (after, str(row.get("id") or ""))
+    if not renamed:
+        return []
+    canon = _canon_text(root)
+    retired: list[dict[str, str]] = []
+    for old, (now, correction) in renamed.items():
+        if _has_word(old, canon):
+            continue
+        seen = {old}
+        while now in renamed and now not in seen and not _has_word(now, canon):
+            seen.add(now)
+            now = renamed[now][0]
+        if _has_word(now, canon):
+            retired.append({"name": old, "now": now, "correction": correction})
+    return sorted(retired, key=lambda row: (row["correction"], row["name"]))
+
+
+def _without_retired(text: str, retired: list[dict[str, str]]) -> tuple[str, dict[str, int]]:
+    """The text with each retired name replaced by the one that replaced it, and the count of each."""
+    counts: dict[str, int] = {}
+    for row in retired:
+        text, found = re.subn(rf"(?<!\w){re.escape(row['name'])}(?!\w)", row["now"], text)
+        if found:
+            counts[row["name"]] = counts.get(row["name"], 0) + found
+    return text, counts
+
+
+def _retire_names_in_draft(
+    root: Path, book_id: str, chapter_id: str, value: dict[str, object], stage: str,
+) -> dict[str, object]:
+    """A writer's or reviser's answer with the names the author retired replaced (M157).
+
+    The prose, the beat map's evidence, the facts and the reader state change
+    together, so what the chapter records about itself still matches what it says.
+    Each replacement is printed and kept in `reviews/<ch>/retired-names.json`.
+    """
+    retired = _retired_names(root, book_id)
+    if not retired:
+        return value
+    totals: dict[str, int] = {}
+
+    def fixed(text: object) -> object:
+        if not isinstance(text, str):
+            return text
+        new, counts = _without_retired(text, retired)
+        for name, count in counts.items():
+            totals[name] = totals.get(name, 0) + count
+        return new
+
+    value = dict(value)
+    value["prose_markdown"] = fixed(value.get("prose_markdown"))
+    if "reader_state" in value:
+        value["reader_state"] = fixed(value["reader_state"])
+    for key, field in (("beat_map", "evidence"), ("consequences", "fact")):
+        if isinstance(value.get(key), list):
+            value[key] = [
+                {**row, field: fixed(row.get(field))} if isinstance(row, dict) and field in row else row
+                for row in value[key]
+            ]
+    if not totals:
+        return value
+    names = [
+        {"name": row["name"], "now": row["now"], "count": totals[row["name"]]}
+        for row in retired if row["name"] in totals
+    ]
+    for row in retired:
+        if row["name"] in totals:
+            print(
+                f"[{stage}] {chapter_id}: wrote {row['name']} {totals[row['name']]} time(s), a name the author "
+                f"retired in {row['correction']}; it now reads {row['now']}",
+                file=sys.stderr,
+            )
+    record_path = root / "books" / book_id / "reviews" / chapter_id / "retired-names.json"
+    record = _read_json(record_path) if record_path.is_file() else {"schema": 1, "chapter": chapter_id, "replaced": []}
+    record["replaced"].append({"stage": stage, "names": names})
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(record_path, record)
+    return value
+
+
+def _sweep_retired_names(root: Path, book_id: str) -> dict[str, object]:
+    """Replace the retired names in what the writer reads, and name the chapters that still carry one (M157).
+
+    The facts each chapter closed with, the tail the next chapter is drafted from and
+    the reader's state were written before the correction, and the writer reads them
+    as the story so far. A closed chapter is the author's text and is not rewritten
+    here: it is named, with the command that corrects it.
+    """
+    report: dict[str, object] = {"facts": 0, "chapters": {}}
+    retired = _retired_names(root, book_id)
+    if not retired:
+        return report
+    book = root / "books" / book_id
+    state_path = book / "state.yaml"
+    state = _read_json(state_path) if state_path.is_file() else {}
+    changed = False
+    for row in state.get("consequences") or []:
+        if isinstance(row, dict) and isinstance(row.get("fact"), str):
+            fact, counts = _without_retired(row["fact"], retired)
+            if counts:
+                row["fact"] = fact
+                report["facts"] = int(report["facts"]) + 1
+                changed = True
+    if isinstance(state.get("previous_chapter_tail"), str):
+        tail, counts = _without_retired(state["previous_chapter_tail"], retired)
+        if counts:
+            state["previous_chapter_tail"] = tail
+            changed = True
+    if changed:
+        _write_json(state_path, state)
+    reader_path = book / "reader-state.md"
+    if reader_path.is_file():
+        reader, counts = _without_retired(reader_path.read_text(encoding="utf-8"), retired)
+        if counts:
+            _write_bytes_atomic(reader_path, reader.encode("utf-8"))
+            changed = True
+    if changed:
+        print(
+            f"[retired names] {book_id}: {report['facts']} recorded fact(s) and the state the next chapter is drafted "
+            f"from now read {', '.join(sorted({row['now'] for row in retired}))}",
+            file=sys.stderr,
+        )
+    chapters: dict[str, list[str]] = {}
+    for chapter in state.get("closed_chapters") or []:
+        path = book / "manuscript" / "chapters" / f"{chapter}.md"
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        names = [row for row in retired if _has_word(row["name"], text)]
+        if not names:
+            continue
+        chapters[str(chapter)] = [row["name"] for row in names]
+        changes = " ".join(f"Change '{row['name']}' to '{row['now']}'." for row in names)
+        print(
+            f"[retired names] {chapter} still names {', '.join(row['name'] for row in names)}, retired in "
+            f"{', '.join(sorted({row['correction'] for row in names}))}: `revise --book {book_id} --chapter {chapter} "
+            f"--note \"{changes}\" --correction` corrects it",
+            file=sys.stderr,
+        )
+    report["chapters"] = chapters
+    return report
 
 
 def _record_author_corrections(root: Path, book_id: str, findings: list[dict[str, object]], source: str) -> int:
@@ -11515,6 +11725,7 @@ def draft_chapter(
     contract = _read_json(contract_path)
     _ensure_draft_task(root, book_id, chapter_id)
     runner = provider or run_opencode_role
+    _sweep_retired_names(root, book_id)
     last_error = ""
     for call_number in (1, 2):
         capsule = {**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)}
@@ -11538,6 +11749,7 @@ def draft_chapter(
             result = runner("writer", envelope, attempt_dir)
             mark_provider_accepted(root, claim["attempt"], str(result["session_id"]))
             parsed = validate_writer_output(contract, str(result["text"]))
+            parsed = _retire_names_in_draft(root, book_id, chapter_id, parsed, "writer")
         except ProviderOutcomeUnknown as exc:
             _hold_unknown_outcome(root, claim["attempt"], exc)
             raise
@@ -13347,9 +13559,12 @@ def _call_parallel_reviews(
             capsule["has_full_canon"] = False
             # The author's word on this chapter is part of what the prose answers to (M150).
             corrections = _chapter_corrections(root, book_id, chapter_id, CORRECTIONS_CHECK)
-            if corrections:
+            if corrections.get("author_corrections"):
                 capsule["author_corrections"] = corrections["author_corrections"]
                 capsule["corrections_check"] = corrections["corrections_stand"]
+            if corrections.get("retired_names"):
+                capsule["retired_names"] = corrections["retired_names"]
+                capsule["retired_names_stand"] = corrections["retired_names_stand"]
         envelope = build_envelope(
             root,
             role=role,
@@ -15140,15 +15355,7 @@ def _revise_sequence_notes(
     except BookForgeError as failed:
         print(f"[reviser] {chapter_id}: the line read's notes were not revised: {str(failed)[:160]}", file=sys.stderr)
         return {"state": "failed", "why": str(failed)[:300], **aside}
-    report = {**report, **aside}
-    state_path = root / "books" / book_id / "state.yaml"
-    state = _read_json(state_path)
-    closed = [str(item) for item in state.get("closed_chapters", [])]
-    if report["changed"] and closed and closed[-1] == chapter_id:
-        manuscript = root / "books" / book_id / "manuscript" / "chapters" / f"{chapter_id}.md"
-        state["previous_chapter_tail"] = manuscript.read_text(encoding="utf-8").rstrip()[-2000:]
-        _write_json(state_path, state)
-    return report
+    return {**report, **aside}
 
 
 def _sequence_settled(findings: list[dict[str, object]], dispositions: object) -> list[dict[str, object]]:
@@ -15399,6 +15606,14 @@ def review_and_close_chapter(
         gate_contract=contract, settled=_sequence_settled(findings, value.get("dispositions")),
     )
     validated["prose_markdown"] = checked_prose
+    # The last text before the chapter closes: a name the author retired does not
+    # reach the manuscript, the facts or the tail the next chapter is drafted from (M157).
+    final = _retire_names_in_draft(root, book_id, chapter_id, {
+        "prose_markdown": validated["prose_markdown"], "consequences": value["consequences"],
+        "reader_state": value["reader_state"],
+    }, "reviser")
+    validated["prose_markdown"] = final["prose_markdown"]
+    value["consequences"], value["reader_state"] = final["consequences"], final["reader_state"]
     state_path = root / "books" / book_id / "state.yaml"
     state = _read_json(state_path)
     if chapter_id in state.get("closed_chapters", []):
@@ -15539,6 +15754,7 @@ def _draft_pivot_variants(root, book_id, chapter_id, contract, pending, runner) 
     are touched only on this thread: only the provider calls run in parallel.
     Returns the variants kept and the number of calls made.
     """
+    _sweep_retired_names(root, book_id)
     state = _read_json(root / "books" / book_id / "state.yaml")
     corrections = _chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)
     kept: dict[str, dict[str, object]] = {}
@@ -15575,6 +15791,7 @@ def _draft_pivot_variants(root, book_id, chapter_id, contract, pending, runner) 
                 result = futures[label].result()
                 mark_provider_accepted(root, claim["attempt"], str(result["session_id"]))
                 value = validate_writer_output(contract, str(result["text"]))
+                value = _retire_names_in_draft(root, book_id, chapter_id, value, "writer")
             except ProviderOutcomeUnknown as exc:
                 _hold_unknown_outcome(root, claim["attempt"], exc)
                 unknown = unknown or exc
@@ -21070,6 +21287,22 @@ def revise_passages(
             file=sys.stderr,
         )
     keep = _kept_sentences(root, book_id, chapter_id, before_text)
+    # What the chapter recorded for the chapters after it (M157). A note that changes
+    # a fact the prose carried leaves the recorded fact saying the old thing, and the
+    # writer of the next chapter reads the recorded fact.
+    state_path = root / "books" / book_id / "state.yaml"
+    state = _read_json(state_path) if state_path.is_file() else {}
+    closed = [str(item) for item in state.get("closed_chapters", [])]
+    last = bool(closed) and closed[-1] == chapter_id
+    fact_rows = [
+        index for index, row in enumerate(state.get("consequences") or [])
+        if isinstance(row, dict) and str(row.get("chapter")) == chapter_id and isinstance(row.get("fact"), str)
+    ]
+    facts = [{"n": number, "fact": state["consequences"][index]["fact"]} for number, index in enumerate(fact_rows, 1)]
+    reader_path = root / "books" / book_id / "reader-state.md"
+    reader_state = ""
+    if last and reader_path.is_file():
+        reader_state = re.sub(r"^# Reader State\s*", "", reader_path.read_text(encoding="utf-8")).strip()
     order = int(contract.get("order", 0))
     task_id = f"REVISE-PASSAGE-{book_id}-{chapter_id}"
     _ensure_open_task(root, task_id, "reviser", priority=70, chapter_order=order)
@@ -21081,13 +21314,16 @@ def revise_passages(
             "book": book_id, "chapter": chapter_id, "contract": contract,
             "paragraphs": _numbered(parts), "notes": rows, "allowed": allowed,
             **({"keep": keep} if keep else {}),
+            **({"facts": facts} if facts else {}),
+            **({"reader_state": reader_state} if reader_state else {}),
         },
         imports=[],
         state={},
         tools=[],
         max_output_tokens=min(
             ROLE_BUDGETS["reviser"][1],
-            800 + PASSAGE_TOKENS_PER_PARAGRAPH * min(len(allowed), PASSAGE_MAX_PARAGRAPHS),
+            800 + PASSAGE_TOKENS_PER_PARAGRAPH * min(len(allowed), PASSAGE_MAX_PARAGRAPHS)
+            + 80 * len(facts) + (300 if reader_state else 0),
         ),
     )
     claim = claim_task(root, task_id, request_hash=str(envelope["hash"]))
@@ -21124,6 +21360,10 @@ def revise_passages(
     new_parts = list(parts)
     for change in kept:
         new_parts[int(change["n"]) - 1] = _replace_paragraph(parts[int(change["n"]) - 1], str(change["after"]))
+    refreshed = _refreshed_records(
+        root, book_id, chapter_id, answer, {int(change["n"]) for change in kept}, fact_rows, reader_state,
+        "\n\n".join(new_parts) if kept and last else None,
+    )
     record_rel = f"books/{book_id}/reviews/{chapter_id}/passages.json"
     record = _read_json(root / record_rel) if (root / record_rel).is_file() else {"schema": 1, "chapter": chapter_id, "revisions": []}
     dispositions = [row for row in answer.get("dispositions") or [] if isinstance(row, dict)]
@@ -21158,7 +21398,10 @@ def revise_passages(
             print(f"[reviser] {chapter_id}: note {row['id']} not applied: {why[:300]}", file=sys.stderr)
     receipt = _complete_model_task(
         root, task_id, claim,
-        {source_rel: "\n\n".join(new_parts), record_rel: _json_bytes(record), feedback_rel: _json_bytes(feedback)},
+        {
+            source_rel: "\n\n".join(new_parts), record_rel: _json_bytes(record), feedback_rel: _json_bytes(feedback),
+            **refreshed["outputs"],
+        },
         result, envelope,
     )
     locales: list[dict[str, object]] = []
@@ -21195,7 +21438,86 @@ def revise_passages(
         "locales": locales,
         "receipt": receipt["attempt"],
         **({"corrections": corrections} if corrections else {}),
+        **({"facts": refreshed["facts"]} if refreshed["facts"] else {}),
+        **({"reader_state": "refreshed"} if refreshed["reader_state"] else {}),
     }
+
+
+def _named_paragraphs(row: dict[str, object]) -> set[int]:
+    return {
+        int(value) for value in row.get("paragraphs") or []
+        if isinstance(value, int) and not isinstance(value, bool) or str(value).isdigit()
+    }
+
+
+def _refreshed_records(
+    root: Path, book_id: str, chapter_id: str, answer: dict[str, object], kept: set[int],
+    fact_rows: list[int], reader_state: str, tail_source: str | None,
+) -> dict[str, object]:
+    """The records a passage revision makes untrue, rewritten, as outputs of its task (M157).
+
+    A fact or reader state the reviser rewrote is taken when every paragraph it names
+    was kept: one tied to a reverted paragraph would record what the prose no longer
+    says. The fact changes in `state.yaml`, which the next chapter's writer reads, and
+    in the chapter's `work/<ch>/consequences.json`; the reader state in
+    `reader-state.md` and the chapter's synthetic. A revision of the last closed
+    chapter also refreshes the tail the next chapter is drafted from.
+    """
+    book = root / "books" / book_id
+    state_path = book / "state.yaml"
+    state = _read_json(state_path) if state_path.is_file() else {}
+    outputs: dict[str, str | bytes] = {}
+    taken: dict[int, str] = {}
+    for row in answer.get("facts") or []:
+        if not isinstance(row, dict):
+            continue
+        number = int(row["n"]) if str(row.get("n")).isdigit() else 0
+        text = str(row.get("fact") or "").strip()
+        named = _named_paragraphs(row)
+        if not (1 <= number <= len(fact_rows) and text):
+            continue
+        if not named or not named <= kept:
+            print(
+                f"[reviser] {chapter_id}: the rewrite of fact {number} is dropped: "
+                + ("it names no paragraph" if not named else f"paragraph(s) {sorted(named - kept)} were not kept"),
+                file=sys.stderr,
+            )
+            continue
+        taken[number] = text
+    rewritten: dict[str, str] = {}
+    for number, text in taken.items():
+        row = state["consequences"][fact_rows[number - 1]]
+        rewritten[str(row["fact"])] = text
+        row["fact"] = text
+    if tail_source is not None:
+        state["previous_chapter_tail"] = tail_source.rstrip()[-2000:]
+    if taken or tail_source is not None:
+        outputs[f"books/{book_id}/state.yaml"] = _json_bytes(state)
+    work_rel = f"books/{book_id}/work/{chapter_id}/consequences.json"
+    if rewritten and (root / work_rel).is_file():
+        work = _read_json(root / work_rel)
+        rows = work.get("consequences") if isinstance(work, dict) else None
+        if isinstance(rows, list):
+            work["consequences"] = [
+                {**row, "fact": rewritten[row["fact"]]} if isinstance(row, dict) and row.get("fact") in rewritten else row
+                for row in rows
+            ]
+            outputs[work_rel] = _json_bytes(work)
+    refreshed_reader = False
+    offered = answer.get("reader_state")
+    if reader_state and isinstance(offered, dict):
+        text = str(offered.get("text") or "").strip()
+        named = _named_paragraphs(offered)
+        if text and named and named <= kept:
+            refreshed_reader = True
+            outputs[f"books/{book_id}/reader-state.md"] = f"# Reader State\n\n{text}\n"
+            synthetic = f"# Synthetic Previous — {chapter_id}\n\n{text}\n"
+            for rel in (f"books/{book_id}/coldread-state/{chapter_id}.md", f"books/{book_id}/reviews/{chapter_id}/previous-synthetic.md"):
+                if (root / rel).is_file():
+                    outputs[rel] = synthetic
+        elif text:
+            print(f"[reviser] {chapter_id}: the rewrite of the reader state is dropped: its paragraphs were not all kept", file=sys.stderr)
+    return {"outputs": outputs, "facts": sorted(taken), "reader_state": refreshed_reader}
 
 
 def humanize_chapter(project: Path | str, book_id: str, chapter_id: str, provider=None) -> dict[str, object]:
