@@ -13435,11 +13435,40 @@ def _call_parallel_reviews(
             ): (key, role, task_id, envelope, claim)
             for key, role, task_id, envelope, claim, attempt_dir in jobs
         }
+        unreadable: list[tuple[tuple[object, ...], MalformedAnswer]] = []
         for future in as_completed(futures):
             try:
                 settle(*futures[future], future.result())
+            except MalformedAnswer as malformed:
+                unreadable.append((futures[future], malformed))
             except BookForgeError as unusable:
                 failures.append(unusable)
+    # An answer that is not contract JSON is variance, and the run stopped for it
+    # while every other role asks again (M156): each is asked again on a fresh claim.
+    for (key, role, task_id, envelope, claim), malformed in unreadable:
+        for ask_number in range(2, MALFORMED_ANSWER_ASKS + 1):
+            _set_attempt_failure(root, claim["attempt"], block=False, reason=str(malformed)[:200])
+            unsettled.pop(task_id, None)
+            print(
+                f"[{role}] {task_id}: the answer was not contract JSON ({malformed}); asking again {ask_number}/{MALFORMED_ANSWER_ASKS}",
+                file=sys.stderr,
+            )
+            claim = claim_task(root, task_id, request_hash=str(envelope["hash"]))
+            unsettled[task_id] = claim
+            attempt_dir = Path(claim["capsule"]).parent
+            _write_bytes_atomic(attempt_dir / "envelope.json", envelope["bytes"])
+            try:
+                settle(key, role, task_id, envelope, claim, _ask_past_empty(
+                    runner, role, envelope, attempt_dir, *_role_ladder(root, role), fallback=_role_fallback(root, role),
+                ))
+                break
+            except MalformedAnswer as again:
+                malformed = again
+            except BookForgeError as unusable:
+                failures.append(unusable)
+                break
+        else:
+            failures.append(malformed)
     if failures:
         # Nothing here may raise on the way out: the caller must see the failure
         # that actually happened, not one invented by the cleanup.
@@ -16706,6 +16735,11 @@ def _is_silence(exc: BaseException) -> bool:
     return "produced no result" in text or "no observable text" in text
 
 
+# An answer cut at its ceiling whose reasoning was more than this many times its
+# output spent the ceiling on thinking (M156).
+CUT_AT_CEILING_RATIO = 20
+
+
 def _refuse_empty_answer(role: str, subject: str, result: dict[str, object]) -> None:
     """Raise when a paid-for call came back with nothing written in it.
 
@@ -16713,12 +16747,30 @@ def _refuse_empty_answer(role: str, subject: str, result: dict[str, object]) -> 
     that is empty while reasoning tokens were spent is a model that thought until
     it had no room left to speak, and asking it again spends the same amount to be
     told the same nothing.
+
+    So is the opening of an answer cut at the ceiling after the reasoning took it
+    (M156): a cold reader wrote 131 characters of JSON after 34,621 reasoning
+    tokens, the empty check let it through, and the parse stopped the run. An
+    answer that wrote most of its budget before the cut is not this: the caller
+    asks for less. A design chunk cut after 3,000 output tokens and 29,000 of
+    reasoning is that answer, so the line is twenty times its output.
     """
-    if str(result.get("text") or "").strip():
-        return
+    text = str(result.get("text") or "").strip()
     tokens = result.get("tokens") if isinstance(result.get("tokens"), dict) else {}
     reasoning = int(tokens.get("reasoning") or 0)
     output = int(tokens.get("output") or 0)
+    if text:
+        if result.get("finish") != "length" or not reasoning or output * CUT_AT_CEILING_RATIO >= reasoning:
+            return
+        try:
+            _parse_contract_json(text)
+            return
+        except MalformedAnswer:
+            pass
+        raise ReasoningCeilingSpent(
+            f"{role} answered {subject} with {len(text)} characters of an answer cut at its ceiling, after spending "
+            f"{reasoning} tokens on reasoning and {output} on output: the ceiling went on thinking"
+        )
     if not reasoning:
         return
     raise ReasoningCeilingSpent(

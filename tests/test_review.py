@@ -1119,9 +1119,10 @@ class AKilledReviewBatchKeepsWhatWasPaidForTests(SettlementHelpers, ReviewTests)
         test.assertEqual(test.task_state(f"REVIEW-COLD-{self.book}-CH-0001"), "succeeded")
 
     def test_one_unusable_review_does_not_discard_the_others(self):
+        # Unreadable on every ask: one unreadable answer is asked again in the pass (M156).
         provider = ScriptedProvider({
             "cold-reader": [cold_answer()],
-            "technical-editor": [Raw("I could not settle on an answer.")],
+            "technical-editor": [Raw("I could not settle on an answer.")] * self.bf.MALFORMED_ANSWER_ASKS,
         })
         with self.assertRaises(self.bf.BookForgeError):
             self.bf.review_and_close_chapter(self.project, self.book, "CH-0001", provider=provider)

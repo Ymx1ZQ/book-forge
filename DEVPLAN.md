@@ -7324,13 +7324,15 @@ Seen 2026-12-18. `design book --findings` with eighteen findings from the author
 
 Result: a book repair batch gets three answers, whatever each one is refused for, and each new ask quotes the latest problems and the ones fixed before. A batch still refused or unanswered is halved. A single chapter still refused keeps its contract, while the round writes the chapters the other calls rewrote, and its findings go into the next round. The run ends when a round rewrote nothing or a finding is still unrepaired after the last round. Each answer keeps its raw text. In the project where this was seen, the round would have kept the chapter already rewritten, halved the refused batch and asked the other batch. Re-running the same `--findings` file records no correction twice. Suite 1738: OK.
 
-### M156 — An answer cut at its ceiling after spending it on reasoning is re-asked like an empty one, and an unreadable review is asked again in the run 🔄
+### M156 — An answer cut at its ceiling after spending it on reasoning is re-asked like an empty one, and an unreadable review is asked again in the run ✅
 
 Seen 2026-12-18, twice in forty minutes, on `run --next`. A cold reader and a technical editor came back with `finish: length` after 34,621 and 66,941 reasoning tokens. Their text held 0 and 59 output tokens: the opening of a JSON object, cut inside a string. The empty-answer check passes any text that is not empty, so neither answer was re-asked one rung lower as an empty one is. The parse failed, and the review pass, which has no re-ask for an unreadable answer, stopped the run. A resume asked the failed review again and the chapter closed.
 
-- [~] An answer cut at its ceiling (`finish: length`) whose text is not a whole JSON object, and whose reasoning was more than four times its output, is a spent ceiling. It is re-asked one rung lower and then on the fallback model, as an empty answer is. An answer that wrote most of its budget and was cut keeps its own remedy (a smaller design chunk).
-- [ ] A chapter review whose answer is not contract JSON is asked again on a fresh claim, up to `MALFORMED_ANSWER_ASKS`, as the reviser's, the verifier's and the sequence checker's are. The run does not stop for it.
-- [ ] Tests; docs.
+- [x] An answer cut at its ceiling (`finish: length`) whose text is not a whole JSON object, and whose reasoning was more than twenty times its output, is a spent ceiling. It is re-asked one rung lower and then on the fallback model, as an empty answer is. An answer that wrote most of its budget and was cut keeps its own remedy (a smaller design chunk).
+- [x] A chapter review whose answer is not contract JSON is asked again on a fresh claim, up to `MALFORMED_ANSWER_ASKS`, as the reviser's, the verifier's and the sequence checker's are. The run does not stop for it.
+- [x] Tests; docs.
+
+Result: a fragment cut at the ceiling after reasoning more than twenty times its output raises `ReasoningCeilingSpent` in `_refuse_empty_answer`, so `_ask_past_empty` asks it one rung lower and then on the fallback model; a design chunk that wrote its output budget keeps the halving remedy. `_call_parallel_reviews` asks a review that is not contract JSON again on a fresh claim, up to `MALFORMED_ANSWER_ASKS`. Suite 1745: OK.
 
 ### M157 — A revision keeps the chapter's recorded facts true, and a name the author retired does not reach a later draft
 

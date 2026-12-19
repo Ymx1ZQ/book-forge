@@ -112,7 +112,10 @@ chapter is promoted.
 
 A review, a design call, a canon audit or the pivotal judge that spends its whole
 output ceiling on reasoning and writes nothing is asked again one effort step lower, then once on
-the role's fallback model:
+the role's fallback model. So is one cut at the ceiling after a few characters of JSON, when its
+reasoning was more than twenty times its output. A chapter review whose answer is not contract JSON
+is asked again in the same pass on a fresh claim, and the run stops only if that answer cannot be
+read either. The fallback model is
 Gemini 3.8 Flash at `high` unless the role already runs on it. A project names
 another fallback, or turns it off, in `book-forge.yaml`:
 
