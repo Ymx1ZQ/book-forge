@@ -7331,3 +7331,15 @@ Seen 2026-12-18, twice in forty minutes, on `run --next`. A cold reader and a te
 - [~] An answer cut at its ceiling (`finish: length`) whose text is not a whole JSON object, and whose reasoning was more than four times its output, is a spent ceiling. It is re-asked one rung lower and then on the fallback model, as an empty answer is. An answer that wrote most of its budget and was cut keeps its own remedy (a smaller design chunk).
 - [ ] A chapter review whose answer is not contract JSON is asked again on a fresh claim, up to `MALFORMED_ANSWER_ASKS`, as the reviser's, the verifier's and the sequence checker's are. The run does not stop for it.
 - [ ] Tests; docs.
+
+### M157 — A revision keeps the chapter's recorded facts true, and a name the author retired does not reach a later draft
+
+Seen 2026-12-18 on a book of ten chapters. The author renamed a character with `revise --correction` on two chapters. The prose changed, and the canon already carried the new name. The facts those chapters closed with in `state.yaml` still named the old one, five of them, and the writer reads every fact when it drafts. The next two chapters were drafted with the retired name. The corrections name only the chapter they were given on, so no check of a later chapter read them.
+
+- [ ] The passage reviser is given the chapter's recorded facts and its reader state. It returns a rewrite of each one its change makes untrue, naming the paragraphs that made it untrue. A rewrite whose paragraphs all stand replaces the fact in `state.yaml` and in `work/<CH>/consequences.json`, and replaces the reader state the next cold reader reads. A rewrite tied to a reverted paragraph is dropped. Every `revise` of the last closed chapter refreshes the tail the next chapter is drafted from; until now only the line read did.
+- [ ] A recorded correction that renames retires the old word when two conditions hold: the new name is in the canon, and the old word is nowhere in it. A renaming correction reads `'A B' to 'A C'` in quotes.
+  - Every prose role is told the retired names.
+  - A draft that writes one has it replaced with the author's name before the reviews read it. The chapter's final text gets the same replacement before it closes. Each replacement is printed and recorded.
+  - The book's facts and tail are swept the same way before a chapter is drafted.
+  - A closed chapter that still carries a retired name is named, with the `revise` command that fixes it.
+- [ ] Tests; docs.
