@@ -7347,3 +7347,17 @@ Seen 2026-12-18 on a book of ten chapters. The author renamed a character with `
 - [x] Tests; docs.
 
 Result: `revise_passages` gives the passage reviser the chapter's facts and, for the last closed chapter, the reader state. Rewrites whose named paragraphs were all kept become outputs of the revision task: `state.yaml`, `work/<ch>/consequences.json`, `reader-state.md` and the chapter's synthetic. The tail refresh moved from the line read into `revise_passages`. `_retired_names` reads the renaming pairs of the recorded corrections against the canon. `_chapter_corrections` hands them to every prose role. `_retire_names_in_draft` replaces them in the writer's and the pivotal variants' answers and in the final text at close. `_sweep_retired_names` rewrites the facts, the tail and `reader-state.md` before a draft and names any closed chapter that still uses a retired name. Suite 1760: OK.
+
+### M158 — A design repair never drafts a closed chapter again, and a finding on the book's premise is repaired in the premise 🔄
+
+Seen 2026-12-19 on a book of ten closed chapters, after the author changed one date in the book brief. The design audit raised three blocking findings, each naming a closed chapter in `repair_scope`:
+- the contract's third plant of the first chapter, against an author correction;
+- the book's premise, which still had the old date, named against the fourth chapter;
+- the contract summary of the ninth chapter, against a brief beat.
+
+A finding that names only closed chapters reopened the latest of them: `_repair_targets` returned it, and `_repair_blocked_design` called `reset_book(scope="prose")`. Three closed chapters lost their prose and translations and were drafted again from scratch. Two of them carried author corrections, and the author had kept them as written. The premise kept the old date, because no repair rewrites a book's own fields: a finding that names the book halts the run.
+
+- [~] Test first: a blocking finding whose `repair_scope` names only closed chapters of the book, and no row a repair rewrites, reopens nothing. No prose, translation, state or contract changes. The finding is a warning with `needs_revise` naming the chapters. It is written to `books/<B>/needs-revise.json` and printed with the `revise` command that would change that chapter. It holds no chapter from drafting and does not end the run. This holds for a fresh audit, a stored verdict and a review file.
+- [~] Test first: a blocking finding that names the book (`BOOK-…`, or `BOOK-…#premise`, `#arc`) is repaired in its round: the designer is asked for those fields alone, given the brief and the corrections, and the design is written with them. A closed chapter named beside the book is not reopened. Every remembered audit pass is forgotten, since each reads the premise.
+- [~] The book audit is told that a contradiction in the book's own fields names the book field in `repair_scope`, never a chapter, and that a closed chapter's contract records prose the author has.
+- [~] Tests; docs.
