@@ -26,7 +26,7 @@ class TranslationPromptRuleTests(unittest.TestCase):
         return (PROMPTS / name).read_text(encoding="utf-8")
 
     def test_translator_carries_the_three_rules(self):
-        text = self.prompt("translator.md")
+        text = self.prompt("system/translator.md")
         for phrase in (
             "never the source's marks",
             "name the subject of any sentence that follows an exchange",
@@ -34,17 +34,19 @@ class TranslationPromptRuleTests(unittest.TestCase):
         ):
             self.assertIn(phrase, text)
 
-    def test_passage_translator_points_at_the_three_rules(self):
-        text = self.prompt("passage-translator.md")
+    def test_passage_translator_runs_under_the_three_rules(self):
+        """It runs on the translator agent, whose system prompt holds them (M159)."""
+        text = self.bf._agent_prompt("translator")
         for phrase in (
             "never the source's marks",
-            "name the subject of a sentence that follows an exchange",
+            "name the subject of any sentence that follows an exchange",
             "not turned into a definite article",
         ):
             self.assertIn(phrase, text)
+            self.assertNotIn(phrase, self.prompt("passage-translator.md"))
 
     def test_locale_reviser_catches_the_two_defects(self):
-        text = self.prompt("locale-reviser.md")
+        text = self.prompt("system/locale-reviser.md")
         for phrase in (
             "a subject the reader cannot attribute",
             "a definite article or a demonstrative on a noun",

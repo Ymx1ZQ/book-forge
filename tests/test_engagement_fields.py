@@ -204,11 +204,11 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn("who wants what", prompt.lower())
 
     def test_the_writer_prompt_defines_the_declared_terms(self):
-        prompt = (self.prompts / "writer.md").read_text(encoding="utf-8")
+        prompt = (self.prompts / "system" / "writer.md").read_text(encoding="utf-8")
         self.assertIn("new_terms", prompt)
 
     def test_the_writer_prompt_puts_the_three_on_the_page(self):
-        prompt = (self.prompts / "writer.md").read_text(encoding="utf-8")
+        prompt = (self.prompts / "system" / "writer.md").read_text(encoding="utf-8")
         self.assertIn("the POV character's want, the obstacle and the turn are on the page, the turn being the last thing that happens", prompt)
 
 

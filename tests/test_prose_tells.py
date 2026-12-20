@@ -99,7 +99,7 @@ class PromptTests(unittest.TestCase):
         self.assertIn("`prose_tells`", (PROMPTS / "style-review.md").read_text(encoding="utf-8"))
 
     def test_the_writer_is_told_about_the_negated_contrast(self):
-        self.assertIn("Say what a thing is without first saying what it is not", (PROMPTS / "writer.md").read_text(encoding="utf-8"))
+        self.assertIn("Say what a thing is without first saying what it is not", (PROMPTS / "system" / "writer.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -322,6 +322,51 @@ CANDIDATE_MODELS: dict[str, tuple[str, str]] = {
     **{role: (model, "translator") for role, model in TRANSLATOR_CANDIDATE_MODELS.items()},
     **{role: (model, "locale-reviser") for role, model in REVISER_CANDIDATE_MODELS.items()},
 }
+# The roles that write or rewrite prose run on a system prompt: the craft rules that
+# hold for every prompt the agent is asked with, read once as the agent's body and
+# no longer repeated in each envelope. One file per family, because no rule is true
+# for all four: the writer's rules would tell a passage reviser to rewrite more than
+# its note asks. A candidate runs on its base role's file.
+SYSTEM_PROMPT_DIR = Path(__file__).resolve().parents[1] / "assets" / "prompts" / "system"
+SYSTEM_PROMPTS = {
+    "writer": "writer.md",
+    "reviser": "reviser.md",
+    "translator": "translator.md",
+    "locale-reviser": "locale-reviser.md",
+}
+
+
+def _agent_base_role(role: str) -> str:
+    return CANDIDATE_MODELS[role][1] if role in CANDIDATE_MODELS else role
+
+
+def _system_prompt(role: str) -> str | None:
+    """The craft rules a role's agent carries, or None for a role that has none."""
+    name = SYSTEM_PROMPTS.get(_agent_base_role(role))
+    if name is None:
+        return None
+    return (SYSTEM_PROMPT_DIR / name).read_text(encoding="utf-8").strip()
+
+
+def _agent_prompt(role: str) -> str:
+    """The body of a worker role's agent file, which opencode sends as its system prompt."""
+    base = _agent_base_role(role)
+    line = (
+        f"You are the Book Forge {base} role. Return only the task's requested output contract. "
+        "You have no tools and must not assume context outside the supplied envelope."
+    )
+    system = _system_prompt(role)
+    return f"{line}\n\n{system}" if system else line
+
+
+def _agent_file_body(path: Path) -> str | None:
+    """What follows an agent file's frontmatter, or None when it cannot be read or has none."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    parts = text.split("\n---\n", 1)
+    return parts[1].strip() if text.startswith("---\n") and len(parts) == 2 else None
 
 
 def _project_config(root: Path) -> dict[str, object]:
@@ -1361,10 +1406,7 @@ def _write_agents(stage: Path, chorus_models: list[str] | None = None, config: d
             instruction = "Load the book-forge skill when requested, then return exactly the requested readiness token."
         else:
             permissions = 'permission:\n  "*": deny\n'
-            instruction = (
-                f"You are the Book Forge {name} role. Return only the task's requested output contract. "
-                "You have no tools and must not assume context outside the supplied envelope."
-            )
+            instruction = _agent_prompt(name)
         body = (
             "---\n"
             f"description: Book Forge {name} role.\n"
@@ -1424,8 +1466,7 @@ def _write_agents(stage: Path, chorus_models: list[str] | None = None, config: d
                     f"mode: {base_mode}\nmodel: {mid}\nvariant: {BAKEOFF_VARIANT}\nsteps: {base_steps}\n"
                     'permission:\n  "*": deny\n'
                     "---\n\n"
-                    f"You are the Book Forge {base} role. Return only the task's requested output contract. "
-                    "You have no tools and must not assume context outside the supplied envelope.\n"
+                    f"{_agent_prompt(base)}\n"
                 ).encode("utf-8"),
             )
     allowed = (
@@ -2177,7 +2218,6 @@ def migrate_project(project: Path | str, mode: str, *, fault_hook=None) -> dict[
 # one held it for two hours. Every opencode subprocess now runs under a clock.
 OPENCODE_CALL_TIMEOUT = 900.0
 OPENCODE_PROBE_TIMEOUT = 120.0
-_OPENCODE_CONFIG_CACHE: dict[str, str] = {}
 
 
 class OpencodeTimeout(BookForgeError):
@@ -2191,53 +2231,153 @@ class OpencodeTimeout(BookForgeError):
         self.stderr = stderr
 
 
-def _opencode_config_source() -> Path | None:
-    """The config file opencode would read on its own."""
-    explicit = os.environ.get("OPENCODE_CONFIG")
-    if explicit:
-        candidate = Path(explicit)
-        return candidate if candidate.is_file() else None
-    directory = os.environ.get("OPENCODE_CONFIG_DIR")
-    base = Path(directory) if directory else Path.home() / ".config" / "opencode"
-    for name in ("opencode.json", "opencode.jsonc", "config.json"):
-        candidate = base / name
-        if candidate.is_file():
-            return candidate
-    return None
+# The files opencode reads as the operator's own config, in the order it merges them.
+OPENCODE_GLOBAL_CONFIG_FILES = ("config.json", "opencode.json", "opencode.jsonc")
+# What a role call does not take from the operator's config: the MCP servers, and the
+# instruction files the operator wrote for their own sessions.
+OPENCODE_DROPPED_KEYS = ("mcp", "instructions")
+OPENCODE_FILE_REFERENCE = re.compile(r"\{file:([^}]+)\}")
+JSONC_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.S)
+JSONC_TRAILING_COMMA = re.compile(r'"(?:\\.|[^"\\])*"|,(?=\s*[}\]])')
 
 
-def _opencode_environment() -> dict[str, str]:
+def _jsonc_loads(text: str) -> object:
+    """Parse JSON that may carry `//` and `/* */` comments and trailing commas, as `.jsonc` may."""
+    keep_strings = lambda match: match.group(0) if match.group(0).startswith('"') else ""
+    return json.loads(JSONC_TRAILING_COMMA.sub(keep_strings, JSONC_COMMENT.sub(keep_strings, text)))
+
+
+def _merge_config(base: dict[str, object], over: dict[str, object]) -> dict[str, object]:
+    merged = dict(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _merge_config(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _absolute_file_references(value: object, directory: Path) -> object:
+    """Anchor relative `{file:...}` references to the directory of the file that holds them.
+
+    opencode resolves one against its config file's own directory, and the derived
+    config lives somewhere else.
+    """
+    if isinstance(value, str):
+        def anchor(match: re.Match) -> str:
+            target = match.group(1)
+            if target.startswith(("/", "~/")):
+                return match.group(0)
+            return "{file:" + str(directory / target) + "}"
+        return OPENCODE_FILE_REFERENCE.sub(anchor, value)
+    if isinstance(value, dict):
+        return {key: _absolute_file_references(item, directory) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_absolute_file_references(item, directory) for item in value]
+    return value
+
+
+def _operator_opencode_config() -> dict[str, object] | None:
+    """The operator's opencode config as opencode would merge it, or None if a file cannot be read."""
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    home = (Path(xdg) if xdg else Path.home() / ".config") / "opencode"
+    sources = [home / name for name in OPENCODE_GLOBAL_CONFIG_FILES]
+    if os.environ.get("OPENCODE_CONFIG"):
+        sources.append(Path(os.environ["OPENCODE_CONFIG"]))
+    if os.environ.get("OPENCODE_CONFIG_DIR"):
+        sources.extend(Path(os.environ["OPENCODE_CONFIG_DIR"]) / name for name in ("opencode.json", "opencode.jsonc"))
+    merged: dict[str, object] = {}
+    for source in sources:
+        if not source.is_file():
+            continue
+        try:
+            value = _jsonc_loads(source.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(value, dict):
+            return None
+        merged = _merge_config(merged, _absolute_file_references(value, source.absolute().parent))
+    inline = os.environ.get("OPENCODE_CONFIG_CONTENT")
+    if inline:
+        try:
+            value = _jsonc_loads(inline)
+        except ValueError:
+            return None
+        if not isinstance(value, dict):
+            return None
+        merged = _merge_config(merged, value)
+    return merged
+
+
+def _derived_config_home(config: dict[str, object]) -> Path:
+    """Write the derived config where opencode looks for a global one, and return that folder.
+
+    The folder is named by the config's hash, under a directory only this user can
+    open, so parallel calls share one file and nobody else can put an `AGENTS.md`
+    beside it.
+    """
+    data = _json_bytes(config)
+    parent = Path(tempfile.gettempdir()) / f"book-forge-opencode-{os.getuid()}"
+    parent.mkdir(mode=0o700, exist_ok=True)
+    status = parent.stat()
+    if status.st_uid != os.getuid() or status.st_mode & 0o077:
+        parent = Path(tempfile.mkdtemp(prefix="book-forge-opencode-"))
+    home = parent / _sha256_bytes(data)[:16]
+    target = home / "opencode" / "opencode.json"
+    if not target.is_file() or target.read_bytes() != data:
+        _write_bytes_atomic(target, data, note=False)
+    return home
+
+
+def _opencode_environment(root: Path | None = None) -> dict[str, str]:
     """The environment every opencode subprocess runs in.
 
-    Two things are taken out. The provider key, so a role cannot reach OpenRouter
-    outside its pin. And the operator's MCP servers: opencode starts every server
-    the config declares and waits for all of them before it opens a session, which
-    `--pure` does not change — that flag disables plugins, not servers. A run stalled
-    for two hours in that wait, on a server installed as `uvx <package>@latest` which
-    resolves the package over the network at every launch. Ten of them started per
-    call, and every book-forge role builds its envelope with no tools and calls none,
-    so they were cost and risk with no use. Everything else the operator wrote — the
-    provider, the model pin, the permissions — is passed through untouched.
+    A role call is the agent prompt, opencode's environment block and the envelope,
+    and nothing of the operator's own setup. Measured on opencode 1.18.32 (M159):
+
+    - opencode always reads the operator's global config folder, and `OPENCODE_CONFIG`
+      only merges on top of it. The global `AGENTS.md` there reached every role's
+      system prompt, and the MCP servers the global config declares were started on
+      every call despite a stripped `OPENCODE_CONFIG`, at about 43s a call against 5s
+      without them. A run once stalled two hours in that wait. So the operator's
+      config is merged as opencode would merge it, without `mcp` and `instructions`,
+      and written into a folder of its own that `XDG_CONFIG_HOME` points at. The
+      provider, the model pin and the permissions pass through; the auth and the
+      sessions live in the data folder, which is untouched.
+    - `~/.claude/CLAUDE.md` is read when no global `AGENTS.md` exists;
+      `OPENCODE_DISABLE_CLAUDE_CODE` turns that off.
+    - An `AGENTS.md`, `CLAUDE.md` or `CONTEXT.md` above the project is read up to the
+      enclosing git repository's root. With `root`, the project's own config and
+      `.opencode` folder are passed explicitly and the upward search is off.
+    - The title agent is disabled. `--title` already spares the call; this keeps a
+      call made without one at a single request.
+
+    The provider key is taken out, so a role cannot reach OpenRouter outside its pin.
+    A config file that cannot be parsed leaves the global folder as it is, with a note.
     """
     environment = dict(os.environ)
     environment.pop("OPENROUTER_API_KEY", None)
-    source = _opencode_config_source()
-    if source is None:
-        return environment
-    cached = _OPENCODE_CONFIG_CACHE.get(str(source))
-    if cached is None or not Path(cached).is_file():
-        try:
-            config = json.loads(source.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return environment
-        if not isinstance(config, dict):
-            return environment
-        config.pop("mcp", None)
-        target = Path(tempfile.gettempdir()) / f"book-forge-opencode-{_sha256_bytes(_json_bytes(config))[:16]}.json"
-        _write_bytes_atomic(target, _json_bytes(config))
-        cached = str(target)
-        _OPENCODE_CONFIG_CACHE[str(source)] = cached
-    environment["OPENCODE_CONFIG"] = cached
+    environment["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"
+    config = _operator_opencode_config()
+    if config is None:
+        print(
+            "[opencode] note: the operator's opencode config could not be parsed; role calls read the "
+            "global config folder as it is, its instruction file and MCP servers included",
+            file=sys.stderr,
+        )
+    else:
+        for key in OPENCODE_DROPPED_KEYS:
+            config.pop(key, None)
+        agents = config.get("agent") if isinstance(config.get("agent"), dict) else {}
+        title = agents.get("title") if isinstance(agents.get("title"), dict) else {}
+        config["agent"] = {**agents, "title": {**title, "disable": True}}
+        environment["XDG_CONFIG_HOME"] = str(_derived_config_home(config))
+        for key in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT"):
+            environment.pop(key, None)
+    if root is not None:
+        environment["OPENCODE_DISABLE_PROJECT_CONFIG"] = "1"
+        environment["OPENCODE_CONFIG"] = str(root / "opencode.json")
+        environment["OPENCODE_CONFIG_DIR"] = str(root / ".opencode")
     return environment
 
 
@@ -2379,10 +2519,10 @@ def _verify_opencode_cli(binary: str) -> None:
 def _agents_behind_the_engine(root: Path) -> list[str]:
     """Roles the engine will dispatch that this project has no agent file for.
 
-    `.opencode/agents/` is written when a project is created and never again, so a
-    role added to the engine afterwards is silently unreachable — and for an
-    advisory role, unreachable is indistinguishable from clean. Naming them is what
-    turns that into something a person can see.
+    `.opencode/agents/` is written when a project is created and rewritten only by
+    `runtime sync`, so a role added to the engine afterwards is unreachable until
+    then — and for an advisory role, unreachable is indistinguishable from clean.
+    Naming them is what turns that into something a person can see.
     """
     directory = root / ".opencode" / "agents"
     return sorted(role for role in ROLE_SPECS if not (directory / f"{role}.md").is_file())
@@ -2404,10 +2544,17 @@ def verify_runtime(project: Path | str) -> dict[str, object]:
     for required in ("--format", "--session", *OPENCODE_RUN_FLAGS):
         if required not in help_text:
             raise BookForgeError(f"OpenCode lacks required run capability: {required}")
-    debug = subprocess.run(
-        [binary, "--pure", "debug", "config"], cwd=root, capture_output=True, text=True, check=True
-    ).stdout
-    resolved = json.loads(debug)
+    # The resolved config holds every agent's prompt, and with the prose roles'
+    # system prompts it passes the 64 KB at which opencode cuts a piped stdout, so it
+    # is read from a file. It runs in the environment a role call runs in.
+    with tempfile.TemporaryDirectory(prefix="book-forge-debug-") as scratch:
+        debug = _run_opencode_process(
+            [binary, "--pure", "debug", "config"], cwd=root, env=_opencode_environment(root),
+            timeout=OPENCODE_PROBE_TIMEOUT, what="config probe", stdout_path=Path(scratch) / "config.json",
+        )
+    if debug.returncode != 0:
+        raise BookForgeError(f"OpenCode could not resolve the project config: {debug.stderr.strip()[-500:]}")
+    resolved = json.loads(debug.stdout)
     if resolved.get("model") != primary:
         raise BookForgeError("Resolved OpenCode model differs from the project pin")
     config = _read_json(root / "book-forge.yaml")
@@ -4678,6 +4825,14 @@ def build_envelope(
         "tools": tools,
         "max_output_tokens": max_output_tokens,
     }
+    # A role that runs on a system prompt is asked a different question when that
+    # prompt changes, so its hash is part of the envelope: the request hash and the
+    # call cache key move with it, and an answer given under the old rules is not
+    # served from cache. The other roles' envelopes, and their cached answers, are
+    # unchanged. The run strips the field from what the model is sent.
+    agent_prompt = _agent_prompt(role) if _system_prompt(role) is not None else None
+    if agent_prompt is not None:
+        payload["agent_prompt_sha256"] = _sha256_bytes(agent_prompt.encode("utf-8"))
     envelope_bytes = (json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n").encode()
     estimate = _estimate_deepseek_tokens(envelope_bytes, include_overhead=True)
     sections: list[tuple[str, object]] = [
@@ -4686,6 +4841,10 @@ def build_envelope(
         ("state", state),
         ("tools", tools),
     ]
+    if agent_prompt is not None:
+        # The rules left the envelope and are still read on every call.
+        estimate += _estimate_deepseek_tokens(agent_prompt.encode("utf-8"))
+        sections.append(("agent_prompt", agent_prompt))
     sections.extend((f"context:{row['id']}", row) for row in context)
     contributors = sorted(
         [
@@ -11543,7 +11702,15 @@ def run_opencode_role(
     root = _project_root_from(attempt_dir)
     binary = _opencode_binary()
     _verify_opencode_cli(binary)
-    environment = _opencode_environment()
+    environment = _opencode_environment(root)
+    agent_file = root / ".opencode" / "agents" / f"{role}.md"
+    if _system_prompt(role) is not None and agent_file.is_file() and _agent_file_body(agent_file) != _agent_prompt(role):
+        # A project made before its role had this system prompt, or under an older
+        # one, would run the role without the rules its envelope no longer carries.
+        # The same regeneration `runtime sync` performs; pins are current here, since
+        # `claim_task` refuses a stale pin before a call is made.
+        print(f"[{role}] the project's agent file carries an older system prompt; regenerating its runtime from config", file=sys.stderr)
+        sync_runtime(root)
     def probe_agent() -> subprocess.CompletedProcess:
         return _run_opencode_process(
             [binary, "--pure", "debug", "agent", role],
@@ -11555,10 +11722,10 @@ def run_opencode_role(
 
     resolved_result = probe_agent()
     if resolved_result.returncode != 0 and not (root / ".opencode" / "agents" / f"{role}.md").is_file():
-        # `.opencode/agents/` is written when a project is created and never again,
-        # so a role added to the engine afterwards reaches an existing universe only
-        # through `runtime sync` — and nothing runs it. The `locale-reader` shipped
-        # with a prompt, a budget and seven tests, and a pilot project's first translation
+        # `.opencode/agents/` is written when a project is created and rewritten only
+        # by `runtime sync`, so a role added to the engine afterwards reaches an
+        # existing universe only through it — and nothing ran it. The `locale-reader`
+        # shipped with a prompt, a budget and seven tests, and a pilot project's first translation
         # after it dispatched a role the project could not resolve. Regenerating from
         # config is the same operation `runtime sync` performs, so the state stays
         # reproducible and nothing here is written by hand. Guarded on the file being
@@ -11607,7 +11774,10 @@ def run_opencode_role(
     # back to those same bytes.
     for stale in attempt_dir.glob("envelope.wire.part*.json"):
         stale.unlink()
-    wire_paths = _wire_attachments(json.loads(envelope["bytes"]), attempt_dir)
+    # The agent prompt's hash keys the envelope; the model already has the prompt itself.
+    wire_payload = json.loads(envelope["bytes"])
+    wire_payload.pop("agent_prompt_sha256", None)
+    wire_paths = _wire_attachments(wire_payload, attempt_dir)
     argv = [
             binary,
             "run",

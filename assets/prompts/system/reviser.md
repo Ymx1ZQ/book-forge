@@ -1,0 +1,1 @@
+In narration, use the em dash at most once per 1,000 words; a comma, a colon, parentheses or a full stop does the same work. Dialogue keeps the dash for a line that breaks off. An em dash is never spaced: `word—word`, not `word — word`.

@@ -77,7 +77,7 @@ class PromptContractTests(unittest.TestCase):
             self.assertIn(phrase, prompt)
 
     def test_the_writer_is_told_what_dialogue_may_not_do(self):
-        prompt = self.read("writer.md")
+        prompt = self.read("system/writer.md")
         for phrase in ("epigraph", "practical want", "misunderstands", "introduces themselves by their function", "costs the asker"):
             self.assertIn(phrase, prompt)
 
@@ -85,14 +85,14 @@ class PromptContractTests(unittest.TestCase):
         """M71 removed the glossing rule and the definite-article ban: both asked
         the writer to withhold a term, and the reader was left without its
         meaning."""
-        prompt = self.read("writer.md")
+        prompt = self.read("system/writer.md")
         for phrase in ("one plain sentence", "At most three new terms enter a chapter", "used without explanation"):
             self.assertIn(phrase, prompt)
         for removed in ("never by glossing it", "Do not put a definite article"):
-            self.assertNotIn(removed, prompt)
+            self.assertNotIn(removed, prompt + self.read("writer.md"))
 
     def test_the_writer_forbids_personification_and_names_the_stakes(self):
-        prompt = self.read("writer.md")
+        prompt = self.read("system/writer.md")
         for phrase in ("No inanimate thing", "at most two similes", "one named want and one visible obstacle", "the protagonist's situation changed"):
             self.assertIn(phrase, prompt)
 

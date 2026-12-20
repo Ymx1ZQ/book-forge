@@ -35,7 +35,7 @@ If you change the model pins or role configuration, regenerate the runtime surfa
 python3 <skill>/scripts/book_forge.py --project <dir> runtime sync
 ```
 
-`runtime sync` rewrites `opencode.json` and `.opencode/agents/` from the pins. It touches neither `book-forge.yaml` nor any control-plane or canonical state.
+`runtime sync` rewrites `opencode.json` and `.opencode/agents/` from the pins and the system prompts in `assets/prompts/system/`. It touches neither `book-forge.yaml` nor any control-plane or canonical state.
 
 ## Main commands
 

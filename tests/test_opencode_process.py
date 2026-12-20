@@ -21,21 +21,33 @@ def load_module():
 
 class DerivedConfigTests(unittest.TestCase):
     """Every call started the operator's ten MCP servers and waited for them; one
-    stalled a run for two hours."""
+    stalled a run for two hours. And the operator's own instruction files reached
+    every role's system prompt (M159)."""
 
     def setUp(self):
         self.bf = load_module()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.config = Path(self.temp.name) / "opencode.json"
+        base = Path(self.temp.name)
+        self.config_home = base / "config"
+        self.operator = self.config_home / "opencode"
+        self.operator.mkdir(parents=True)
+        (self.operator / "AGENTS.md").write_text("OPERATOR-MARKER-GLOBAL-AGENTS\n")
+        self.config = self.operator / "opencode.json"
         self.config.write_text(json.dumps({
             "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-            "provider": {"openrouter": {"options": {}}},
+            "provider": {"openrouter": {"options": {"apiKey": "{file:keys/openrouter}"}}},
             "permission": {"edit": "deny"},
+            "instructions": ["~/notes/house-rules.md"],
+            "agent": {"helper": {"prompt": "{file:~/prompts/helper.md}"}},
             "mcp": {"airtable": {"command": ["npx", "airtable"]}, "linkedin": {"command": ["uvx", "scraper@latest"]}},
         }))
-        self._restore = {key: os.environ.get(key) for key in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENROUTER_API_KEY")}
-        os.environ["OPENCODE_CONFIG"] = str(self.config)
+        keys = ("XDG_CONFIG_HOME", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT",
+                "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENROUTER_API_KEY")
+        self._restore = {key: os.environ.get(key) for key in keys}
+        for key in keys:
+            os.environ.pop(key, None)
+        os.environ["XDG_CONFIG_HOME"] = str(self.config_home)
         os.environ["OPENROUTER_API_KEY"] = "sk-must-not-travel"
         self.addCleanup(self._put_back)
 
@@ -46,37 +58,76 @@ class DerivedConfigTests(unittest.TestCase):
             else:
                 os.environ[key] = value
 
-    def derived(self):
-        environment = self.bf._opencode_environment()
-        return environment, json.loads(Path(environment["OPENCODE_CONFIG"]).read_text())
+    def derived(self, root=None):
+        environment = self.bf._opencode_environment(root)
+        folder = Path(environment["XDG_CONFIG_HOME"]) / "opencode"
+        return environment, json.loads((folder / "opencode.json").read_text())
 
-    def test_the_servers_are_gone(self):
+    def test_the_servers_and_the_instruction_files_are_gone(self):
         _, config = self.derived()
         self.assertNotIn("mcp", config)
+        self.assertNotIn("instructions", config)
 
-    def test_the_model_pin_and_the_permissions_survive(self):
+    def test_the_model_pin_the_provider_and_the_permissions_survive(self):
         _, config = self.derived()
         self.assertEqual(config["model"], "openrouter/deepseek/deepseek-v4.1-flash-1017")
         self.assertEqual(config["permission"], {"edit": "deny"})
         self.assertIn("openrouter", config["provider"])
+        self.assertIn("helper", config["agent"])
 
     def test_the_provider_key_does_not_travel(self):
         environment, _ = self.derived()
         self.assertNotIn("OPENROUTER_API_KEY", environment)
 
-    def test_opencode_is_pointed_at_the_derived_file_not_the_operator_s(self):
+    def test_opencode_reads_the_derived_folder_and_not_the_operator_s(self):
         environment, _ = self.derived()
-        self.assertNotEqual(environment["OPENCODE_CONFIG"], str(self.config))
+        folder = Path(environment["XDG_CONFIG_HOME"]) / "opencode"
+        self.assertNotEqual(folder, self.operator)
+        self.assertFalse((folder / "AGENTS.md").exists())
+        self.assertNotIn("OPENCODE_CONFIG", environment)
+
+    def test_claude_code_instruction_files_are_off(self):
+        environment, _ = self.derived()
+        self.assertEqual(environment["OPENCODE_DISABLE_CLAUDE_CODE"], "1")
+
+    def test_the_title_agent_is_disabled(self):
+        _, config = self.derived()
+        self.assertEqual(config["agent"]["title"], {"disable": True})
+
+    def test_a_relative_file_reference_still_finds_its_file(self):
+        _, config = self.derived()
+        key = config["provider"]["openrouter"]["options"]["apiKey"]
+        self.assertEqual(key, "{file:" + str(self.operator / "keys" / "openrouter") + "}")
+        self.assertEqual(config["agent"]["helper"]["prompt"], "{file:~/prompts/helper.md}")
+
+    def test_the_files_merge_in_opencode_s_order(self):
+        (self.operator / "config.json").write_text(json.dumps({"model": "first", "theme": "kept"}))
+        extra = Path(self.temp.name) / "extra.jsonc"
+        extra.write_text('{\n  // an override, with a comment and trailing commas\n  "permission": {"bash": "ask",},\n}\n')
+        os.environ["OPENCODE_CONFIG"] = str(extra)
+        _, config = self.derived()
+        self.assertEqual(config["model"], "openrouter/deepseek/deepseek-v4.1-flash-1017")
+        self.assertEqual(config["theme"], "kept")
+        self.assertEqual(config["permission"], {"edit": "deny", "bash": "ask"})
 
     def test_a_config_that_cannot_be_read_is_left_alone(self):
         self.config.write_text("{ not json")
         environment = self.bf._opencode_environment()
-        self.assertEqual(environment.get("OPENCODE_CONFIG"), str(self.config))
+        self.assertEqual(environment["XDG_CONFIG_HOME"], str(self.config_home))
+        self.assertEqual(environment["OPENCODE_DISABLE_CLAUDE_CODE"], "1")
+        self.assertNotIn("OPENROUTER_API_KEY", environment)
 
     def test_no_config_at_all_is_not_an_error(self):
-        os.environ.pop("OPENCODE_CONFIG")
-        os.environ["OPENCODE_CONFIG_DIR"] = str(Path(self.temp.name) / "empty")
-        self.assertNotIn("OPENCODE_CONFIG", self.bf._opencode_environment())
+        self.config.unlink()
+        _, config = self.derived()
+        self.assertEqual(config, {"agent": {"title": {"disable": True}}})
+
+    def test_a_project_call_reads_the_project_s_config_and_nothing_above_it(self):
+        root = Path(self.temp.name) / "world"
+        environment, _ = self.derived(root)
+        self.assertEqual(environment["OPENCODE_DISABLE_PROJECT_CONFIG"], "1")
+        self.assertEqual(environment["OPENCODE_CONFIG"], str(root / "opencode.json"))
+        self.assertEqual(environment["OPENCODE_CONFIG_DIR"], str(root / ".opencode"))
 
 
 class WallClockTests(unittest.TestCase):

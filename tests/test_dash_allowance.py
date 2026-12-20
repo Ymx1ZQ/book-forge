@@ -173,15 +173,17 @@ class NoteRevisionDashTests(NoteFixture):
 
 
 class ReviserPromptTests(unittest.TestCase):
-    def test_both_reviser_prompts_carry_the_writers_dash_rule_and_no_spaced_dash(self):
-        writer = (PROMPTS / "writer.md").read_text()
+    def test_the_reviser_agent_carries_the_writers_dash_rule_and_no_spaced_dash(self):
+        """Both reviser prompts run on the reviser agent, whose system prompt holds the rule (M159)."""
+        writer = (PROMPTS / "system" / "writer.md").read_text()
         rule = "In narration, use the em dash at most once per 1,000 words; a comma, a colon, parentheses or a full stop does the same work. Dialogue keeps the dash for a line that breaks off."
         self.assertIn(rule, writer)
+        reviser = (PROMPTS / "system" / "reviser.md").read_text()
+        self.assertIn(rule, reviser)
+        self.assertIn("An em dash is never spaced", reviser)
         for name in ("passage-reviser.md", "reviser.md"):
             with self.subTest(prompt=name):
-                text = (PROMPTS / name).read_text()
-                self.assertIn(rule, text)
-                self.assertIn("An em dash is never spaced", text)
+                self.assertNotIn(rule, (PROMPTS / name).read_text())
 
 
 class CloseUpTests(unittest.TestCase):

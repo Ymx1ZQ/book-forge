@@ -7418,7 +7418,7 @@ Seen 2026-12-20. Comments in the engine, test fixtures and this devplan named th
 
 Result: the projects are now "a pilot project", "another", or "a third/fourth pilot project" where passages compare them; every number, model name and message stays. Test fixtures that used a project name as a book title use "Harbor". Paths read `<project>`. A `git grep` for the names and paths finds only the repo's own public name. Suite 1794: OK.
 
-### M159 — Prose roles run on a writing system prompt, and no operator instruction file reaches a role call 🔄
+### M159 — Prose roles run on a writing system prompt, and no operator instruction file reaches a role call ✅
 
 Asked 2026-12-19. Each role is an opencode agent in `.opencode/agents/<role>.md`. The body of that file is the agent's `prompt`, and opencode uses it in place of its own coding-agent prompt. Today the body is two lines naming the role. The writing instructions travel in the user message, inside the envelope, and so are sent again in full on every call.
 
@@ -7430,7 +7430,24 @@ opencode also adds text of its own to the system prompt:
 
 An operator who keeps coding rules in a global `AGENTS.md` therefore sends them to every writer call. book-forge runs `opencode run --pure`, so a plugin cannot rewrite the system prompt.
 
-- [~] Measure first. Use a local OpenAI-compatible server that records requests, with no paid model, and a temporary project. Record which parts of the system text come from book-forge, from opencode and from the operator's files, and whether `opencode run` makes a second call for a title. Write the findings into this entry.
-- [~] Test first: no operator instruction file reaches a role call, and `opencode run` makes no title call. This covers the global `AGENTS.md`, `~/.claude/CLAUDE.md`, and any `AGENTS.md` or `CLAUDE.md` above the project. The operator's provider, model pin and permissions still pass through, as the MCP removal already does for servers.
-- [~] Test first: the roles that write or revise prose run on a writing system prompt kept in `assets/prompts/system/`, used as their agent prompt. The craft rules their role prompts repeat in every envelope move there. The call cache and the request hash cover that prompt, so a changed prompt is never answered from a cached call. A project made before this change gets the new agent files through the engine's existing refresh path.
-- [~] Tests; docs.
+- [x] Measure first. Use a local OpenAI-compatible server that records requests, with no paid model, and a temporary project. Record which parts of the system text come from book-forge, from opencode and from the operator's files, and whether `opencode run` makes a second call for a title. Write the findings into this entry.
+- [x] Test first: no operator instruction file reaches a role call, and `opencode run` makes no title call. This covers the global `AGENTS.md`, `~/.claude/CLAUDE.md`, and any `AGENTS.md` or `CLAUDE.md` above the project. The operator's provider, model pin and permissions still pass through, as the MCP removal already does for servers.
+- [x] Test first: the roles that write or revise prose run on a writing system prompt kept in `assets/prompts/system/`, used as their agent prompt. The craft rules their role prompts repeat in every envelope move there. The call cache and the request hash cover that prompt, so a changed prompt is never answered from a cached call. A project made before this change gets the new agent files through the engine's existing refresh path.
+- [x] Tests; docs.
+
+Measured on opencode 1.18.32, against a local server that records requests, in a temporary home with marker files:
+- The system text of a role call is, in order: the agent file body, which replaces opencode's own prompt; the line "You are powered by the model named X. The exact model ID is openrouter/X"; the environment block (working folder, workspace root, git yes or no, platform, date); then "Instructions from: <path>" and the file's text, once per instruction file. Roles deny every tool, so no tool description is sent. The user message is a synthetic read of the attached envelope path, the envelope, and the wire prompt.
+- Before this change three kinds of instruction file reached the system text: the global `AGENTS.md` in the config folder; `~/.claude/CLAUDE.md` when that `AGENTS.md` is absent; and an `AGENTS.md`, `CLAUDE.md` or `CONTEXT.md` between the project and the root of a git repository that contains it.
+- opencode always reads the global config folder and merges `OPENCODE_CONFIG` on top of it. Pointing `OPENCODE_CONFIG` at a copy without `mcp` therefore did not stop the operator's MCP servers: they started on every call, which took about 43s against about 5s without them. `--pure` turns off plugins only.
+- The engine's `--title` already prevents a title call. Without it opencode sends a second request to name the session. `agent.title.disable: true` in the config also prevents it.
+- With `XDG_CONFIG_HOME` pointed at a folder holding only a derived config (the operator's, merged, without `mcp` and `instructions`, title agent disabled), `OPENCODE_DISABLE_CLAUDE_CODE=1`, and `OPENCODE_DISABLE_PROJECT_CONFIG=1` with `OPENCODE_CONFIG` and `OPENCODE_CONFIG_DIR` naming the project's own `opencode.json` and `.opencode`, a writer call is one request. Its system text is the agent body, the model line and the environment block. The project's agents and pins resolve, the operator's provider settings apply, and auth and sessions stay in the data folder, so `export` still reads the session.
+- With `OPENCODE_DISABLE_MODELS_FETCH=1` and no models cache, a call still resolves, because the project's `opencode.json` declares its models.
+- `opencode debug config` prints every agent's prompt. With the prose system prompts in the agent files its output passes the 64 KB at which opencode cuts a piped stdout, so `verify_runtime` reads it from a file, as the session export already did.
+
+Result:
+- **Role-call environment.** `_opencode_environment(root)` merges the operator's opencode config the way opencode does, drops `mcp` and `instructions`, and disables the title agent. It writes the result into an owner-only folder that `XDG_CONFIG_HOME` points at, and sets `OPENCODE_DISABLE_CLAUDE_CODE`. With a project root, the project's own `opencode.json` and `.opencode` are passed explicitly and the upward search is off. A role call is now one request: the agent body, opencode's model line and environment block, and the envelope. MCP servers no longer start on each call.
+- **System prompts.** `assets/prompts/system/` holds the system prompts of the writer, the reviser, the translator and the locale reviser. They contain the craft rules that their role prompts sent in every envelope, moved with their wording unchanged.
+- **Cache and request hash.** Those roles' envelopes carry `agent_prompt_sha256`, so the request hash and the call cache change with the system prompt.
+- **Existing projects.** A role call whose agent file carries an older body runs `runtime sync` first. `verify_runtime` reads `debug config` from a file, because the longer bodies pushed its output past opencode's 64 KB pipe cut.
+- **Suite 1813: OK.**
+

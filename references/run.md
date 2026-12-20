@@ -150,6 +150,31 @@ chorus models are listed under `chorus.models`. After any of these edits, run
 `runtime sync`. Until then, dispatch refuses every role whose agent file
 disagrees with the config.
 
+What a role call's system prompt holds. opencode sends the role's agent file
+body first, then a line naming the model and its environment block (working
+folder, git status, platform, date). The envelope arrives as the user message.
+Nothing else is sent: role calls read a copy of the operator's opencode config
+without its MCP servers and its `instructions`, with the title agent disabled,
+and never read the operator's `AGENTS.md`, `~/.claude/CLAUDE.md`, or an
+`AGENTS.md`, `CLAUDE.md` or `CONTEXT.md` in a folder above the project. The
+provider, the model pin, the permissions and the stored credentials are the
+operator's.
+
+The agent body of most roles is one line that names the role. The writer, the
+reviser, the translator, the locale reviser and their candidates also carry the
+craft rules that hold for every prompt they run, from
+`assets/prompts/system/<role>.md`: the writer's numbered rules, the reviser's
+em-dash rule, the translator's three rules on punctuation, subjects and
+references, and the locale reviser's instructions on what to rewrite and what
+to keep. Their role prompts in `assets/prompts/` keep only the task: its fields,
+its repair and its output contract. The envelope of these roles carries
+`agent_prompt_sha256`, so a changed system prompt changes the request hash and
+misses the call cache.
+
+A project gets new agent files from `runtime sync`. A role call that finds its
+agent file missing, or carrying an older system prompt, runs the same sync
+first and says so on stderr.
+
 Do not load a whole manuscript. Context packets contain the chapter contract, explicit canon imports, current state, and only the required previous boundary. The cold-reader receives only the synthetic previous-chapters summary (reader_state compact + previous boundaries synopsis), not the full canon — exactly what a fresh linear reader knows.
 
 ## Driving a book to completion

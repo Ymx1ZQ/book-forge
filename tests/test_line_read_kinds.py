@@ -48,7 +48,7 @@ def verdicts(*numbers):
 
 class PromptTests(unittest.TestCase):
     def test_the_writer_is_told_all_three(self):
-        writer = (PROMPTS / "writer.md").read_text()
+        writer = (PROMPTS / "system" / "writer.md").read_text()
         for phrase in ("one piece at a time", "native speaker", "strongest true point", "concedes what is true"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, writer)
