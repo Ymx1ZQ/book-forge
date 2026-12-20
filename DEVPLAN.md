@@ -7390,3 +7390,15 @@ Result:
   - It refuses before writing when the registry check fails. Without `--yes` it is a dry run. One commit records it.
 - A trial on a copy of a real project brought two closed chapters back, source and translation, identical to the commit. The facts matched it row for row, and `translate` found nothing to translate again.
 - Suite 1781: OK.
+
+### M161 — A recorded fact the prose contradicts can be rewritten from the prose, without changing the prose 🔄
+
+Seen 2026-12-20. A closed chapter carried two consequence rows in `state.yaml` that its prose no longer said. An author correction had changed the prose before M157, and nothing had updated the rows. A restore from a commit brings the rows back as the commit held them. The next chapter's writer reads them as facts. `revise` takes a fact rewrite only when it names a paragraph the same revise changed. With the prose already right there is no paragraph to change, so no supported command could correct the rows.
+
+- [~] Test first: `revise --book B --chapter CH --note TEXT --facts-only` works as follows:
+  - It asks the passage reviser to change no paragraph. It asks it to rewrite only the recorded facts the note names, so that they say what the chapter says, each naming the paragraphs that state it.
+  - A rewrite is taken when every paragraph it names exists in the chapter.
+  - Any paragraph change in the answer is dropped and named on stderr. The manuscript, the translations and the locale state stay byte-identical.
+  - The rewritten facts land in `state.yaml` and `work/CH/consequences.json`. One task and one commit record them.
+  - No technical editor, sequence gate or retranslation runs.
+- [~] Tests; `references/revise.md`; the passage-reviser prompt.
