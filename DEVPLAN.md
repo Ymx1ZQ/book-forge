@@ -7409,3 +7409,10 @@ Result:
 - **Refusals.** It refuses a chapter with no recorded facts, and a correction, before any call. On the CLI it also refuses `--sequence`, `--correction` and kept sentences.
 - **Normal revise.** It now names on stderr a fact rewrite with an unknown number or empty text, instead of skipping it silently.
 - **Suite 1794: OK.**
+
+### M162 — The public repo names no project of its users 🔄
+
+Seen 2026-12-20. Comments in the engine, test fixtures and this devplan named two of the user's own book projects: 69 times in `scripts/book_forge.py`, 63 in the tests and 224 in this file. The repo is public and installed by other people, so a project name of its users does not belong in it.
+
+- [~] Every mention in code, comments, tests, docs and this devplan says what happened without naming the project: "a pilot project", "one book", or a fictional name in a test. Numbers and measurements stay.
+- [~] `git grep -niE` for the two names finds nothing; the full suite passes.
