@@ -21848,7 +21848,7 @@ def _mark_translation_current(root: Path, book_id: str, chapter_id: str, locale:
 
 def revise_passages(
     project: Path | str, book_id: str, chapter_id: str, notes: list[dict[str, object]],
-    provider=None, *, origin: str = "author",
+    provider=None, *, origin: str = "author", facts_only: bool = False,
 ) -> dict[str, object]:
     """Rewrite only the paragraphs the notes point at, in a promoted chapter (M58).
 
@@ -21860,6 +21860,11 @@ def revise_passages(
     paragraph still past the allowance or still without its kept sentence reverts.
     Each translation of the chapter then translates again only the paragraphs whose
     source changed.
+
+    With `facts_only` (M161) the reviser changes no paragraph. It rewrites the
+    chapter's recorded facts the notes name, from what the paragraphs say, under
+    its own task. A paragraph in its answer is dropped, and no check, repair or
+    translation follows. The tail and the reader state stay as they are.
     """
     root = _project_root(project)
     runner = provider or run_opencode_role
@@ -21867,14 +21872,18 @@ def revise_passages(
     source_path = root / source_rel
     if not source_path.is_file():
         raise BookForgeError(f"{chapter_id} has no promoted prose to revise")
+    if facts_only and any(note.get("correction") for note in notes):
+        raise BookForgeError("revise --facts-only takes no correction: it changes no paragraph and records nothing but the chapter's facts")
     contract = _read_json(root / "books" / book_id / "chapters" / f"{chapter_id}.json")
     before_text = source_path.read_text(encoding="utf-8")
     parts = _split_paragraphs(before_text)
     rows, allowed = _resolve_passage_notes(notes, parts)
+    if facts_only:
+        allowed = []
     # A translation already behind its source before this revision holds older
     # text than the paragraphs this revision changes: carrying only those would
     # record it as current and leave the earlier change out (M153).
-    behind = {
+    behind = set() if facts_only else {
         locale_root.name for locale_root in (root / "books" / book_id / "translations").glob("*")
         if chapter_id in _stale_translations(root, book_id, locale_root.name)
     }
@@ -21898,7 +21907,7 @@ def revise_passages(
             "read them, and the design is audited again before the next chapter is drafted",
             file=sys.stderr,
         )
-    keep = _kept_sentences(root, book_id, chapter_id, before_text)
+    keep = [] if facts_only else _kept_sentences(root, book_id, chapter_id, before_text)
     # What the chapter recorded for the chapters after it (M157). A note that changes
     # a fact the prose carried leaves the recorded fact saying the old thing, and the
     # writer of the next chapter reads the recorded fact.
@@ -21911,12 +21920,18 @@ def revise_passages(
         if isinstance(row, dict) and str(row.get("chapter")) == chapter_id and isinstance(row.get("fact"), str)
     ]
     facts = [{"n": number, "fact": state["consequences"][index]["fact"]} for number, index in enumerate(fact_rows, 1)]
+    if facts_only and not facts:
+        raise BookForgeError(
+            f"{chapter_id} has no recorded facts in books/{book_id}/state.yaml; revise --facts-only rewrites only those"
+        )
     reader_path = root / "books" / book_id / "reader-state.md"
     reader_state = ""
-    if last and reader_path.is_file():
+    if last and reader_path.is_file() and not facts_only:
         reader_state = re.sub(r"^# Reader State\s*", "", reader_path.read_text(encoding="utf-8")).strip()
     order = int(contract.get("order", 0))
-    task_id = f"REVISE-PASSAGE-{book_id}-{chapter_id}"
+    # Its own task: a facts-only revision writes no prose, and reopening the passage
+    # task would replace the outputs that task records with these.
+    task_id = f"REVISE-{'FACTS' if facts_only else 'PASSAGE'}-{book_id}-{chapter_id}"
     _ensure_open_task(root, task_id, "reviser", priority=70, chapter_order=order)
     envelope = build_envelope(
         root,
@@ -21925,6 +21940,7 @@ def revise_passages(
         task_capsule={
             "book": book_id, "chapter": chapter_id, "contract": contract,
             "paragraphs": _numbered(parts), "notes": rows, "allowed": allowed,
+            **({"facts_only": True} if facts_only else {}),
             **({"keep": keep} if keep else {}),
             **({"facts": facts} if facts else {}),
             **({"reader_state": reader_state} if reader_state else {}),
@@ -21948,6 +21964,10 @@ def revise_passages(
     except BookForgeError as exc:
         _set_attempt_failure(root, claim["attempt"], block=False, reason=str(exc)[:200])
         raise
+    if facts_only:
+        return _take_fact_rewrites(
+            root, book_id, chapter_id, rows, len(parts), answer, fact_rows, origin, task_id, claim, result, envelope,
+        )
     changes, refused = _passage_changes(answer, parts, allowed)
     # Before the technical editor, so that it rules on the text that would be kept.
     dashes, held = _repair_passages(root, book_id, chapter_id, contract, parts, changes, keep, runner) if changes else (None, None)
@@ -22055,6 +22075,59 @@ def revise_passages(
     }
 
 
+def _take_fact_rewrites(
+    root: Path, book_id: str, chapter_id: str, rows: list[dict[str, object]], paragraph_count: int,
+    answer: dict[str, object], fact_rows: list[int], origin: str, task_id: str,
+    claim: dict[str, object], result: dict[str, object], envelope: dict[str, object],
+) -> dict[str, object]:
+    """The end of a facts-only revision (M161): its fact rewrites, and no prose.
+
+    Every paragraph the answer carries is dropped and named. A fact rewrite is taken
+    when every paragraph it names is in the chapter, and lands where a revision's
+    does (M157). The task's outputs are the facts and the chapter's revision record.
+    """
+    refused = [
+        {"n": row.get("n"), "why": "revise --facts-only changes no paragraph"}
+        for row in answer.get("paragraphs") or [] if isinstance(row, dict)
+    ]
+    for row in refused:
+        print(f"[reviser] {chapter_id}: paragraph {row['n']} is dropped: {row['why']}", file=sys.stderr)
+    refreshed = _refreshed_records(
+        root, book_id, chapter_id, answer, set(range(1, paragraph_count + 1)), fact_rows, "", None, facts_only=True,
+    )
+    dispositions = [row for row in answer.get("dispositions") or [] if isinstance(row, dict)]
+    reasons = {str(row.get("note")): str(row.get("why") or "") for row in dispositions}
+    not_applied = [] if refreshed["facts"] else [
+        {"note": str(row["id"]), "text": str(row["note"])[:120], "why": (reasons.get(str(row["id"])) or "the reviser rewrote no fact")[:300]}
+        for row in rows
+    ]
+    for row in not_applied:
+        print(f"[reviser] {chapter_id}: note {row['note']} not applied: {row['why']}", file=sys.stderr)
+    record_rel = f"books/{book_id}/reviews/{chapter_id}/passages.json"
+    record = _read_json(root / record_rel) if (root / record_rel).is_file() else {"schema": 1, "chapter": chapter_id, "revisions": []}
+    record["revisions"].append({
+        "origin": origin, "attempt": claim["attempt"], "notes": rows, "facts_only": True,
+        "changes": [], "refused": refused, "dispositions": dispositions,
+        "facts": {"taken": refreshed["facts"], "dropped": refreshed["dropped"]},
+    })
+    receipt = _complete_model_task(
+        root, task_id, claim, {record_rel: _json_bytes(record), **refreshed["outputs"]}, result, envelope,
+    )
+    return {
+        "state": "facts rewritten" if refreshed["facts"] else "unchanged",
+        "book": book_id,
+        "chapter": chapter_id,
+        "facts_only": True,
+        "calls": 1,
+        "changed": [],
+        "refused": refused,
+        "not_applied": not_applied,
+        "facts": refreshed["facts"],
+        "facts_dropped": refreshed["dropped"],
+        "receipt": receipt["attempt"],
+    }
+
+
 def _named_paragraphs(row: dict[str, object]) -> set[int]:
     return {
         int(value) for value in row.get("paragraphs") or []
@@ -22064,7 +22137,7 @@ def _named_paragraphs(row: dict[str, object]) -> set[int]:
 
 def _refreshed_records(
     root: Path, book_id: str, chapter_id: str, answer: dict[str, object], kept: set[int],
-    fact_rows: list[int], reader_state: str, tail_source: str | None,
+    fact_rows: list[int], reader_state: str, tail_source: str | None, *, facts_only: bool = False,
 ) -> dict[str, object]:
     """The records a passage revision makes untrue, rewritten, as outputs of its task (M157).
 
@@ -22074,28 +22147,36 @@ def _refreshed_records(
     in the chapter's `work/<ch>/consequences.json`; the reader state in
     `reader-state.md` and the chapter's synthetic. A revision of the last closed
     chapter also refreshes the tail the next chapter is drafted from.
+
+    With `facts_only` (M161) no paragraph changed, and `kept` is every paragraph of
+    the chapter: a fact is taken when every paragraph it names exists. Each rewrite
+    not taken is returned under `dropped` with why.
     """
     book = root / "books" / book_id
     state_path = book / "state.yaml"
     state = _read_json(state_path) if state_path.is_file() else {}
     outputs: dict[str, str | bytes] = {}
     taken: dict[int, str] = {}
+    dropped: list[dict[str, object]] = []
     for row in answer.get("facts") or []:
         if not isinstance(row, dict):
             continue
         number = int(row["n"]) if str(row.get("n")).isdigit() else 0
         text = str(row.get("fact") or "").strip()
         named = _named_paragraphs(row)
-        if not (1 <= number <= len(fact_rows) and text):
+        if not 1 <= number <= len(fact_rows):
+            why = "no recorded fact has this number"
+        elif not text:
+            why = "its text is empty"
+        elif not named:
+            why = "it names no paragraph"
+        elif not named <= kept:
+            why = f"paragraph(s) {sorted(named - kept)} " + ("are not in the chapter" if facts_only else "were not kept")
+        else:
+            taken[number] = text
             continue
-        if not named or not named <= kept:
-            print(
-                f"[reviser] {chapter_id}: the rewrite of fact {number} is dropped: "
-                + ("it names no paragraph" if not named else f"paragraph(s) {sorted(named - kept)} were not kept"),
-                file=sys.stderr,
-            )
-            continue
-        taken[number] = text
+        print(f"[reviser] {chapter_id}: the rewrite of fact {number} is dropped: {why}", file=sys.stderr)
+        dropped.append({"n": number, "why": why})
     rewritten: dict[str, str] = {}
     for number, text in taken.items():
         row = state["consequences"][fact_rows[number - 1]]
@@ -22129,7 +22210,7 @@ def _refreshed_records(
                     outputs[rel] = synthetic
         elif text:
             print(f"[reviser] {chapter_id}: the rewrite of the reader state is dropped: its paragraphs were not all kept", file=sys.stderr)
-    return {"outputs": outputs, "facts": sorted(taken), "reader_state": refreshed_reader}
+    return {"outputs": outputs, "facts": sorted(taken), "dropped": dropped, "reader_state": refreshed_reader}
 
 
 def humanize_chapter(project: Path | str, book_id: str, chapter_id: str, provider=None) -> dict[str, object]:
@@ -22780,6 +22861,7 @@ def build_parser() -> argparse.ArgumentParser:
     revise.add_argument("--keep", type=Path, help="JSON list of sentences every later revision of the chapter keeps word for word")
     revise.add_argument("--correction", action="store_true", help="The notes state facts about the book: record them in author-corrections.json, which every later draft of the chapter, its checks and the design audits read")
     revise.add_argument("--sequence", action="store_true", help="Read the chapter for order, staging, timeline and local repetition, and apply the checker's edits")
+    revise.add_argument("--facts-only", action="store_true", help="Change no paragraph: rewrite only the chapter's recorded facts the note names, so they say what its paragraphs say")
     humanize = commands.add_parser("humanize", help="Revise the passages of promoted chapters that read as generated prose")
     humanize.add_argument("--book", required=True)
     humanize.add_argument("--chapter", help="One chapter, e.g. CH-0001; every promoted chapter when omitted")
@@ -22966,6 +23048,12 @@ def _run_command(args: argparse.Namespace) -> int:
             print(json.dumps(reset_book(args.project, args.book, scope=args.scope, confirm=args.yes, locale=args.locale, chapter=args.chapter), sort_keys=True))
         elif args.command == "restore":
             print(json.dumps(restore_chapter(args.project, args.book, args.chapter, args.commit, confirm=args.yes), sort_keys=True))
+        elif args.command == "revise" and args.facts_only:
+            if args.sequence or args.correction or args.keep or (args.notes and _notes_file(args.notes)[1]):
+                raise BookForgeError("revise --facts-only takes no --sequence, --correction or kept sentences: it changes no paragraph")
+            if not (args.note or args.notes):
+                raise BookForgeError("revise --facts-only needs --note or --notes: the note names the facts to rewrite")
+            print(json.dumps(revise_passages(args.project, args.book, args.chapter, _cli_notes(args), facts_only=True), sort_keys=True))
         elif args.command == "revise" and args.sequence:
             if args.note or args.notes or args.anchor or args.correction:
                 raise BookForgeError("revise --sequence takes no --note, --notes, --anchor or --correction")

@@ -5,6 +5,8 @@ Two commands change a chapter that is already promoted without redrafting it.
 do not name stays byte-identical, in the source and in every translation.
 `revise --sequence` changes the exact spans its edits name, and sends its
 `exposition` and `argument` findings through `revise` as notes.
+`revise --facts-only` rewrites the facts the chapter recorded for the chapters
+after it and changes no paragraph.
 
 ```text
 book-forge revise --book <id> --chapter <ch> --note "<what to change>" [--anchor "<words of the passage>"]
@@ -13,6 +15,7 @@ book-forge revise --book <id> --chapter <ch> --notes <notes.json>   # {"notes": 
 book-forge revise --book <id> --chapter <ch> --keep <keep.json>     # ["sentence", ...]; with or without notes
 book-forge revise --book <id> --chapter <ch> --note "<a fact about the book>" --correction   # also recorded as an author correction
 book-forge revise --book <id> --chapter <ch> --sequence
+book-forge revise --book <id> --chapter <ch> --note "<the facts to rewrite, and what the prose says>" --facts-only
 book-forge humanize --book <id> [--chapter <ch>]
 ```
 
@@ -54,6 +57,37 @@ paragraph it names was kept. A taken rewrite changes:
 
 The answer lists the rewritten facts under `facts`. A revision of the last
 closed chapter also refreshes the tail the next chapter is drafted from.
+
+## revise --facts-only
+
+A recorded fact can contradict prose that is already right: a correction made
+before facts were rewritten with the prose, or a restore that brings back the
+facts a commit held. A plain `revise` cannot correct that fact, because it takes
+a fact rewrite only beside a paragraph it changed. `revise --facts-only`
+rewrites the fact from the prose and changes no paragraph.
+
+The note names the facts to rewrite and says what the prose states. The reviser
+is given the chapter numbered by paragraph, the facts the chapter recorded in
+`state.yaml` and the note, with `facts_only` set and `allowed` empty. It returns
+each fact the note names, rewritten whole, with the paragraphs that state it.
+
+- A rewrite is taken when it names at least one paragraph and every paragraph
+  it names is in the chapter. A taken rewrite changes the fact in `state.yaml`
+  and in `work/<ch>/consequences.json`.
+- A paragraph in the answer is dropped and named on stderr. The manuscript,
+  the translations, the locale state, the tail and `reader-state.md` stay
+  byte-identical.
+- No technical editor, dash repair or retranslation runs.
+- It runs as its own task, `REVISE-FACTS-<book>-<ch>`. Its commit holds the
+  changed facts and the revision record in `reviews/<ch>/passages.json`.
+
+The answer lists the rewritten facts under `facts` and each rewrite not taken
+under `facts_dropped`, with why. `state` is `facts rewritten` when one was
+taken; otherwise it is `unchanged`, and `not_applied` gives the reviser's
+reason for each note.
+
+A chapter with no recorded facts is refused before any call. The flag takes no
+`--sequence`, no `--correction` and no kept sentences.
 
 ## Author corrections
 

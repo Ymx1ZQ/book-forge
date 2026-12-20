@@ -7391,14 +7391,21 @@ Result:
 - A trial on a copy of a real project brought two closed chapters back, source and translation, identical to the commit. The facts matched it row for row, and `translate` found nothing to translate again.
 - Suite 1781: OK.
 
-### M161 — A recorded fact the prose contradicts can be rewritten from the prose, without changing the prose 🔄
+### M161 — A recorded fact the prose contradicts can be rewritten from the prose, without changing the prose ✅
 
 Seen 2026-12-20. A closed chapter carried two consequence rows in `state.yaml` that its prose no longer said. An author correction had changed the prose before M157, and nothing had updated the rows. A restore from a commit brings the rows back as the commit held them. The next chapter's writer reads them as facts. `revise` takes a fact rewrite only when it names a paragraph the same revise changed. With the prose already right there is no paragraph to change, so no supported command could correct the rows.
 
-- [~] Test first: `revise --book B --chapter CH --note TEXT --facts-only` works as follows:
+- [x] Test first: `revise --book B --chapter CH --note TEXT --facts-only` works as follows:
   - It asks the passage reviser to change no paragraph. It asks it to rewrite only the recorded facts the note names, so that they say what the chapter says, each naming the paragraphs that state it.
   - A rewrite is taken when every paragraph it names exists in the chapter.
   - Any paragraph change in the answer is dropped and named on stderr. The manuscript, the translations and the locale state stay byte-identical.
   - The rewritten facts land in `state.yaml` and `work/CH/consequences.json`. One task and one commit record them.
   - No technical editor, sequence gate or retranslation runs.
-- [~] Tests; `references/revise.md`; the passage-reviser prompt.
+- [x] Tests; `references/revise.md`; the passage-reviser prompt.
+
+Result:
+- **What it does.** `revise --facts-only` (`revise_passages(facts_only=True)`, `_take_fact_rewrites`) gives the passage reviser `facts_only` with `allowed` empty. It drops and names every paragraph in the answer. It takes a fact rewrite when every paragraph the rewrite names is in the chapter, through the M157 path into `state.yaml` and `work/<ch>/consequences.json`. It runs no editor, dash repair, sequence gate or retranslation.
+- **Task and record.** It runs as its own task, `REVISE-FACTS-<book>-<ch>`, so the passage task's recorded outputs are not replaced. The revision record goes to `reviews/<ch>/passages.json`. Nothing is written to the feedback file.
+- **Refusals.** It refuses a chapter with no recorded facts, and a correction, before any call. On the CLI it also refuses `--sequence`, `--correction` and kept sentences.
+- **Normal revise.** It now names on stderr a fact rewrite with an unknown number or empty text, instead of skipping it silently.
+- **Suite 1794: OK.**
