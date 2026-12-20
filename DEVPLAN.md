@@ -255,7 +255,7 @@ intact.
 - [x] Test: unit — `opencode.json` espone 7 modelli, ogni `advisor-*` ha pin diverso, ruoli storici restano su flash, `runtime sync` converge
 - [x] Commit & push
 
-**Done when:** Un progetto nuovo espone 7 modelli in `opencode.json` e 7 `advisor-*` agents con pin diversi; `runtime sync` su Landfall porta lo stesso stato senza toccare canon/control-plane; suite green.
+**Done when:** Un progetto nuovo espone 7 modelli in `opencode.json` e 7 `advisor-*` agents con pin diversi; `runtime sync` su un progetto pilota porta lo stesso stato senza toccare canon/control-plane; suite green.
 
 ### M33: Chorus advisory su ogni fase pre-scrittura (default-on, conferma modelli) ✅
 
@@ -443,7 +443,7 @@ to `blocked`. `resume` reopens the run but leaves the task `blocked`, and
 `ready_frontier` only dispatches `pending` tasks, so the design route can never
 be retried after a validation failure: `design universe` fails with
 `Task is not ready`. There is no supported recovery path for the most common
-failure class (incomplete model contract). Observed live on the Landfall
+failure class (incomplete model contract). Observed live on a pilot project
 project: the first designer attempt returned empty `eras/events/places/
 factions/characters/themes` (`creative-contract.incomplete`) and the universe
 design has been stuck blocked ever since.
@@ -467,11 +467,11 @@ validation rules themselves.
 - [x] Cover the new resolution in `tests/test_lifecycle.py`
 - [x] Re-run the full test suite in the dev tree
 - [x] Deploy with `install.sh --force`
-- [x] Then on Landfall: `resume --resolve-blocked DESIGN-UNI-0001:retry` and
+- [x] Then on a pilot project: `resume --resolve-blocked DESIGN-UNI-0001:retry` and
       re-run `design universe`
 
 **Done when:** A fixture design that failed validation becomes retryable via
-one explicit `resume --resolve-blocked` call, and the Landfall universe design
+one explicit `resume --resolve-blocked` call, and the pilot project's universe design
 reaches `design_clean`.
 
 ### M29: Bind design-audit evidence to helper-computed SHA-256 ✅
@@ -480,7 +480,7 @@ reaches `design_clean`.
 
 **Why:** `_validate_audit_output` requires every evidence item to carry a
 SHA-256, but the canon-auditor is a tool-less model: it cannot compute hashes
-and omits or hallucinates them. Observed live on Landfall (ATT-0005): the
+and omits or hallucinates them. Observed live on a pilot project (ATT-0005): the
 designer contract passed and was promoted, then the audit failed validation
 with `Audit evidence requires a stable location and SHA-256`, blocking
 `design_clean` even though the findings were substantive.
@@ -506,17 +506,17 @@ The model-supplied `hash` is always discarded and recomputed.
 - [x] Test: auditor returns findings with hallucinated/absent hashes → promoted audit carries real SHA-256 of the resolved files; unresolvable location raises
 - [x] Re-run the full test suite in the dev tree
 - [x] Deploy with `install.sh --force`
-- [x] On Landfall: `resume --resolve-blocked AUDIT-UNI-0001:retry` + `design universe`
+- [x] On a pilot project: `resume --resolve-blocked AUDIT-UNI-0001:retry` + `design universe`
 
 **Done when:** A design audit whose model output carries no trustworthy hashes
 still promotes a `design_clean` record with helper-computed SHA-256 evidence,
-and Landfall reaches `design_clean`.
+and a pilot project reaches `design_clean`.
 
 ### M30: Resolve book-scoped proposal evidence locations in the audit binder ✅
 
 **Status: in progress — 2026-08-22**
 
-**Why:** Observed live on Landfall (ATT-0008): the book design succeeded and
+**Why:** Observed live on a pilot project (ATT-0008): the book design succeeded and
 was promoted (`books/BOOK-0001/design.md`, `chapters/CH-0001.json`,
 `outline.yaml`), then the canon-auditor's findings failed binding with
 `Audit evidence location is not a stable artifact:
@@ -552,7 +552,7 @@ Also give `execute_book_design` the audit-only resume path that
 (`design.md`, `outline.yaml`, `reader-state.md`) and run only the audit.
 Without it, a blocked book audit can never be retried — the route re-enters
 the designer task, which is not in the ready frontier (`Task is not ready`).
-Observed live on Landfall (RUN-0002).
+Observed live on a pilot project (RUN-0002).
 
 **Tasks:**
 - [x] Parse `BOOK-\d{4}#proposal...` in `_resolve_evidence_target`
@@ -563,7 +563,7 @@ Observed live on Landfall (RUN-0002).
       still raises; book audit retries alone after design promotion
 - [x] Re-run the full test suite in the dev tree
 - [x] Deploy with `install.sh --force`
-- [x] On Landfall: `resume --resolve-blocked AUDIT-BOOK-0001:retry` +
+- [x] On a pilot project: `resume --resolve-blocked AUDIT-BOOK-0001:retry` +
       `design book --book BOOK-0001`
 
 **Out of scope:** changing the auditor prompt, re-designing the book, the
@@ -571,7 +571,7 @@ warning content of ATT-0008's findings (the design's own duty/obligation
 inconsistency is a separate project-side fix if it persists after the audit
 succeeds).
 
-**Done when:** The Landfall book design audit promotes with helper-computed
+**Done when:** The pilot project's book design audit promotes with helper-computed
 hashes (design_clean or findings-with-evidence), and the fixture test proves
 book-scoped locations bind.
 
@@ -579,7 +579,7 @@ book-scoped locations bind.
 
 **Status: done — 2026-08-22**
 
-**Why:** Observed live on Landfall (ATT-0007): the book designer's envelope
+**Why:** Observed live on a pilot project (ATT-0007): the book designer's envelope
 carried only `UNI-0001#kernel` (5 laws) plus the empty relation/obligation
 lists. The worldbuilding bible (§18 "Book 1 Load", 1520 AL, seven
 role-shaped holes, characters, places, factions, timeline, style) never
@@ -616,7 +616,7 @@ worldbuilding.md, (d) generated design.md/premise/arc strings contain no
 mid-sentence line breaks (each line ends with punctuation or is a
 structural line).
 
-**Done when:** suite green; Landfall book design passes the new gate
+**Done when:** suite green; a pilot project book design passes the new gate
 (brief file exists), and the envelope for DESIGN-BOOK-0001 carries the full
 canon context.
 
@@ -681,7 +681,7 @@ advisory: one bad advisor must not kill the pass.
 
 **Fourth blocker (book scope):** the book-design envelope carries the full
 worldbuilding bible + brief + closed canon context (~45k estimated tokens on
-Landfall), which overflowed the fixed 16k designer/advisor budget — the
+A pilot project), which overflowed the fixed 16k designer/advisor budget — the
 documented `design book`/`chorus run --book` routes could never run
 programmatically, which is why the author did the book design by hand. The
 generated `context.writer_max_input_tokens` knob in `book-forge.yaml` was
@@ -697,7 +697,7 @@ vestigial (never read by `build_envelope`).
     overflow guard (no silent truncation).
 11. Generated default `book-forge.yaml` now includes
     `design_max_input_tokens: 16000` (self-documenting, unchanged behavior);
-    Landfall sets it to `48000`. `runtime sync` does not rewrite
+    A pilot project sets it to `48000`. `runtime sync` does not rewrite
     `book-forge.yaml`, so the override survives.
 12. Tests: override applies to designer + advisors, not to writer/auditor;
     malformed override fails closed; defaults unchanged.
@@ -708,7 +708,7 @@ completes and writes `.book-forge/chorus/<scope>/<ts>/` artifacts, followed by
 
 ## Fix: canon promotion loses designer row content (2026-08-23)
 
-**Bug:** Observed live on Margherita (RUN-0001, ATT-0003): the universe
+**Bug:** Observed live on a pilot project (RUN-0001, ATT-0003): the universe
 designer's proposal rows carry content under `invariant` (places, factions,
 characters) and `law` (kernel), but `_canon_markdown` reads only
 `row['summary']`. Promotion therefore wrote canon files whose
@@ -767,12 +767,12 @@ so every run re-rolls them.
    compliant model needs no guessing while the tolerant fallback stays as
    defense.
 
-**Done when:** suite green; on Margherita a re-run `design universe` promotes
+**Done when:** suite green; on a pilot project a re-run `design universe` promotes
 canon files with real content and non-empty kernel law imports.
 
 ## Fix: canon depth and pre-book redesign (2026-08-23)
 
-**Bug:** Observed live on Margherita: the promoted canon carries one short
+**Bug:** Observed live on a pilot project: the promoted canon carries one short
 summary per entity — no physical characterization, no speech patterns, no
 backstory, no sensory texture for places — because (a) `_canon_markdown`
 emits only `summary` plus a `voice` block the designer never produces,
@@ -800,11 +800,11 @@ any channel: chapter contracts close imports over canon blocks only, and
    currentness/repair machinery, not wholesale redesign.
 
 **Status: done — 2026-08-23.** Suite 107 passed; deployed with
-`install.sh --force`. Live verification on Margherita (enriched brief →
+`install.sh --force`. Live verification on a pilot project (enriched brief →
 `--refresh` → canon with voice/appearance/past/sensory blocks) still
 pending — next project session.
 
-**Done when:** suite green; on Margherita a `--refresh` run against an
+**Done when:** suite green; on a pilot project a `--refresh` run against an
 enriched brief promotes a larger cast with voice/appearance/past/sensory
 blocks.
 
@@ -925,7 +925,7 @@ blocks.
 
 **Status: done — 2026-08-24**
 
-**Problem:** `DESIGN-UNI-0001` blocked in loop cieco su Margherita (RUN-0002 gen 26-29, 33 attempt ATT-0005..0037). Causa radice in due difetti accoppiati:
+**Problem:** `DESIGN-UNI-0001` blocked in loop cieco su un progetto pilota (RUN-0002 gen 26-29, 33 attempt ATT-0005..0037). Causa radice in due difetti accoppiati:
 1. Prompt designer `L2 4-7 secondaries 150-200 words` non definisce come contare; validazione `scripts/validate.py:validate_tiered_cast` conta il combinato di 10 campi `summary+voice+appearance+past+want+need+flaw+wound+arc+secret` con `\b[\w''-]+\b`. Il modello conta diversamente (solo summary) → mismatch deterministico, `tier.L2.words` blocking su 5/5 retry ultimi.
 2. Repair feedback `scripts/book_forge.py:3678` (`3811` per book) inietta solo `str(last_failure.get("failure"))` — l'ultimo failure isolato. Nessun accumulo → ogni retry riparte cieco, nessuna convergenza.
 
@@ -935,30 +935,30 @@ blocks.
 3. `references/design.md` §Anti-laziness — allineare descrizione tier con stessa definizione di conteggio combinato.
 4. `scripts/validate.py` invariato (canonical).
 5. Test: estendere `tests/test_validate_tiers.py` con caso L2 160w su summary ma >200w combinato → blocking; test repair cumulativo su `_collect_validation_failures`.
-6. `install.sh --force` e verifica su Margherita (`design universe` resume).
+6. `install.sh --force` e verifica su un progetto pilota (`design universe` resume).
 
 **Acceptance:**
 - Prompt designer e validazione concordano sul conteggio combinato 10 campi
 - Repair contiene fino a 5 failure cumulati, non solo l'ultimo
 - Suite verde (`pytest -q`)
-- Su Margherita `DESIGN-UNI-0001` non ripete `tier.L2.words` con stesso profilo con repair successivo
+- Su un progetto pilota `DESIGN-UNI-0001` non ripete `tier.L2.words` con stesso profilo con repair successivo
 
 **Tasks:**
 - [x] Patch `scripts/book_forge.py` required_output + repair cumulativo
 - [x] Patch `references/design.md`
 - [x] Test cumulativo + word-count combinato
-- [x] `install.sh --force` + verifica Margherita (suite 41 pass su tier/chunking + full suite pending)
+- [x] `install.sh --force` + verifica su un progetto pilota (suite 41 pass su tier/chunking + full suite pending)
 
 ## Fix: canon-auditor evidence locations must be stable artifacts (M46) ✅
 
 **Status: ✅ Done — 2026-08-25**
 
-**Problem:** `AUDIT-UNI-0001` blocked in loop su Margherita (ATT-0041/0042/0053): l'auditor cita location non risolvibili (`CNT-0001`, `CNT-0001#continuity_material`, `CNT-0001#continuity-material`, `unresolved_questions#1`) e `_bind_audit_evidence` fallisce con `Audit evidence location is not a stable artifact`. Il prompt `assets/prompts/canon-auditor.md` dice genericamente `stable path or block ID`; il modello interpreta `CNT-*`/`UNI-*` come block ID, ma `_resolve_evidence_target` (universe scope) risolve solo `LAW-####|PLC-####|FAC-####|CHR-####` + suffissi di blocco canon, `ERA-####`/`EVT-####` (yaml), `proposal*` (book), e file esistenti.
+**Problem:** `AUDIT-UNI-0001` blocked in loop su un progetto pilota (ATT-0041/0042/0053): l'auditor cita location non risolvibili (`CNT-0001`, `CNT-0001#continuity_material`, `CNT-0001#continuity-material`, `unresolved_questions#1`) e `_bind_audit_evidence` fallisce con `Audit evidence location is not a stable artifact`. Il prompt `assets/prompts/canon-auditor.md` dice genericamente `stable path or block ID`; il modello interpreta `CNT-*`/`UNI-*` come block ID, ma `_resolve_evidence_target` (universe scope) risolve solo `LAW-####|PLC-####|FAC-####|CHR-####` + suffissi di blocco canon, `ERA-####`/`EVT-####` (yaml), `proposal*` (book), e file esistenti.
 
 **Fix:**
 1. `assets/prompts/canon-auditor.md` — sostituire la specifica evidence con l'elenco esplicito delle location valide (universe scope): `{LAW|PLC|FAC|CHR}-#####{summary|voice|appearance|past|want|need|flaw|wound|arc|secret}` o `{ERA|EVT}-####` (senza suffisso), oppure un path file esistente (`universe/...`). Vietare esplicitamente `CNT-*`, `UNI-*`, `unresolved_questions`, `design_scope.*` in universe scope: non sono artifact stabili e bloccano il binding.
 2. `./install.sh --force` nella dev tree.
-3. Su Margherita: `resume --resolve-blocked AUDIT-UNI-0001:retry` + `design universe` (esegue solo audit, DESIGN-UNI-0001 già succeeded).
+3. Su un progetto pilota: `resume --resolve-blocked AUDIT-UNI-0001:retry` + `design universe` (esegue solo audit, DESIGN-UNI-0001 già succeeded).
 
 **Acceptance:**
 - L'audit universe produce findings con solo location risolvibili
@@ -968,7 +968,7 @@ blocks.
 **Tasks:**
 - [x] Patch `assets/prompts/canon-auditor.md` — landed: the prompt lists the resolvable universe-scope locations and forbids `CNT-*`, `UNI-*`, `unresolved_questions` and `design_scope.*` by name
 - [x] `./install.sh --force`
-- [x] Verifica Margherita: audit universe chiude — **verificato 2026-09-02**: `AUDIT-UNI-0001` e `AUDIT-BOOK-0001` sono entrambi `succeeded`. L'unico task non riuscito del progetto è un advisor di stile, che è advisory per costruzione
+- [x] verifica su un progetto pilota: audit universe chiude — **verificato 2026-09-02**: `AUDIT-UNI-0001` e `AUDIT-BOOK-0001` sono entrambi `succeeded`. L'unico task non riuscito del progetto è un advisor di stile, che è advisory per costruzione
 
 ## Fix: reviser ROLE_BUDGETS output budget 6000→8000 (autobloccante b7939dd) ✅
 
@@ -983,30 +983,30 @@ blocks.
 - [x] Test: pytest nel repo skill (136+ pass)
 - [x] Commit nel repo skill (stile fix(review): ...)
 - [x] Reinstall: ./install.sh --force
-- [x] Landfall: run --next → atteso REVISE-BOOK-0001-CH-0005 succeeded (verificato con draft)
+- [x] A pilot project: run --next → atteso REVISE-BOOK-0001-CH-0005 succeeded (verificato con draft)
 
-## Fix: reviser variant high→medium per reasoning 32k length (Landfall CH-0005) ✅
+## Fix: reviser variant high→medium per reasoning 32k length (a pilot project's CH-0005) ✅
 
 **Status: ✅ Done — 2026-08-25**
 
 **Problem:** ATT-0104 deepseek-v4-flash variant high consuma reasoning 32000 token e 0 output, finish length. max_output_tokens 8000 limita solo output, non reasoning. Il reviser high su 4000w + 29 findings + 14 consequences esplode sistematicamente (3/3 zero-output dopo fix 8000). ATT-0098/99 riuscirono solo per varianza reasoning corto.
 
-**Fix:** `scripts/book_forge.py:80` ROLE_SPECS["reviser"] ("all","high",8) → ("all","medium",8). Reasoning più corto, stessa capacità output 8000. Coerente con designer medium già adottato. Richiede `runtime sync` su Landfall per rigenerare pin.
+**Fix:** `scripts/book_forge.py:80` ROLE_SPECS["reviser"] ("all","high",8) → ("all","medium",8). Reasoning più corto, stessa capacità output 8000. Coerente con designer medium già adottato. Richiede `runtime sync` su un progetto pilota per rigenerare pin.
 
 **Tasks:**
 - [x] Patch scripts/book_forge.py:80
 - [x] Test: pytest 136+ pass
 - [x] Commit fix(review): reviser high->medium
 - [x] Reinstall ./install.sh --force
-- [x] Landfall: runtime sync + run --next → REVISE-BOOK-0001-CH-0005 succeeded
+- [x] A pilot project: runtime sync + run --next → REVISE-BOOK-0001-CH-0005 succeeded
 
-## Fix: reviser variant medium→low per reasoning 32k persistente (Landfall CH-0005 ATT-0106) ✅
+## Fix: reviser variant medium→low per reasoning 32k persistente (a pilot project's CH-0005 ATT-0106) ✅
 
 **Status: ✅ Done — 2026-08-25**
 
 **Problem:** ATT-0106 con medium ha stessi numeri di ATT-0104 high: total 53477 / input 21477 / reasoning 32000 / output 0 su 3 tentativi consecutivi. Variant medium non abbassa il cap reasoning su deepseek-v4-flash, il modello satura senza scrivere. Budget 8000 e fix supersedes/parse già a bordo.
 
-**Fix:** `scripts/book_forge.py:80` ROLE_SPECS["reviser"] ("all","medium",8) → ("all","low",8) (una riga, ultimo test gratis prima di cambiare modello a deepseek-v4-pro). Richiede runtime sync su Landfall.
+**Fix:** `scripts/book_forge.py:80` ROLE_SPECS["reviser"] ("all","medium",8) → ("all","low",8) (una riga, ultimo test gratis prima di cambiare modello a deepseek-v4-pro). Richiede runtime sync su un progetto pilota.
 
 **Tasks:**
 - [x] Patch scripts/book_forge.py:80
@@ -1014,9 +1014,9 @@ blocks.
 - [x] Test: pytest 136+ pass
 - [x] Commit fix(review): reviser medium->low
 - [x] Reinstall ./install.sh --force
-- [x] Landfall: runtime sync + run --next → REVISE-BOOK-0001-CH-0005 succeeded
+- [x] A pilot project: runtime sync + run --next → REVISE-BOOK-0001-CH-0005 succeeded
 
-## Fix: translator ROLE_BUDGETS 14000→16000 per context budget 14748 (Landfall CH-0001) ✅
+## Fix: translator ROLE_BUDGETS 14000→16000 per context budget 14748 (a pilot project's CH-0001) ✅
 
 **Status: ✅ Done — 2026-08-26**
 
@@ -1029,9 +1029,9 @@ blocks.
 - [x] Test: pytest 136+ pass
 - [x] Commit fix(translate): translator 14000->16000
 - [x] Reinstall ./install.sh --force
-- [x] Landfall: translate next ×5 → 5 completed_chapters, poi export en/it
+- [x] A pilot project: translate next ×5 → 5 completed_chapters, poi export en/it
 
-## Fix: promoted writes desync the artifact registry (Landfall CH-0002/0003) ✅
+## Fix: promoted writes desync the artifact registry (a pilot project's CH-0002/0003) ✅
 
 **Status: ✅ Done — 2026-08-26**
 
@@ -1042,7 +1042,7 @@ updated: `_recover_transaction` installs promoted files without touching
 `artifact-deps.json`, and `register_artifact` refuses an existing id. So the
 second promoted write of the same path (`REVISE-STYLE-*` after `REVISE-*`)
 leaves the row pinned to the previous hash, and the guard reads the pipeline's
-own transactional write as tampering. Measured on Landfall: CH-0002 registry
+own transactional write as tampering. Measured on a pilot project: CH-0002 registry
 `c9d41888` = TXN-0016 `REVISE`, on disk `2c656141` = TXN-0026 `REVISE-STYLE`;
 CH-0003 `5f442568` = TXN-0020 vs `e7704c1b` = TXN-0031. Blocks translate and
 publication (`Publication refused by artifact currentness`) on every chapter
@@ -1104,7 +1104,7 @@ journal variant whose receipt records `provider: none`. Needs a decision on how
 **Done when:** an engine-performed repair leaves a journal that
 `recover_transactions` can replay, exactly like a model-produced promote.
 
-## Fix: artifact chain holes and the doubled repair envelope (Landfall translate) ✅
+## Fix: artifact chain holes and the doubled repair envelope (a pilot project translate) ✅
 
 **Status: ✅ Done — 2026-08-26**
 
@@ -1114,7 +1114,7 @@ know: the chapter-close path passes contract imports and pov, `_translate_one`
 registers a SOURCE with no dependencies, `_edition_dependencies` registers both
 SOURCE and TRANSLATION with no dependencies. Each is guarded by `if id not in
 registry`, so the first caller decides forever whether a row can ever go stale.
-Measured on Landfall: `SOURCE-BOOK-0001-CH-0004` carries `dependencies: []`
+Measured on a pilot project: `SOURCE-BOOK-0001-CH-0004` carries `dependencies: []`
 (registered by export) while CH-0002/0003/0005 carry their five canon imports —
 CH-0004 will never be invalidated by a canon change. Worse, rows are written
 *after* the promote and a chapter translated before the registry existed leaves
@@ -1127,7 +1127,7 @@ ones, and no CLI reaches them.
 **Problem 2 — the repair attempt doubles the envelope.** `_translate_one`
 attempt 2 adds `repair.previous_output`, the whole previous translation (the raw
 model text on the failure path, the parsed contract on the pivotal-review path),
-on top of a capsule that already carries the full source. Measured on Landfall
+on top of a capsule that already carries the full source. Measured on a pilot project
 CH-0005: attempt 1 is 16739 tokens, attempt 2 is 27230, against a 20000 budget —
 `build_envelope` hard-fails, so the retry that exists to rescue a failed
 translation is exactly what cannot be built. It is not the base capsule that
@@ -1168,7 +1168,7 @@ registry completes without a dangling dependency, export stops creating rows
 that cannot go stale, and a failed translation gets its repair attempt at any
 chapter length.
 
-**Verified on Landfall (copy, project untouched):** `artifacts backfill --book
+**Verified on a pilot project (copy, project untouched):** `artifacts backfill --book
 BOOK-0001` registered `SOURCE-CH-0001`, `SOURCE-CH-0004` and
 `TRANSLATION-CH-0001..0004-it` in order — each translation carrying its source,
 the three locale rows and the previous chapter — completed `SOURCE-CH-0004`'s
@@ -1226,14 +1226,14 @@ class of failure nobody reads.
 the skill does not know is emitted without a provider pin instead of one it
 cannot be served through.
 
-## Fix: PDF title validation reads pdftotext raw (Landfall draft export) ✅
+## Fix: PDF title validation reads pdftotext raw (a pilot project draft export) ✅
 
 **Status: ✅ Done — 2026-08-26**
 
 **Problem:** `validate_pdf` checks `title not in text_result.stdout` against raw
 `pdftotext` output. Extraction breaks a line wherever the renderer wrapped and
 keeps the font's ligatures, so the check fails on titles that are present and
-correctly rendered. Measured on Landfall's draft edition, five of six chapters:
+correctly rendered. Measured on a pilot project's draft edition, five of six chapters:
 
 | Chapter | In the PDF text | Why the substring fails |
 |---|---|---|
@@ -1267,7 +1267,7 @@ A failed extraction gets its own message.
 passes publication validation, and a title that is really missing fails with its
 name in the message.
 
-**Verified on Landfall:** both draft editions validate against the titles taken
+**Verified on a pilot project:** both draft editions validate against the titles taken
 from their own manuscripts — `en` 78 pages, `it` 86 pages, six chapters each.
 
 **Found while doing it, not fixed here** — the manuscript heading is only forced
@@ -1286,7 +1286,7 @@ upstream, and the Italian translation reproduces it faithfully.
 **Problem 1 — the heading is forced to the contract title only when the style
 check finds nothing.** `recheck_style_closed_chapter` repairs the `# ` line on
 its clean branch; when the reviser runs, whatever heading the model returned is
-promoted unchanged, and `produce_chapter` never enforces it either. Landfall
+promoted unchanged, and `produce_chapter` never enforces it either. A pilot project
 shipped `Chapter Two — The Mistimed Dawn` and `III — Six Spoke, and the Sky
 Screamed` against contract titles carrying neither prefix, while four other
 chapters carry no prefix at all: three conventions in one book, and the
@@ -1294,7 +1294,7 @@ prefixes reach the EPUB, the PDF and the Italian translation.
 
 **Problem 2 — a designer title that is only the opening words of its own beat
 is accepted.** `title` is optional and preserved verbatim when present, and
-nothing checks what it contains. Measured on Landfall, three consecutive
+nothing checks what it contains. Measured on a pilot project, three consecutive
 chapters carry the first six words of beat one, lowercased and cut mid-phrase:
 
 | Chapter | title | beats[0] |
@@ -1317,7 +1317,7 @@ produces a real heading, which is what the other chapters got.
    the floor so a short title coinciding with a beat's opening word is not
    caught.
 
-**Note:** this does not rename Landfall's CH-0004/0005/0006, whose contracts are
+**Note:** this does not rename a pilot project's CH-0004/0005/0006, whose contracts are
 already written. Those three need real titles from the author, propagated to
 contract, manuscript and translation.
 
@@ -1342,7 +1342,7 @@ the chapter, and a designer cannot pass the opening of a beat off as a title.
 `required_output.chapters[0]` lists id, order, pov, beats, plants, reveals,
 target_words, imports, obligations and pivotal — no title — and `designer.md`
 does not mention the word. A field nobody specifies is a field the model fills
-by copying what is next to it: Landfall's CH-0004/0005/0006 carry the first six
+by copying what is next to it: a pilot project's CH-0004/0005/0006 carry the first six
 words of their own first beat, lowercased and cut mid-phrase. Downstream,
 `writer.md` says only "otherwise invent a concise title", with no constraint, so
 the chapters that reached the writer with no title got `Chapter Two — The
@@ -1376,7 +1376,7 @@ prompt asks, the validator checks.
 **Done when:** A book designed from scratch names its own chapters, and no
 chapter reaches the writer without a title having been asked for.
 
-**Does not retitle Landfall's CH-0004/0005/0006.** Their contracts are already
+**Does not retitle a pilot project's CH-0004/0005/0006.** Their contracts are already
 written, so the design capsule never runs for them again. Renaming them means
 redesigning the book or editing the three contracts and re-promoting those
 chapters — a separate decision.
@@ -1389,7 +1389,7 @@ chapters — a separate decision.
 proposal. A chapter that reaches the writer with no title — because the designer
 never gave one, or because the guard dropped a bad one — gets whatever the
 writer invents, held only by a line in the prompt. `_with_contract_heading`
-cannot help: it repairs a heading only when the contract names one. On Landfall
+cannot help: it repairs a heading only when the contract names one. On a pilot project
 that is now seventeen chapters, every one of them unwritten.
 
 The rule the writer is given has three clauses; the two that are mechanically
@@ -1506,10 +1506,10 @@ model the catalog configures.
 - [x] Advisor lens copied
 - [x] Test: the swaps hold, a configured non-default model resolves its pin and budget
 - [x] Test: 173 passed, 21 subtests (era 170)
-- [x] Reinstall, opencode global config, Landfall runtime sync
+- [x] Reinstall, opencode global config, a pilot project runtime sync
 - [x] Commit & push
 
-**Done when:** Landfall writes with qwen3.8-flash and reviews style with
+**Done when:** a pilot project writes with qwen3.8-flash and reviews style with
 glm-5.3-flash, and naming any configured model in `chorus.models` produces an
 advisor that can actually run.
 
@@ -1519,7 +1519,7 @@ advisor that can actually run.
 
 **Problem:** `_title_is_beat_prefix` ignores titles under four words, a floor
 chosen to spare a short title that coincides with its beat's opening. Measured
-against Landfall's twenty-one designer-written titles it catches none of the
+against a pilot project's twenty-one designer-written titles it catches none of the
 four beat-head titles that remain, because they are two and three words long:
 `The pre-eclipse vigil` (CH-0007), `A one-page coda` (CH-0027), `Lowlands
 flash-pockets` (CH-0009), `At waelu` (CH-0010). CH-0007 is already staged for
@@ -1543,7 +1543,7 @@ more than it protects.
 - [x] Rewrite the short-title test to encode the new trade-off
 - [x] Test: 173 passed, 21 subtests
 - [x] Reinstall ./install.sh --force
-- [x] Landfall: cleared CH-0009, CH-0010, CH-0027; CH-0007 left alone, see below
+- [x] A pilot project: cleared CH-0009, CH-0010, CH-0027; CH-0007 left alone, see below
 - [x] Commit & push
 
 **Done when:** A two-word beat head cannot pass as a chapter title, and a
@@ -1566,7 +1566,7 @@ number is correct and correctly localized, and the check calls it changed. The
 translator gets one repair attempt carrying the failure reason, so the loop
 teaches it to keep the source's separator.
 
-That is not hypothetical: Landfall's Italian edition writes `1.31 g` five times,
+That is not hypothetical: a pilot project's Italian edition writes `1.31 g` five times,
 `5.8` four times and `0.2%` once, in CH-0004, CH-0005 and CH-0007. Italian
 typography wants the comma. The validator did not merely reject a good
 translation, it shaped a wrong one — and the failure was read as the
@@ -1587,7 +1587,7 @@ splits into two tokens and fails; that limitation predates this and is left.
 **Done when:** A translation may write its own decimal separator, and a number
 that actually changed is still caught.
 
-**The ten numbers already in Landfall's Italian text are not corrected here.**
+**The ten numbers already in a pilot project's Italian text are not corrected here.**
 Fixing the validator stops the pressure; it does not undo what the pressure
 produced. `1.31 g` ×5 in CH-0004, `5.8` ×3 in CH-0005 and once in CH-0007,
 `0.2%` once in CH-0005.
@@ -1599,7 +1599,7 @@ produced. `1.31 g` ×5 in CH-0004, `5.8` ×3 in CH-0005 and once in CH-0007,
 **Problem 1 — chorus calls record no cost.** `run_chorus` bypasses
 `claim_task`/`promote_task` deliberately (advisory, at-most-once not required)
 and writes `advisor-<slug>.json` with `findings`, `suggestions`, `raw` and
-`envelope_hash`. No tokens, no cost, no session. On Landfall that is eight
+`envelope_hash`. No tokens, no cost, no session. On a pilot project that is eight
 advisors over seven rounds — fifty-six billed provider calls outside the
 telemetry, including the two most expensive models in the catalog. Asked what
 grok had cost, the honest answer was an estimate from list prices.
@@ -1623,7 +1623,7 @@ receives it, and the two languages differ only by a path segment.
 2. The pin check resolves an advisor's own model through `_expected_pin`
    instead of the primary. Variant checking stays where it was.
 3. Editions are named `<title-slug>-<language>[.draft].<ext>`, so the file is
-   `landfall-the-lost-candle-it.draft.pdf`. The directory keeps the id, which is
+   `<project>-<title>-it.draft.pdf`. The directory keeps the id, which is
    the machine path.
 
 **Tasks:**
@@ -1653,7 +1653,7 @@ the provider reported and leaves the rest `None`.
 
 **Problem:** `_edition_stem` was applied to the two output files and to the EPUB
 manifest, but the PDF manifest still built its name from `book_id`, so an export
-produced `landfall-the-lost-candle-it.draft.pdf` next to
+produced `<project>-<title>-it.draft.pdf` next to
 `BOOK-0001.draft.pdf.manifest.json`. The replacement matched `.epub.manifest`
 and never looked for the PDF one. The temporary render path
 `.{book_id}{suffix}.pdf.rendering` has the same shape and a worse consequence:
@@ -1913,7 +1913,7 @@ Indenting is not the fix. The real envelope re-serialised with `indent=1` is the
 
 **Problem:** in one evening a single book stopped eight times, and every stop needed a person at the keyboard. The failures were different; the reason the work halted was the same four things.
 
-1. **Envelope ceilings are arbitrary constants, and they hard-fail.** The designer's input budget is 20000 tokens; the pinned model's context window is 1310720. The ceiling is 1.5% of what the model can physically accept, and crossing it raises `ContextOverflowError` and stops the book. A project knob can raise it, so every time a book's canon grows somebody edits `book-forge.yaml` and reruns. Measured on Margherita: the spine call estimates 10639 tokens and a chapter slice 15027, against a knob of 16000 — 973 tokens of headroom, on a canon that grows with every chapter written.
+1. **Envelope ceilings are arbitrary constants, and they hard-fail.** The designer's input budget is 20000 tokens; the pinned model's context window is 1310720. The ceiling is 1.5% of what the model can physically accept, and crossing it raises `ContextOverflowError` and stops the book. A project knob can raise it, so every time a book's canon grows somebody edits `book-forge.yaml` and reruns. Measured on a pilot project: the spine call estimates 10639 tokens and a chapter slice 15027, against a knob of 16000 — 973 tokens of headroom, on a canon that grows with every chapter written.
 2. **Deterministic failures park the task and the whole run.** A length truncation, an unparseable answer or a failed validation sets the task to `blocked` and the run to `blocked`, and the next command refuses with `Run does not accept dispatch while blocked`. The cure is a human typing `resume --resolve-blocked TASK:retry` — which is exactly what the engine would do on its own. The human contributes latency, not judgement.
 3. **A stale claim is only healed on pause or promote.** `_settle_run` orphans an attempt whose lease expired and which the provider never accepted, but nothing calls it at dispatch, so the task sits `running` and the next command answers `Task is not ready`. The cure is `pause` followed by `resume`, typed by hand, changing nothing the engine could not decide alone.
 4. **There is no driver.** `run_next` executes exactly one step and raises when there is nothing to do; design, chapters, translation and export are stitched together by whoever is at the terminal. Every stop is therefore a human stop, and a book is a few hundred steps.
@@ -1950,7 +1950,7 @@ Indenting is not the fix. The real envelope re-serialised with `indent=1` is the
 
 **Problem:** `recover_before_dispatch` orphans a stale attempt only when the provider never accepted it, which is right — an accepted call may have completed and charged, so it cannot be silently retried. But the accepted case then has no handler at all: `recover_run`, which converts an accepted attempt whose lease expired into `outcome_unknown` and blocks the run, is **defined and called from nowhere in the codebase**. So such an attempt stays `running` for ever, its task never enters the ready frontier, and the next command answers `Task is not ready` — the one failure that must reach a person is the one that reaches nobody.
 
-Live on Margherita: `ATT-0078` is `running`, `provider_accepted: true`, lease expired **169 minutes** ago, and the driver would report an unhelpful readiness error instead of naming the decision.
+Live on a pilot project: `ATT-0078` is `running`, `provider_accepted: true`, lease expired **169 minutes** ago, and the driver would report an unhelpful readiness error instead of naming the decision.
 
 **Fix:** `recover_before_dispatch` calls `recover_run` first. A never-accepted stale attempt goes back to `pending` as it does today; an accepted one becomes `outcome_unknown`, the run blocks, and `advance` halts naming the task and the command that resolves it.
 
@@ -2005,11 +2005,11 @@ Live on Margherita: `ATT-0078` is `running`, `provider_accepted: true`, lease ex
 
 **Status: ✅ Done — 2026-08-27**
 
-**Problem:** `opencode run` truncates an attachment at about 50 KB, on top of the 2000-character line limit already handled. Landfall's design envelope is 146358 bytes, so the model reads a third of it — and because JSON keys are serialised in sorted order, `task` sits near the end, which means **the contract is precisely the part that is cut**. The model said so itself, in the answer that stopped the run:
+**Problem:** `opencode run` truncates an attachment at about 50 KB, on top of the 2000-character line limit already handled. One pilot project's design envelope is 146358 bytes, so the model reads a third of it — and because JSON keys are serialised in sorted order, `task` sits near the end, which means **the contract is precisely the part that is cut**. The model said so itself, in the answer that stopped the run:
 
 > The supplied envelope is truncated at 50 KB — the `task` object's `chunk` field, which names this call's chunk, sits in the unread remainder past line 439.
 
-It then declined to guess a chapter range, which is the right call: emitting the wrong range would be worse than emitting nothing. The spine call before it had succeeded only because "spine" is guessable. Margherita's envelope is around 40 KB and slips under, which is why the same book design behaves differently in the two projects.
+It then declined to guess a chapter range, which is the right call: emitting the wrong range would be worse than emitting nothing. The spine call before it had succeeded only because "spine" is guessable. Another pilot project's envelope is around 40 KB and slips under, which is why the same book design behaves differently in the two projects.
 
 Where the size comes from, measured on the failing envelope: `worldbuilding` **85102 bytes**, `brief` 18263, `chapter_outline` 8949, `spine` 4920 — and the whole canon context only 24011 across 43 blocks. One document is 70% of every call.
 
@@ -2091,7 +2091,7 @@ The instruction that produced it is one I wrote this morning: *"Mechanisms, prop
 
 **Status: ✅ Done — 2026-08-27**
 
-**Problem:** the receipt read contracts on disk and the design task's state, and reported `ready_to_write: true` for a book whose independent audit had just returned a blocking finding — the drowned person in Margherita's design flips from a man to a young woman to a boy across four chapters, and a mid-century photograph clashes with a drowning twenty years ago. `advance` halted correctly and said so; the receipt beside it said the opposite.
+**Problem:** the receipt read contracts on disk and the design task's state, and reported `ready_to_write: true` for a book whose independent audit had just returned a blocking finding — the drowned person in a pilot project's design flips from a man to a young woman to a boy across four chapters, and a mid-century photograph clashes with a drowning twenty years ago. `advance` halted correctly and said so; the receipt beside it said the opposite.
 
 **Fix:** readiness reads `design-audit.json` too. A blocking finding there means the book would be written around a contradiction, so the receipt says `NOT ready to write`, names the findings that hold it, and lists the chapters each one touches.
 
@@ -2139,7 +2139,7 @@ A second cost sits behind it: every finding already names the chapters it touche
 
 **Status: ✅ Done — 2026-08-27**
 
-**Problem:** watched live on Margherita: the chapters 9-16 slice came back truncated twice in a row, and the third try is the last before the slice fails. The provider's own numbers say why — **reasoning 27045 tokens against output 4955**, on a ceiling near 32000. The model spent its budget thinking and had nothing left to write eight chapters with.
+**Problem:** watched live on a pilot project: the chapters 9-16 slice came back truncated twice in a row, and the third try is the last before the slice fails. The provider's own numbers say why — **reasoning 27045 tokens against output 4955**, on a ceiling near 32000. The model spent its budget thinking and had nothing left to write eight chapters with.
 
 `_run_design_chunk` builds the envelope once and calls it up to three times with the same bytes. A truncation is not noise: it says the answer asked for does not fit. Repeating the request unchanged has no reason to succeed, and each repeat is paid for.
 
@@ -2589,7 +2589,7 @@ Two entries above this one recorded conclusions this contradicts, and both need 
 - [x] Test: a pass that returns no JSON is halved
 - [x] Correct the two entries above that record the wrong cause
 - [x] Suite green: 385 passed, 23 subtests (era 370). Reinstall, commit & push
-- [x] Margherita's audit clears, and the first three chapters are written — **verified 2026-09-02**, and both halves were already true before anyone looked: `AUDIT-UNI-0001` and `AUDIT-BOOK-0001` succeeded, and `manuscript/chapters` holds three chapters. The work was done and the box was never ticked, which is the failure this plan keeps finding in itself
+- [x] A pilot project's audit clears, and the first three chapters are written — **verified 2026-09-02**, and both halves were already true before anyone looked: `AUDIT-UNI-0001` and `AUDIT-BOOK-0001` succeeded, and `manuscript/chapters` holds three chapters. The work was done and the box was never ticked, which is the failure this plan keeps finding in itself
 
 **Done when:** The auditor is asked a question it can finish answering.
 
@@ -2662,7 +2662,7 @@ It stopped because of which path it was on. `execute_book_design` audits with `r
 - [x] `_advance_needs_design` keeps the stage due while the verdict is blocking, so the driver dispatches the repair instead of printing `stages none` beside the findings
 - [x] Test: a succeeded-but-blocking audit does not finish the stage
 - [x] Suite green: 412 passed, 23 subtests (era 401). Reinstall, commit & push
-- [x] Margherita's design clears (`design_clean`, 0 blocking) and CH-0001..0003 are written, translated, exported and published
+- [x] A pilot project's design clears (`design_clean`, 0 blocking) and CH-0001..0003 are written, translated, exported and published
 
 **Done when:** Reaching the audit late does not cost the book its repair.
 
@@ -2694,7 +2694,7 @@ There is a second cost above it. On the resume path the engine re-audits the who
 - [x] Test: a truncated slice is retried smaller, not silently dropped
 - [x] Test: a repair that produces nothing at all is an error, not a clean return
 - [x] Suite green: 418 passed, 23 subtests (era 412). Reinstall, commit & push
-- [x] Margherita's design clears (`design_clean`, 0 blocking) and CH-0001..0003 are written, translated, exported and published
+- [x] A pilot project's design clears (`design_clean`, 0 blocking) and CH-0001..0003 are written, translated, exported and published
 
 **Done when:** A repair that could not be delivered says so.
 
@@ -2724,7 +2724,7 @@ Forty-six percent of the call is the digest of the thirty-nine chapters it is no
 - [x] Test: the chapters a finding names are in the neighbourhood even when far away
 - [x] Test: the neighbours either side are included, and the ends of the book do not break it
 - [x] Suite green: 424 passed, 23 subtests (era 418). Reinstall, commit & push
-- [x] Margherita's design clears (`design_clean`, 0 blocking) and CH-0001..0003 are written, translated, exported and published
+- [x] A pilot project's design clears (`design_clean`, 0 blocking) and CH-0001..0003 are written, translated, exported and published
 
 **Done when:** The cost of a repair is set by what it rewrites.
 
@@ -2748,7 +2748,7 @@ So a chapter keeps its id and its place, and a repair that needs an event to hap
 - [x] Test: a repair that renumbers twice fails with both chapters named
 - [x] Test: a repair that keeps the orders is merged untouched
 - [x] Suite green: 429 passed, 23 subtests (era 424). Reinstall, commit & push
-- [x] Margherita's design clears (`design_clean`, 0 blocking) and CH-0001..0003 are written, translated, exported and published
+- [x] A pilot project's design clears (`design_clean`, 0 blocking) and CH-0001..0003 are written, translated, exported and published
 
 **Done when:** A repair changes what a chapter does, never which chapter it is.
 
@@ -2781,7 +2781,7 @@ Reading the raw newline as the newline it plainly is loses nothing: it decodes t
 
 **Status: ✅ Done — 2026-08-29**
 
-**Problem:** landfall's premise is that the story happens on Kepler-442b four millennia after five ships landed. The author wants the reader to meet that world as a world — the weight, the metered light, the machines that must be fed — and to learn what it is only at a reveal placed late in the book, told by a character who knows. The engine has no way to hold a fact back, and three of its parts actively push the other way. The cold-reader is instructed to flag ungrounded terms and missing setup, which is precisely what a withheld premise produces on every page. The reviser repairs what the cold-reader flags, and the cheapest repair is a sentence of explanation. The designer, handed a brief whose first six words name the planet, writes it into the book's premise and from there into chapter one. None of the three is malfunctioning: each assumes everything the reader needs is meant to be on the page.
+**Problem:** one pilot project's premise is that the story happens on Kepler-442b four millennia after five ships landed. The author wants the reader to meet that world as a world — the weight, the metered light, the machines that must be fed — and to learn what it is only at a reveal placed late in the book, told by a character who knows. The engine has no way to hold a fact back, and three of its parts actively push the other way. The cold-reader is instructed to flag ungrounded terms and missing setup, which is precisely what a withheld premise produces on every page. The reviser repairs what the cold-reader flags, and the cheapest repair is a sentence of explanation. The designer, handed a brief whose first six words name the planet, writes it into the book's premise and from there into chapter one. None of the three is malfunctioning: each assumes everything the reader needs is meant to be on the page.
 
 **Fix:** a book declares what it withholds, and the engine decides which role gets to see it.
 
@@ -2791,7 +2791,7 @@ The engine writes that list into `design.md` and copies it into every chapter co
 
 The cold-reader is the fresh reader and never receives `fact` at any point. It receives the `seen_as` rows and one instruction: a row on this list is not missing setup, and asking for it to be explained is out of scope. What it should flag instead is prose that explains one early.
 
-The canon-auditor already refuses a reveal fired before the chapter the arc places it in — it caught four of those in margherita. It needs one addition: a withheld row revealed before its `revealed_in` is blocking, named with both chapters.
+The canon-auditor already refuses a reveal fired before the chapter the arc places it in — it caught four of those in another pilot project. It needs one addition: a withheld row revealed before its `revealed_in` is blocking, named with both chapters.
 
 The whole field is optional. A book that declares no `withheld` list behaves exactly as it does today.
 
@@ -2814,17 +2814,17 @@ The whole field is optional. A book that declares no `withheld` list behaves exa
 
 **Status: ✅ Done — 2026-08-29**
 
-**Correction to "A book can withhold its premise".** The leak check matches every `never_write` entry case-insensitively. That is right for a common noun and wrong for a proper noun, and the difference is not cosmetic: `Earth` is the fact being withheld, `earth` is the ground under a character's feet. Landfall is a book of fens, salt and gold-mud, so `the earth under her feet` is a sentence it will write, and the check as shipped rejects that draft and sends a correct chapter back to be rewritten. The same holds for `Kepler` against no ordinary word at all, which is the point: an entry the author capitalised is a name.
+**Correction to "A book can withhold its premise".** The leak check matches every `never_write` entry case-insensitively. That is right for a common noun and wrong for a proper noun, and the difference is not cosmetic: `Earth` is the fact being withheld, `earth` is the ground under a character's feet. This pilot project is a book of fens, salt and gold-mud, so `the earth under her feet` is a sentence it will write, and the check as shipped rejects that draft and sends a correct chapter back to be rewritten. The same holds for `Kepler` against no ordinary word at all, which is the point: an entry the author capitalised is a name.
 
 **Fix:** an entry containing an uppercase letter is matched as written; an all-lowercase entry keeps the case-insensitive match it has now. The author chooses which by how they write the word, and the designer prompt says so.
 
-**Also found, in landfall's own list rather than in the engine:** two entries collide with canon that means something else. `colony` and `colonies` name the native Hwen memory-colonies, which predate the fleet and are a biological colony in the sense a coral reef is — PLC-0014 is titled "The Hwen Colony", so the entry forbids the writer from naming a place that exists. `alien` appears in CHR-0007 as `surface alien memories`, meaning unfamiliar. Both come off the list; `colonist`, `colonists`, `colonise` and `colonize` stay, because those carry the fact. `another world` and `other worlds` come off as well — a person can be in another world without having come from one.
+**Also found, in that pilot project's own list rather than in the engine:** two entries collide with canon that means something else. `colony` and `colonies` name the native Hwen memory-colonies, which predate the fleet and are a biological colony in the sense a coral reef is — PLC-0014 is titled "The Hwen Colony", so the entry forbids the writer from naming a place that exists. `alien` appears in CHR-0007 as `surface alien memories`, meaning unfamiliar. Both come off the list; `colonist`, `colonists`, `colonise` and `colonize` stay, because those carry the fact. `another world` and `other worlds` come off as well — a person can be in another world without having come from one.
 
 **Tasks:**
 - [x] `_withheld_leak` matches an entry with an uppercase letter case-sensitively, an all-lowercase entry case-insensitively
 - [x] `designer.md` says which spelling produces which match
 - [x] Test: `Earth` is caught and `the earth under her feet` is not; `ship` is still caught as `Ship`. The old case-blind test failed as written, which surfaced a hole the plan had not seen: an all-caps `EARTH` in a heading or an epigraph escaped a name matched as written, so a capitalised entry is now matched in its own spelling and in its all-caps rendering
-- [x] Landfall's `never_write` drops `colony`, `colonies`, `alien`, `aliens`, `extraterrestrial`, `another world`, `other worlds`
+- [x] A pilot project's `never_write` drops `colony`, `colonies`, `alien`, `aliens`, `extraterrestrial`, `another world`, `other worlds`
 - [x] Suite green: 459 passed, 33 subtests (era 457, 30). Reinstall, commit & push
 
 **Done when:** A chapter is not sent back for writing the word "earth" about soil.
@@ -2833,7 +2833,7 @@ The whole field is optional. A book that declares no `withheld` list behaves exa
 
 **Status: ⛔ Superseded on 2026-08-29 by "A design call is bounded by construction, not by the book". Correct as far as it went, and too narrow: it moved the withheld list out of the spine without touching the chapter outline, which is the part whose size is the book's size.**
 
-**Correction to "A book can withhold its premise".** Putting `withheld` in the spine's required output made the spine too big to answer. Landfall's design failed three times in a row on it, and the telemetry is unambiguous: attempt one returned 15822 bytes cut off in the middle of the `withheld` block — the last thing the model was writing — and attempts two and three returned nothing at all, at `input 42241, reasoning 31999, output 0`. That is the ceiling this project has now hit four times: reasoning plus output do not pass roughly 32000 tokens, and a request large enough to be worth thinking hard about consumes the whole budget thinking.
+**Correction to "A book can withhold its premise".** Putting `withheld` in the spine's required output made the spine too big to answer. A pilot project's design failed three times in a row on it, and the telemetry is unambiguous: attempt one returned 15822 bytes cut off in the middle of the `withheld` block — the last thing the model was writing — and attempts two and three returned nothing at all, at `input 42241, reasoning 31999, output 0`. That is the ceiling this project has now hit four times: reasoning plus output do not pass roughly 32000 tokens, and a request large enough to be worth thinking hard about consumes the whole budget thinking.
 
 The spine already asks for the premise, the entry state, the arc, the exit boundary and a one-line row for every one of 27 chapters. It answered that on 2026-08-27 at 13298 bytes. Adding a list of withheld facts to the same answer is what pushed it over, and the spine is the one chunk that cannot be rescued: `_halve_chunk` splits a chunk by its range of chapters, the spine has no range, so a truncated spine goes straight to a blocked task.
 
@@ -2849,7 +2849,7 @@ The chunk runs only when the book's brief carries a non-empty `reader_knowledge`
 - [ ] Test: a brief with `reader_knowledge` produces the extra call and the rows reach both the design and the chapter slices; a brief without it produces neither the call nor the rows
 - [ ] Test: the spine is asked for no withheld list
 - [x] Suite green: 814 passed, 405 subtests. Reinstall, commit & push
-- [x] Re-run landfall's design
+- [x] Re-run a pilot project's design
 
 **Done when:** The spine answers at the size it answered before this feature existed.
 
@@ -2857,7 +2857,7 @@ The chunk runs only when the book's brief carries a non-empty `reader_knowledge`
 
 **Status: ✅ Done — opened 2026-08-29**
 
-**Why the previous entry was replaced.** It proposed moving `withheld` out of the spine because the spine had just failed three times. That would have worked today and failed again at a longer book, because the spine's real problem is not the withheld list: the spine's answer contains one row per chapter, so its size is the book's size. Landfall has 27 chapters and that answer came to 13298 bytes on 2026-08-27. At sixty chapters it does not fit whatever else is in it.
+**Why the previous entry was replaced.** It proposed moving `withheld` out of the spine because the spine had just failed three times. That would have worked today and failed again at a longer book, because the spine's real problem is not the withheld list: the spine's answer contains one row per chapter, so its size is the book's size. A pilot project has 27 chapters and that answer came to 13298 bytes on 2026-08-27. At sixty chapters it does not fit whatever else is in it.
 
 **The invariant this project has never written down and has now broken four times:** every model call in the design and audit path has an input and an output bounded by a constant, independent of how many chapters the book has. The engine decides the split — that lesson is already recorded in `_run_book_design_chunked` and was applied to the chapter slices, to the audit windows and to the repair. It was never applied to the five places below, which is why a longer book still breaks.
 
@@ -2892,7 +2892,7 @@ The audit's schedule pass becomes a fold. It walks the book in fixed windows, ea
 - [x] Test: a 200-chapter book, every design and audit envelope under a fixed bound
 - [x] Test: a 27-chapter book still produces the same chapters, so this is a change of shape and not of content
 - [x] Suite green: 471 passed, 195 subtests (era 459, 33). Reinstall, commit & push
-- [x] Re-run landfall's design
+- [x] Re-run a pilot project's design
 
 **Done when:** The number of chapters changes how many calls a design costs, and nothing else about it.
 
@@ -2900,7 +2900,7 @@ The audit's schedule pass becomes a fold. It walks the book in fixed windows, ea
 
 **Status: ✅ Done — opened 2026-08-29**
 
-**Correction to "A design call is bounded by construction, not by the book".** `_reveal_candidates` offers the designer only the chapters from two thirds of the way in, and the constant is written into the engine. That is one book's taste compiled into every book. Landfall's designer, given that window, chose the last chapter of twenty-six: the truth and the climax in the same scene, and the reader holding the key for a handful of pages.
+**Correction to "A design call is bounded by construction, not by the book".** `_reveal_candidates` offers the designer only the chapters from two thirds of the way in, and the constant is written into the engine. That is one book's taste compiled into every book. A pilot project's designer, given that window, chose the last chapter of twenty-six: the truth and the climax in the same scene, and the reader holding the key for a handful of pages.
 
 The author wants it earlier, and named the model: in *The Sword of Shannara* the history of the Great Wars is told early, and the rest of the book is read by that light. The revelation is the lens, not the ending.
 
@@ -2916,9 +2916,9 @@ The engine keeps only the rule it can justify: never CH-0001, because a truth to
 - [x] `designer.md`: the candidates are the author's window, the telling is placed inside it, and a truth with layers is several rows revealed in ascending order rather than one row carrying everything
 - [x] Test: a brief that names an early window gets early candidates; a brief that names none gets the final third; the cap holds in both
 - [x] Test: CH-0001 is never a candidate, whatever the window says
-- [x] Landfall's brief carries the window the author chose
+- [x] A pilot project's brief carries the window the author chose
 - [x] Suite green: 483 passed, 202 subtests (era 471, 195). Reinstall, commit & push
-- [x] Re-run landfall's design
+- [x] Re-run a pilot project's design
 
 **Done when:** Moving the revelation is an edit to the brief, not to the engine.
 
@@ -2926,7 +2926,7 @@ The engine keeps only the rule it can justify: never CH-0001, because a truth to
 
 **Status: ✅ Done — opened 2026-08-29**
 
-**What happened.** Landfall's `withheld` chunk came back empty three times and blocked the design, which the driver then restarted from the spine, re-paying nine chorus calls to arrive at the same wall. The chunk's envelope is 154473 bytes. Its task is 119729 of those, and 85102 of the task — 71% — is `worldbuilding.md`, a document this call has no use for. It is asked for a handful of rows: the truth, what a person living in the world experiences instead, which chapter tells it and who does the telling. It works from the author's `reader_knowledge`, the spine, the chapters it may choose between, and the canon summaries that let it name a teller.
+**What happened.** A pilot project's `withheld` chunk came back empty three times and blocked the design, which the driver then restarted from the spine, re-paying nine chorus calls to arrive at the same wall. The chunk's envelope is 154473 bytes. Its task is 119729 of those, and 85102 of the task — 71% — is `worldbuilding.md`, a document this call has no use for. It is asked for a handful of rows: the truth, what a person living in the world experiences instead, which chapter tells it and who does the telling. It works from the author's `reader_knowledge`, the spine, the chapters it may choose between, and the canon summaries that let it name a teller.
 
 **Two things are wrong, and they are different.**
 
@@ -2947,15 +2947,15 @@ And a rangeless chunk gets the rescue a ranged one has: when it exhausts its att
 - [x] Test: a rangeless chunk that answers only on the reduced capsule completes the design instead of blocking it
 - [x] Test: the reduced retry is a last resort, not the first call
 - [x] Suite green: 491 passed, 206 subtests (era 483, 202). Reinstall, commit & push
-- [x] Re-run landfall's design
+- [x] Re-run a pilot project's design
 
 **Done when:** A call that comes back empty is asked again with less, whatever kind of chunk it is.
 
 ## The slice width is measured, not guessed ⏳
 
-**Status: ⏳ Not started — opened 2026-08-29, to be worked once landfall's design closes**
+**Status: ⏳ Not started — opened 2026-08-29, to be worked once a pilot project's design closes**
 
-**What this run measured.** `BOOK_DESIGN_SLICE_SIZE = 8` was set on margherita and carried to landfall unchanged. On landfall every chapter slice needed two or three attempts: chapters 1-8 answered on the third, 9-16 on the second, and 17-24 came back empty three times and was halved into 17-20 and 21-24. Seven calls paid for three slices, and the discovery happened at run time against a paid provider. The engine already knows how to split when a chunk is too big; what it does not know is how wide a slice should have been in the first place.
+**What this run measured.** `BOOK_DESIGN_SLICE_SIZE = 8` was set on one pilot project and carried to another unchanged. On the second every chapter slice needed two or three attempts: chapters 1-8 answered on the third, 9-16 on the second, and 17-24 came back empty three times and was halved into 17-20 and 21-24. Seven calls paid for three slices, and the discovery happened at run time against a paid provider. The engine already knows how to split when a chunk is too big; what it does not know is how wide a slice should have been in the first place.
 
 **Why a wider constant is not the fix.** Eight was a guess that fitted one book. Four would be a guess that fits this one. The author's constraint is explicit: there will be longer books with denser chapters carrying more per chapter, so any single number is a guess that will be wrong later, and being wrong costs three empty calls per slice to find out.
 
@@ -2963,11 +2963,11 @@ And a rangeless chunk gets the rescue a ranged one has: when it exhausts its att
 
 Leave the constant as the opening width only, and make it the width the engine starts from before it knows anything, not the width it uses all the way through.
 
-**A third case, measured on the repair pass.** After landfall's design failed validation, the retry carries a repair context — the list of blocking findings and the hint — inside the capsule. Chapters 1-8, which had answered whole twice, then truncated and had to be halved. So the width that fits depends on what the capsule is carrying at that moment, not only on the book: the same slice of the same book is too wide on a repair pass and fits on a first pass. A width chosen once, however carefully measured, is wrong for half the passes the engine makes.
+**A third case, measured on the repair pass.** After a pilot project's design failed validation, the retry carries a repair context — the list of blocking findings and the hint — inside the capsule. Chapters 1-8, which had answered whole twice, then truncated and had to be halved. So the width that fits depends on what the capsule is carrying at that moment, not only on the book: the same slice of the same book is too wide on a repair pass and fits on a first pass. A width chosen once, however carefully measured, is wrong for half the passes the engine makes.
 
-**And the right width is not one width.** Landfall split 17-24 into 17-20 and then 17-20 again into 17-18 and 19-20, while 1-8 and 9-16 answered whole. The chapters that would not fit are the ones carrying the revelation: CH-0017 and CH-0018 hold the first two withheld layers, so their contracts carry far heavier plants and reveals than a chapter of crossing does. A book's density is concentrated where something happens, and the engine can see that before it calls — the outline and the withheld rows already tell it which chapters do the revealing. A slice containing a reveal chapter should be narrower than one that does not, decided in advance rather than discovered by three empty calls.
+**And the right width is not one width.** A pilot project split 17-24 into 17-20 and then 17-20 again into 17-18 and 19-20, while 1-8 and 9-16 answered whole. The chapters that would not fit are the ones carrying the revelation: CH-0017 and CH-0018 hold the first two withheld layers, so their contracts carry far heavier plants and reveals than a chapter of crossing does. A book's density is concentrated where something happens, and the engine can see that before it calls — the outline and the withheld rows already tell it which chapters do the revealing. A slice containing a reveal chapter should be narrower than one that does not, decided in advance rather than discovered by three empty calls.
 
-**The audit's own widths, measured 2026-08-31 across two full runs of landfall.** `SCHEDULE_WINDOW_SIZE = 8` never once succeeded on this book. Every eight-chapter fold split to four, and most of those split to two, and several of those to one: 1-8, 5-8, 17-24, 17-20, 21-24, 25-26 all came back empty in both runs. `BOOK_AUDIT_SLICE_SIZE = 2` held for the windows except at 19-20 and 23-24, which are reveal chapters.
+**The audit's own widths, measured 2026-08-31 across two full runs of a pilot project.** `SCHEDULE_WINDOW_SIZE = 8` never once succeeded on this book. Every eight-chapter fold split to four, and most of those split to two, and several of those to one: 1-8, 5-8, 17-24, 17-20, 21-24, 25-26 all came back empty in both runs. `BOOK_AUDIT_SLICE_SIZE = 2` held for the windows except at 19-20 and 23-24, which are reveal chapters.
 
 And the reason is not payload size. The fold envelopes measured 11.0k tokens at chapters 1-4, 13.9k at 9-16, 15.4k at 17-24, 12.5k at 21-22 — against a ceiling of 32k, with the open-promise ledger growing 0 → 37 rows and contributing little, since the shared capsule dominates. An eight-chapter fold fails at 13.9k while a two-chapter fold succeeds at 11.4k: 2.5k of input apart. What varies is how much the model has to reason about, which tracks the number of chapters in the slice and their density — so sizing a slice by its byte count would be measuring the wrong thing, and the telemetry to size it by is the output the slice produced, not the input it carried.
 
@@ -2981,13 +2981,13 @@ And the reason is not payload size. The fold envelopes measured 11.0k tokens at 
 - [x] Test: a book of light chapters is not split more than it needs to be
 - [x] Suite green: 675 passed, 405 subtests. Reinstall, commit & push
 
-**Measured on landfall's own `chunk_telemetry`, which is what this entry was waiting for.** Output tokens per chapter contract: 788 at chapters 1-4, 933 at 5-8, 958 at 9-12, 1003 at 13-16, 897 at 17-20, 1210 at 21-22, 1558 at 23-24, 1329 at 25-26. **A factor of two inside one book**, and the heavy end is where the reveals are.
+**Measured on a pilot project's own `chunk_telemetry`, which is what this entry was waiting for.** Output tokens per chapter contract: 788 at chapters 1-4, 933 at 5-8, 958 at 9-12, 1003 at 13-16, 897 at 17-20, 1210 at 21-22, 1558 at 23-24, 1329 at 25-26. **A factor of two inside one book**, and the heavy end is where the reveals are.
 
 And the same shape as everything else measured this week: the input barely moves — every slice sat around 50000 tokens — while reasoning ran 12922 to 28513 against a ceiling of 32000. A two-chapter slice reached 28513. So a slice sized by its byte count would be measuring the wrong thing, which is why the width comes from the output the finished slices produced.
 
-**Three changes, each with its number.** The opening width drops from 8 to 4, because every four-chapter slice answered and the eight-chapter ones were halved. Every later slice is sized from the heaviest chapter measured so far rather than the average, because the chapter that overruns is the one that had most to say. And a slice holding a chapter the withheld rows reveal in is built narrow before it is called: on landfall that produces `17-18` immediately, which is where the engine arrived after three empty calls.
+**Three changes, each with its number.** The opening width drops from 8 to 4, because every four-chapter slice answered and the eight-chapter ones were halved. Every later slice is sized from the heaviest chapter measured so far rather than the average, because the chapter that overruns is the one that had most to say. And a slice holding a chapter the withheld rows reveal in is built narrow before it is called: on a pilot project that produces `17-18` immediately, which is where the engine arrived after three empty calls.
 
-`SCHEDULE_WINDOW_SIZE` drops from 8 to 4 on the same evidence — across two full runs of landfall an eight-chapter fold never once answered, so eight bought three empty calls and then made the narrow calls anyway.
+`SCHEDULE_WINDOW_SIZE` drops from 8 to 4 on the same evidence — across two full runs of a pilot project an eight-chapter fold never once answered, so eight bought three empty calls and then made the narrow calls anyway.
 
 **Six existing tests assumed the width was eight.** They were made independent of the constant rather than re-pointed at the new number, so the next person who tunes it does not have to find them: the schedule tests derive their windows from `SCHEDULE_WINDOW_SIZE`, the cache test derives its slug from `BOOK_DESIGN_SLICE_SIZE`, and the coverage assertions check that every chapter is accounted for exactly once however the slices came out.
 
@@ -2997,7 +2997,7 @@ And the same shape as everything else measured this week: the input barely moves
 
 **Status: ✅ Done — opened 2026-08-29**
 
-**What happened.** Landfall's design was killed at its twenty-seventh call, and the engine had nothing to show for the other twenty-six. Nine chorus calls, the spine, three outline slices, the withheld list and fourteen chapter-contract calls — ninety-five minutes of work — were on disk as `raw-*.txt` files that nothing ever reads back. A book design writes its artifacts once, at the end, when every chunk has answered; anything that interrupts it burns the whole run.
+**What happened.** A pilot project's design was killed at its twenty-seventh call, and the engine had nothing to show for the other twenty-six. Nine chorus calls, the spine, three outline slices, the withheld list and fourteen chapter-contract calls — ninety-five minutes of work — were on disk as `raw-*.txt` files that nothing ever reads back. A book design writes its artifacts once, at the end, when every chunk has answered; anything that interrupts it burns the whole run.
 
 That is not an accident of today. These runs take an hour and a half, and a kill, a reboot, a dropped connection or a design that fails its third retry all cost the same: everything.
 
@@ -3007,7 +3007,7 @@ Only an answer that was accepted is written: never a truncation, never an empty 
 
 A cached answer reports zero cost, because the run that paid for it already counted it, and carries `cached: true` so a receipt says which calls were real.
 
-It covers the two paths that make these runs long: the chorus advisors and the design chunks — twenty-eight of landfall's thirty-eight calls. Each advisor builds its own envelope with its own role, so the hashes are distinct and one advisor cannot be served another's answer.
+It covers the two paths that make these runs long: the chorus advisors and the design chunks — twenty-eight of a pilot project's thirty-eight calls. Each advisor builds its own envelope with its own role, so the hashes are distinct and one advisor cannot be served another's answer.
 
 **The audit is deliberately not cached, and the suite is what said so.** With the audit cached, the repair loop ran to exhaustion without making a single call. The auditor is never shown a chapter's beats, so a repair that rewrites only beats leaves its question byte-identical, and the remembered verdict came straight back: the same blocking finding, forever. Beyond that loop there is a reason of kind rather than of mechanism — a design chunk is content and an audit is a judgment. Remembering a judgment makes a spurious blocking finding permanent, with no retry able to overturn it. So the ten audit calls of a killed run are lost, and that is the right trade: they are the cheap end of the run, and the repair loop depends on being able to ask again.
 
@@ -3024,7 +3024,7 @@ It covers the two paths that make these runs long: the chorus advisors and the d
 - [x] Test: a truncated answer is not remembered, so the retry still happens
 - [x] Test: two advisors never share an entry
 - [x] Suite green: 506 passed, 206 subtests (era 491). Reinstall, commit & push
-- [x] Resume landfall's design
+- [x] Resume a pilot project's design
 
 **And the run that taught us this can still be recovered.** Its answers are on disk beside the envelopes that produced them, and the hash is the sha256 of exactly those envelope bytes — so the entries the cache would have written can be written now. `runtime backfill-cache` walks a run's attempts, pairs each `envelope-<slug>.json` with its accepted `raw-<slug>.txt`, and remembers the pair under the task the attempt belonged to. A hash that no longer matches simply never hits, so the command cannot serve a wrong answer: the worst it can do is nothing.
 
@@ -3034,7 +3034,7 @@ It covers the two paths that make these runs long: the chorus advisors and the d
 - [x] Never backfill a slug with no accepted answer, an empty body, or an entry that already exists
 - [x] Test: a run's answers become cache hits; a truncated slug is skipped; a changed envelope does not hit
 
-**Correction, found by using it — 2026-08-29.** The backfill walked a run's attempts in name order and kept the first accepted answer for each hash, skipping any later one as already remembered. Landfall's `RUN-0028` holds fifteen attempts accumulated over days, and two of them — ATT-0010 with four accepted answers and ATT-0011 with ten — had asked the spine the identical question and been given two different valid answers. The first one won, so the cache served ATT-0010's spine, and because every later chunk carries the spine in its capsule, ATT-0011's fourteen chapter-contract answers became unreachable: their envelopes name a spine the engine no longer produces.
+**Correction, found by using it — 2026-08-29.** The backfill walked a run's attempts in name order and kept the first accepted answer for each hash, skipping any later one as already remembered. A pilot project's `RUN-0028` holds fifteen attempts accumulated over days, and two of them — ATT-0010 with four accepted answers and ATT-0011 with ten — had asked the spine the identical question and been given two different valid answers. The first one won, so the cache served ATT-0010's spine, and because every later chunk carries the spine in its capsule, ATT-0011's fourteen chapter-contract answers became unreachable: their envelopes name a spine the engine no longer produces.
 
 The hash chain did its job — a different spine invalidates everything downstream, so nothing incoherent was assembled — but the choice of which answer to keep was made by directory order, which is no reason at all.
 
@@ -3051,13 +3051,13 @@ The hash chain did its job — a different spine invalidates everything downstre
 
 **Status: ✅ Done — opened 2026-08-29**
 
-**Measured on landfall, not guessed.** `BOOK_AUDIT_SLICE_SIZE = 5` was set when five chapters answered where ten did not. On landfall five almost never answers: `window-6-10` came back empty, then `6-8`, then `6-7`, and only `6-6` and `7-7` answered — in a minute each. The first audit attempt died outright when `window-11-11` came back empty, because a window of one chapter cannot be halved and the pass had nothing left to try.
+**Measured on a pilot project, not guessed.** `BOOK_AUDIT_SLICE_SIZE = 5` was set when five chapters answered where ten did not. On a pilot project five almost never answers: `window-6-10` came back empty, then `6-8`, then `6-7`, and only `6-6` and `7-7` answered — in a minute each. The first audit attempt died outright when `window-11-11` came back empty, because a window of one chapter cannot be halved and the pass had nothing left to try.
 
 **And it is not the envelope.** An audit window of five chapters is 48400 bytes and a window of one is 41803 — against the design's 150000. The input is small either way. What fails is the judgment: reading a run of chapters for contradictions is the kind of question this model spends its whole completion budget thinking about, and above a certain width it emits nothing at all. So the width that works is decided by the difficulty of the question, not by the size of the payload, which is why measuring it on one book and carrying the number to another was always going to break.
 
 **Fix, in two parts.**
 
-The window becomes two chapters, which is where landfall converges, with headroom deliberately on the small side: a window too narrow costs one extra call, a window too wide costs three empty ones and then the narrow calls anyway.
+The window becomes two chapters, which is where a pilot project converges, with headroom deliberately on the small side: a window too narrow costs one extra call, a window too wide costs three empty ones and then the narrow calls anyway.
 
 And an audit pass that cannot be halved gets the rescue the design chunks were given: before failing, it is asked once more with the bulk of its scope removed. Today a single-chapter window that comes back empty ends the audit, which ends the design, which burns one of three attempts.
 
@@ -3068,7 +3068,7 @@ And an audit pass that cannot be halved gets the rescue the design chunks were g
 - [x] Test: the reduced pass is a last resort, never the first call
 - [x] Test: twenty-six chapters produce thirteen windows and the schedule fold is unchanged
 - [x] Suite green: 508 passed, 341 subtests (era 506, 206). Reinstall, commit & push
-- [x] Re-run landfall's audit
+- [x] Re-run a pilot project's audit
 
 **What narrowing costs, and the direction that would not cost it.** Measured on the same envelopes: a five-chapter window is 48400 bytes and a one-chapter window is 41803, so a chapter adds about 1650 bytes and roughly 40000 — 84% — is fixed: the role prompt, the arc, the premise, and 24097 bytes of canon blocks, all carried identically whatever the width. Per chapter checked that is 41800 bytes at a width of one, 21700 at two, 9700 at five. Narrowing to one costs more than four times as much for the same work.
 
@@ -3097,7 +3097,7 @@ And the prompt says what evidence is: a chapter or a canon block, never a promis
 - [x] Test: a finding citing a promise the pass is itself returning binds too
 - [x] Test: a promise that cannot be placed still fails closed
 - [x] Suite green: 513 passed, 341 subtests (era 508). Reinstall, commit & push
-- [x] Re-run landfall's audit
+- [x] Re-run a pilot project's audit
 
 **Done when:** The auditor is not punished for using a name the engine gave it.
 
@@ -3123,7 +3123,7 @@ The safety property is unchanged — no blocking finding stands on evidence that
 - [x] Test: a finding with only bad citations is set aside, not blocking, and appears in the record
 - [x] Test: an audit with one bad citation still returns a verdict for every other pass
 - [x] Suite green: 515 passed, 341 subtests (era 513). Reinstall, commit & push
-- [x] Re-run landfall's audit
+- [x] Re-run a pilot project's audit
 
 **What the suite corrected, mid-change.** Four tests asserted that *any* unresolvable citation fails the design closed, whatever its severity — a stronger property than the one this entry set out to keep, and the right one: a citation nobody can look up means the audit is confused or the artifacts have moved, and either way a person has to look. Setting such a finding quietly aside would have let a design pass that should not have.
 
@@ -3135,7 +3135,7 @@ So the audit finishes, writes its verdict on every pass that did resolve, and th
 
 **Status: ✅ Done — opened 2026-08-30**
 
-**Correction to the schedule fold, and to the invariant I wrote the same day.** The fold asks each pass to return the whole set of promises still open. So the size of the answer grows with how much the book has promised: by chapter eleven the pass must restate thirty or forty promises verbatim before it reaches anything of its own. Landfall's audit died there — `schedule-11-11`, three attempts, then the reduced pass, then blocked.
+**Correction to the schedule fold, and to the invariant I wrote the same day.** The fold asks each pass to return the whole set of promises still open. So the size of the answer grows with how much the book has promised: by chapter eleven the pass must restate thirty or forty promises verbatim before it reaches anything of its own. A pilot project's audit died there — `schedule-11-11`, three attempts, then the reduced pass, then blocked.
 
 The telemetry leaves no room for another reading: `input 6087, output 0, reasoning 32000, reason length`. Six thousand tokens of input. It is not the context. The attempt before it wrote 2339 bytes and stopped mid-list, enumerating `OP-0001` through `OP-0011` one at a time.
 
@@ -3155,7 +3155,7 @@ A paid id that matches nothing carried is reported and ignored rather than faili
 - [x] Test: a paid id nobody carried is reported, and the pass still counts
 - [x] Test: the answer of the twentieth window is no larger than the answer of the second
 - [x] Suite green: 521 passed, 341 subtests (era 515). Reinstall, commit & push
-- [x] Re-run landfall's audit
+- [x] Re-run a pilot project's audit
 
 **Done when:** A pass in the middle of a long book answers as briefly as a pass at its start.
 
@@ -3167,7 +3167,7 @@ A paid id that matches nothing carried is reported and ignored rather than faili
 
 But that reason only bites **when the design has changed**. Between a hung call and its retry the proposal is identical byte for byte, and replaying the answers already paid for is not a stale verdict: it is the same verdict to the same question.
 
-**What it has cost.** Landfall's audit has now been run five times. Each died differently — a window that could not be halved, a promise id the engine had handed out, a mistyped block prefix, a fold answer that grew with the book, and finally a call that hung for 900 seconds — and each fix let the next run get further, the last reaching twenty-eight passes and eleven folds. But every retry re-ran the whole audit from the first window, because nothing was remembered. Roughly eight hours of provider time to get one verdict that still has not landed.
+**What it has cost.** A pilot project's audit has now been run five times. Each died differently — a window that could not be halved, a promise id the engine had handed out, a mistyped block prefix, a fold answer that grew with the book, and finally a call that hung for 900 seconds — and each fix let the next run get further, the last reaching twenty-eight passes and eleven folds. But every retry re-ran the whole audit from the first window, because nothing was remembered. Roughly eight hours of provider time to get one verdict that still has not landed.
 
 **Fix.** The audit's passes read and write the call cache like the design's chunks do. And `_repair_blocked_design` clears the audit cache for that book before it re-audits a proposal it has changed, which is the one moment the old objection applies. A crash, a timeout or a kill then costs the call that was in flight; a repair costs a real re-audit.
 
@@ -3178,7 +3178,7 @@ But that reason only bites **when the design has changed**. Between a hung call 
 - [x] Test: a repair round re-asks rather than replaying the verdict it just failed on — `test_design_repair` proves it by passing at all: its fixture answers blocking then clean, so a replayed verdict would leave the design blocked
 - [x] Test: the repair loop still terminates when the auditor keeps blocking
 - [x] Suite green: 525 passed, 341 subtests (era 521). Reinstall, commit & push
-- [x] Re-run landfall's audit
+- [x] Re-run a pilot project's audit
 
 **Done when:** A hung call costs a call.
 
@@ -3186,7 +3186,7 @@ But that reason only bites **when the design has changed**. Between a hung call 
 
 **Status: ✅ Done — opened 2026-08-30**
 
-**Landfall's first completed audit blocked on four findings, and three of them are the engine's fault.** `_audit_chunk_scope` gives every pass the proposal minus its chapters — which carries `entry_state` and `exit_boundary` — and the prompt never says what those are. So a window reading chapters nine and ten was handed the book's opening state and read it as its own: *"the entry state the window opens from states that the Lost Candle is still cold in the Counting nave and that Binta does not yet know the Heart exists"*, against chapters where the company is already on the road carrying both. That is not a contradiction. That is the book proceeding.
+**A pilot project's first completed audit blocked on four findings, and three of them are the engine's fault.** `_audit_chunk_scope` gives every pass the proposal minus its chapters — which carries `entry_state` and `exit_boundary` — and the prompt never says what those are. So a window reading chapters nine and ten was handed the book's opening state and read it as its own: *"the entry state the window opens from states that the Beacon is still cold in the Counting nave and that Binta does not yet know the Heart exists"*, against chapters where the company is already on the road carrying both. That is not a contradiction. That is the book proceeding.
 
 The same reading produced the finding against chapter nineteen — *"the entry_state places Binta before her first sighting, so no trial record exists"* — and the schedule pass on chapter ten. Only the fourth finding, that chapter nineteen executes the relay severance the arc places at twenty-three, stands on its own, and even it leans part of its argument on the same mistake.
 
@@ -3201,7 +3201,7 @@ The same reading produced the finding against chapter nineteen — *"the entry_s
 - [x] Test: a book short enough to fit one window carries both
 - [x] Test: the schedule fold follows the same rule
 - [x] Suite green: 529 passed, 341 subtests (era 525). Reinstall, commit & push
-- [x] Re-audit landfall and read the findings that survive
+- [x] Re-audit a pilot project and read the findings that survive
 
 **Measured while fixing it.** The canon-auditor's role prompt is now 1951 tokens, and it rides in every audit call — thirty-odd of them per book. It has grown through today's corrections, each of which earned its line, and a budget test that had been sized with headroom now sits 51 tokens over. Nobody is measuring that growth; the same "measure, don't guess" that applies to slice widths applies to what every call is made to carry.
 
@@ -3211,7 +3211,7 @@ The same reading produced the finding against chapter nineteen — *"the entry_s
 
 **Status: ✅ Done — opened 2026-08-30**
 
-**Found immediately after fixing the window scoping.** A design whose audit already blocked skips the audit and repairs against the verdict on disk — deliberately, because rediscovering a known list costs thirty calls. But landfall's stored verdict was built by an auditor that had just been corrected: three of its four findings came from a pass reading the book's opening as its own boundary, and the fix changed both the scope and the prompt. The engine went to repair against them anyway, because a record on disk has no memory of what produced it.
+**Found immediately after fixing the window scoping.** A design whose audit already blocked skips the audit and repairs against the verdict on disk — deliberately, because rediscovering a known list costs thirty calls. But a pilot project's stored verdict was built by an auditor that had just been corrected: three of its four findings came from a pass reading the book's opening as its own boundary, and the fix changed both the scope and the prompt. The engine went to repair against them anyway, because a record on disk has no memory of what produced it.
 
 The call cache already solves this shape for calls: an answer is keyed by the hash of the envelope that produced it, so a changed prompt or a changed capsule simply misses. A verdict has no such key.
 
@@ -3224,7 +3224,7 @@ The call cache already solves this shape for calls: an answer is keyed by the ha
 - [x] Test: a stored blocking verdict is repaired against when the prompt is unchanged
 - [x] Test: the same verdict is re-audited once the prompt changes
 - [x] Suite green: 533 passed, 341 subtests (era 529). Reinstall, commit & push
-- [x] Re-audit landfall
+- [x] Re-audit a pilot project
 
 **Done when:** Correcting the auditor cannot leave its old conclusions standing.
 
@@ -3254,7 +3254,7 @@ Earlier today the same shape arrived as evidence that would not resolve, and aga
 - [x] Test: the audit reaches its verdict with a malformed row in the middle, and the verdict is `needs_review`
 - [x] Test: a response that is not an object still fails
 - [x] Suite green: 537 passed, 346 subtests (era 533, 341). Reinstall, commit & push
-- [x] Re-audit landfall
+- [x] Re-audit a pilot project
 
 **Done when:** No single row a model writes can cost more than itself.
 
@@ -3262,7 +3262,7 @@ Earlier today the same shape arrived as evidence that would not resolve, and aga
 
 **Status: ✅ Done — 2026-08-30**
 
-**Too blunt, by my own hand this morning.** When a repair changes the proposal the engine forgets every remembered audit pass, so the re-audit runs all thirty from the first window: two and a half to three hours per repair round, and landfall has two rounds available.
+**Too blunt, by my own hand this morning.** When a repair changes the proposal the engine forgets every remembered audit pass, so the re-audit runs all thirty from the first window: two and a half to three hours per repair round, and a pilot project has two rounds available.
 
 The reason for forgetting is sound and narrow: a remembered verdict would answer a question the repair has moved. But a repair touches four chapters. A window on chapters twenty-one and twenty-two asks a question a change at chapter eight cannot reach — its scope is its own chapters and the digest of its neighbours, and neither has moved.
 
@@ -3287,7 +3287,7 @@ The reason for forgetting is sound and narrow: a remembered verdict would answer
 
 **Status: ✅ Done — 2026-08-31**
 
-**The fourth of the same family tonight, and the widest.** Landfall's second audit blocked on findings like *"PROM-0043 promised that the line he will write last is in blood would land at CH-0040"* and *"PROM-0041 promised Flint's snow-death at CH-0040"*. The book has twenty-six chapters. CH-0040 does not exist.
+**The fourth of the same family tonight, and the widest.** A pilot project's second audit blocked on findings like *"PROM-0043 promised that the line he will write last is in blood would land at CH-0040"* and *"PROM-0041 promised Flint's snow-death at CH-0040"*. The book has twenty-six chapters. CH-0040 does not exist.
 
 Counted across the fold answers: **thirty-nine of fifty-nine promises — 66% of the ledger — name an `expected_in` that is not a chapter of this book**: fourteen at CH-0030, thirteen at CH-0035, eleven at CH-0040, one at CH-0033. The auditor then reasons soundly from false premises — a promise due at forty, paid at twenty-three, fires early — and blocks. Six chapters were about to be rewritten to satisfy it, on the last repair round available.
 
@@ -3304,7 +3304,7 @@ The engine accepts whatever a pass writes into `added` and carries it forward, t
 - [x] Test: a promise with no expected_in is kept
 - [x] Test: a promise whose own chapter does not exist is dropped
 - [x] Suite green: 564 passed, 354 subtests (era 542, 346). Reinstall, commit & push
-- [x] Re-audit landfall from the repaired design
+- [x] Re-audit a pilot project from the repaired design
 
 **Done when:** No finding rests on a chapter the book does not have.
 
@@ -3337,7 +3337,7 @@ Found while writing the tests, and fixed here: a stored verdict was checked agai
 
 **Status: ✅ Done — 2026-08-31**
 
-**Measured on landfall.** Ten characters in canon, one `#voice` block among them — CHR-0001's. Three of the four points of view have none: Weyr, Ren, Flint. Six chapter contracts name a POV whose voice does not exist, so six chapters would be written with the character's summary and no voice at all.
+**Measured on a pilot project.** Ten characters in canon, one `#voice` block among them — CHR-0001's. Three of the four points of view have none: Weyr, Ren, Flint. Six chapter contracts name a POV whose voice does not exist, so six chapters would be written with the character's summary and no voice at all.
 
 The guard that should have caught it is the reason it passed. `validate` asks that a chapter import its POV's `#summary` and `#voice` — but only `if value in known_blocks`. A block that was never written is not in the index, so the requirement disappears exactly when the block is missing. The check is on the import, and the hole is in the canon.
 
@@ -3357,7 +3357,7 @@ The universe designer is asked for `voice` in the characters chunk and returned 
 - [x] Test: `validate` blocks on a POV with no voice block in canon
 - [x] Test: the cast is sliced when it exceeds the slice size
 - [x] Suite green: 564 passed, 354 subtests (era 542, 346). Reinstall, commit & push
-- [x] Landfall: the missing voices written, the chapters re-imported
+- [x] A pilot project: the missing voices written, the chapters re-imported
 
 **Done when:** No chapter is written against a character the canon does not describe.
 
@@ -3365,9 +3365,9 @@ The universe designer is asked for `voice` in the characters chunk and returned 
 
 **Status: ✅ Done — 2026-08-31**
 
-**Measured on landfall's re-audit, twenty minutes in.** Six windows answered, and the seventh died on `OpenCode call for canon-auditor produced no result in 900s`. The run ended there; nothing was written; the six answers survive only in the call cache.
+**Measured on a pilot project's re-audit, twenty minutes in.** Six windows answered, and the seventh died on `OpenCode call for canon-auditor produced no result in 900s`. The run ended there; nothing was written; the six answers survive only in the call cache.
 
-The message is the one that matters. `run_opencode_role` reports a timeout two ways: with a session id on the wire it is `ProviderOutcomeUnknown` — the provider accepted the call, a retry may pay twice, and that is a person's judgement. With nothing on the wire it is a plain `BookForgeError`, which means nothing was accepted and nothing was paid for. Landfall got the second, and the engine ended a seventeen-pass run over a call it could simply have asked again.
+The message is the one that matters. `run_opencode_role` reports a timeout two ways: with a session id on the wire it is `ProviderOutcomeUnknown` — the provider accepted the call, a retry may pay twice, and that is a person's judgement. With nothing on the wire it is a plain `BookForgeError`, which means nothing was accepted and nothing was paid for. A pilot project got the second, and the engine ended a seventeen-pass run over a call it could simply have asked again.
 
 The audit already knows what to do with a pass that gives no answer: halve it, and if it cannot be halved, ask about the chapter alone. A call that timed out with nothing accepted **is** a pass that gave no answer. It should reach that rescue instead of the exit.
 
@@ -3384,7 +3384,7 @@ The audit already knows what to do with a pass that gives no answer: halve it, a
 - [x] Test: a timeout carrying a session id still raises `ProviderOutcomeUnknown`
 - [x] Test: a design chunk that times out is split rather than ending the design
 - [x] Suite green: 569 passed, 354 subtests (era 564). Reinstall, commit & push
-- [x] Re-audit landfall
+- [x] Re-audit a pilot project
 
 The repair loop got the same treatment: a quiet call there becomes an empty answer and the halving already in place handles it.
 
@@ -3394,7 +3394,7 @@ The repair loop got the same treatment: a quiet call there becomes an empty answ
 
 **Status: ✅ Done — 2026-08-31**
 
-**Found on landfall, one command after the fix above.** The audit died mid-run with six windows answered, and `resume --resolve-unknown AUDIT-BOOK-0001:retry` — the command the halt message itself names — ended in `KeyError: 'attempt'`.
+**Found on a pilot project, one command after the fix above.** The audit died mid-run with six windows answered, and `resume --resolve-unknown AUDIT-BOOK-0001:retry` — the command the halt message itself names — ended in `KeyError: 'attempt'`.
 
 Two paths write the state and neither writes the other's field. Lease recovery walks the attempts and marks the task `outcome_unknown` from the attempt's side; `_set_attempt_failure` pops the task's `attempt` pointer. Together they leave a task in the one state that demands an explicit resolution, with nothing to resolve it against — and the only way out was editing `plan.json` by hand.
 
@@ -3412,9 +3412,9 @@ Two paths write the state and neither writes the other's field. Lease recovery w
 
 **Status: ✅ Done — 2026-08-31**
 
-**Caught watching landfall's re-audit, one line before it could bite.** A pass that cannot be halved is asked once more about its chapter alone. If that last call goes quiet the window is now set aside and the audit goes on — but only when the provider timed out. An answer that comes back and will not parse, which is what this model does when it spends its whole budget reasoning, still raises and ends the run.
+**Caught watching a pilot project's re-audit, one line before it could bite.** A pass that cannot be halved is asked once more about its chapter alone. If that last call goes quiet the window is now set aside and the audit goes on — but only when the provider timed out. An answer that comes back and will not parse, which is what this model does when it spends its whole budget reasoning, still raises and ends the run.
 
-So the rescue covers the rarer failure and not the common one. Landfall's first audit died at `window-11-11` on exactly the common one, and the alone-call was written to fix it; the alone-call's own failure was left fatal.
+So the rescue covers the rarer failure and not the common one. A pilot project's first audit died at `window-11-11` on exactly the common one, and the alone-call was written to fix it; the alone-call's own failure was left fatal.
 
 **Fix.** The last resort has no next resort. Whatever comes back from it — nothing, or something unusable — the window is recorded as unread and the audit moves to the next pass. What it could not read is on the record; ending the run puts every pass that did answer on the floor and asks a person, which is the thing being removed.
 
@@ -3432,7 +3432,7 @@ So the rescue covers the rarer failure and not the common one. Landfall's first 
 
 **Status: ✅ Done — 2026-09-01**
 
-Landfall's design is closed and not one chapter is written, so the model that writes the prose can still be changed for nothing. Today it cannot be changed on its own: `_write_agents` writes `model: {MODEL}` into every role file in `ROLE_SPECS`, so the writer is DeepSeek v4 Flash because the canon-auditor is. `variant` is the only knob that a role owns — the writer runs at `low`, the judge at `max`.
+A pilot project's design is closed and not one chapter is written, so the model that writes the prose can still be changed for nothing. Today it cannot be changed on its own: `_write_agents` writes `model: {MODEL}` into every role file in `ROLE_SPECS`, so the writer is DeepSeek v4 Flash because the canon-auditor is. `variant` is the only knob that a role owns — the writer runs at `low`, the judge at `max`.
 
 Three things block a per-role model. `_write_agents` has no source for it. `record_execution` verifies the provider receipt against `expected_models = {MODEL, ...}` for any role in `ROLE_SPECS`, so a receipt from another model is refused as a broken pin. And the envelope does not name the model that will answer it, so the same chapter contract asked of two models hashes to one cache key and the second model would be handed the first's draft.
 
@@ -3461,15 +3461,15 @@ Three things block a per-role model. `_write_agents` has no source for it. `reco
 - [x] The bake-off makes every plan write on the way back, on one thread: three threads racing on `plan.json` killed the third candidate with two already paid for
 - [x] The spine bound test compares two briefs of equal length, so one character of brief no longer decides a token
 - [x] Suite green: 590 passed, 354 subtests (era 573). Reinstall, commit & push
-- [x] `margherita` runtime regenerated from its own config, its writer left on DeepSeek at `low`; `opencode.json` came out byte-identical
-- [x] Run it on landfall CH-0001 with `deepseek-v4-flash-0731`, `glm-5.3-flash` and `qwen3.8-flash`: three drafts, three of three usable
+- [x] A pilot project's runtime regenerated from its own config, its writer left on DeepSeek at `low`; `opencode.json` came out byte-identical
+- [x] Run it on a pilot project's CH-0001 with `deepseek-v4-flash-0731`, `glm-5.3-flash` and `qwen3.8-flash`: three drafts, three of three usable
 - [x] Set `roles.writer` — model and variant both — to the model the user picks, and record the choice here
 
 **Measured on CH-0001, 2000 words, all three at `high`.** The completion budget is reasoning and output together against a ceiling near 32000, and that is where the three separated: `deepseek-v4-flash` spent 25383 reasoning plus 3698 output, 29081 of about 32000, leaving 2900 on a chapter of median length in a book whose longest asks 2600 words. `glm-5.3-flash` spent 12035 and `qwen3.8-flash` 12817. Two designs of this same project have already died on that ceiling, so a writer that arrives within three thousand tokens of it on an average chapter is a run that ends on the long ones.
 
 The other measurements. Words against a 2000 target: deepseek 1982, glm 1702, qwen 2036. Cost for the chapter: $0.0060, $0.0038, $0.0079, which over the book's 54600 words is $0.17, $0.12 and $0.21 — no model is chosen or refused on price here. Proper nouns invented against canon: deepseek none, glm one ship, qwen one ship and a speaking character who does not exist, which is an obligation the canon audit would open rather than a prop.
 
-**Chosen: `glm-5.3-flash` at `high`,** written into landfall's `book-forge.yaml`. Its known cost is the word count: 1702 against 2000, and at that rate the book comes out around eight thousand words short of its design. The writer's validation band is 70-140% of target, so it cannot drift further than that, and the shortfall is visible per chapter.
+**Chosen: `glm-5.3-flash` at `high`,** written into a pilot project's `book-forge.yaml`. Its known cost is the word count: 1702 against 2000, and at that rate the book comes out around eight thousand words short of its design. The writer's validation band is 70-140% of target, so it cannot drift further than that, and the shortfall is visible per chapter.
 
 **Left open, deliberately.** The reviser writes prose too and is still pinned to DeepSeek. Both roles read the same style preset, so the register is nominally shared, but a chapter written by one model and repaired by another is two hands on the same paragraph. Pinning `roles.reviser` to the writer's model is one line, and it was not taken without asking.
 
@@ -3479,7 +3479,7 @@ The other measurements. Words against a 2000 target: deepseek 1982, glm 1702, qw
 
 **Status: ✅ Done — 2026-09-01**
 
-**Found on landfall's first Italian edition.** The locale style ruled `passato remoto` for action without excepting stative and durative verbs, and the translator was still on the default `low` effort, so three chapters came back with `Binta stette` for "Binta stood the watch" and with calques rendered word by word — `teneva i suoi polmoni dal dimenticare` for "kept her lungs from forgetting". Both causes are fixed where they live: the style now makes the imperfetto the base tense and forbids the remoto forms that stop a reader, and `roles.translator` is pinned to a model and an effort. Redoing the work is then a matter of asking again.
+**Found on a pilot project's first Italian edition.** The locale style ruled `passato remoto` for action without excepting stative and durative verbs, and the translator was still on the default `low` effort, so three chapters came back with `Binta stette` for "Binta stood the watch" and with calques rendered word by word — `teneva i suoi polmoni dal dimenticare` for "kept her lungs from forgetting". Both causes are fixed where they live: the style now makes the imperfetto the base tense and forbids the remoto forms that stop a reader, and `roles.translator` is pinned to a model and an effort. Redoing the work is then a matter of asking again.
 
 Nothing asks again. `translate run` translates a chapter only when its target file is absent, so a chapter whose style, glossary or model has changed is never revisited — the engine detects the staleness well enough to refuse publication, and offers no way to answer it. `reset --scope prose` does revisit it, by deleting the English manuscript with it: a hundred minutes of writing thrown away to redo five minutes of translation. What is left is deleting the locale's chapter files by hand, which is the move this project treats as the unforgivable one, because it fixes one directory and reaches no future run.
 
@@ -3494,7 +3494,7 @@ Nothing asks again. `translate run` translates a chapter only when its target fi
 - [x] Test: resetting one locale leaves another locale's chapters in place
 - [x] Test: `--scope prose` still removes what it removed before, so the existing guard does not move
 - [x] Suite green: 598 passed, 354 subtests (era 590). Reinstall, commit & push
-- [x] Redo landfall's Italian with the corrected style and `glm-5.3-flash` at `high`, re-export both languages, update the four files already on Drive in place so the links keep working
+- [x] Redo a pilot project's Italian with the corrected style and `glm-5.3-flash` at `high`, re-export both languages, update the four files already on Drive in place so the links keep working
 
 **Measured.** The reset removed three chapter files and the two Italian editions, and the re-translation wrote them again from the corrected style: `Binta stette` became `Binta era di guardia`, and the four Drive files were updated at their existing ids, so every link handed out before this still resolves. The English manuscript was not touched, which is the whole point of the scope — the redo cost five minutes of translation and nothing of the hundred minutes of writing.
 
@@ -3504,7 +3504,7 @@ Nothing asks again. `translate run` translates a chapter only when its target fi
 
 **Status: ✅ Done — 2026-09-01**
 
-The prose has a review stack — cold reader, technical editor, four style reviewers, reviser. A translation has one call and nobody reads it. Landfall's Italian shipped `Binta stette` for "Binta stood the watch" and `teneva i suoi polmoni dal dimenticare` for "kept her lungs from forgetting", and the pipeline reported success both times.
+The prose has a review stack — cold reader, technical editor, four style reviewers, reviser. A translation has one call and nobody reads it. A pilot project's Italian shipped `Binta stette` for "Binta stood the watch" and `teneva i suoi polmoni dal dimenticare` for "kept her lungs from forgetting", and the pipeline reported success both times.
 
 `_translation_validation` already refuses real defects: numbers that do not match the source, heading or scene structure that differs, a length ratio outside 0.45–2.2, source-language fragments left in, English title case in a locale that does not use it. It is deterministic, blocking, and free. What it cannot see is the target language: nothing reads the locale style or the glossary, so a decision written there reaches the translator's prompt and is never checked against the answer.
 
@@ -3534,7 +3534,7 @@ The judgement half is a `translation-critic` role: source and translation side b
 - [x] Test: a critic finding citing nothing is set aside and never becomes a repair
 - [x] Test: a repair that fixes two of three findings records the third and does not stop the run
 - [x] Suite green: 617 passed, 354 subtests. Reinstall, commit & push
-- [x] Run it over landfall's three Italian chapters and report what it finds — 48 findings repaired across the three, including `Sua` for *Mine* reversing who belongs to whom, and `Acceava` and `soffavano`, which are not Italian words
+- [x] Run it over a pilot project's three Italian chapters and report what it finds — 48 findings repaired across the three, including `Sua` for *Mine* reversing who belongs to whom, and `Acceava` and `soffavano`, which are not Italian words
 
 **Reopened once, on the first real run.** The critic's answer for CH-0001 came back truncated mid-string: every finding quotes the source, the translation and the exact replacement, three strings each, and a chapter with a dozen findings does not fit the 3000-token ceiling the call was given. The engine did the right thing — set the pass aside, recorded it, carried on — and produced nothing usable.
 
@@ -3560,9 +3560,9 @@ An answer bounded by a constant is the invariant this whole engine is built on, 
 
 **Status: ✅ Done — 2026-09-01**
 
-**Found on landfall, one command after the translation reset.** Re-translating died on `Execution receipt is immutable`: the claim was given `ATT-0040`, whose directory already held a receipt from the run that wrote chapter one.
+**Found on a pilot project, one command after the translation reset.** Re-translating died on `Execution receipt is immutable`: the claim was given `ATT-0040`, whose directory already held a receipt from the run that wrote chapter one.
 
-`claim_task` allocates from the plan — `_next_id([row["id"] for row in plan["attempts"]], "ATT-")` — and the plan is not the record of what exists. Landfall has 207 attempt directories on disk and 69 attempts in its plan; every reset drops the attempts of the tasks it drops, and settled runs prune more. The directories stay, because they are the audit trail. So the counter walks back over ground that is already occupied, and the first claim to reach an occupied id dies on the immutability guard that exists to protect exactly that evidence.
+`claim_task` allocates from the plan — `_next_id([row["id"] for row in plan["attempts"]], "ATT-")` — and the plan is not the record of what exists. A pilot project has 207 attempt directories on disk and 69 attempts in its plan; every reset drops the attempts of the tasks it drops, and settled runs prune more. The directories stay, because they are the audit trail. So the counter walks back over ground that is already occupied, and the first claim to reach an occupied id dies on the immutability guard that exists to protect exactly that evidence.
 
 This is not a defect of the translation scope. Any reset has always been able to do it; the translation scope is simply the first one used on a project old enough to have the gap.
 
@@ -3581,7 +3581,7 @@ This is not a defect of the translation scope. Any reset has always been able to
 
 **Status: ✅ Done — 2026-09-01**
 
-**Measured on landfall's three Italian chapters.** The check reported twelve terms missing. Five were real — `Contatori`, `il Conteggio`, `il Vault`, `il tenente di ronda`, and a chapter rendering `the gate` without the phrase its row fixes. Seven were the check being wrong, and it was wrong in four distinct ways, all in the matcher rather than in the translation:
+**Measured on a pilot project's three Italian chapters.** The check reported twelve terms missing. Five were real — `Contatori`, `il Conteggio`, `il Vault`, `il tenente di ronda`, and a chapter rendering `the gate` without the phrase its row fixes. Seven were the check being wrong, and it was wrong in four distinct ways, all in the matcher rather than in the translation:
 
 The target's leading article is matched literally, and Italian contracts it: the row says `il registro di riva`, the chapter says `del registro di riva`, and the term is reported missing while sitting in the sentence. A word under five letters is matched without tolerating inflection, so `mano della palude` does not recognise `mani della palude`, which is what the chapter says. Parentheticals are stripped from the source side of a row and not from the target, so `i ripetitori a specchio (via degli specchi)` is looked for with its gloss attached. And one row is malformed — `**wind / foggia — the boatman's rig**` puts the row's own note inside the term, which makes `wind` a glossary term and flags every chapter that contains one of the commonest words in English.
 
@@ -3596,13 +3596,13 @@ Four out of ten right is usable as advice and would have been a disaster as a ga
 - [x] Test: `mani della palude` satisfies `mano della palude`
 - [x] Test: a target with a parenthetical gloss is matched without it
 - [x] Test: a malformed row does not turn a common source word into a term
-- [x] Test: the five real misses on landfall are still reported
+- [x] Test: the five real misses on a pilot project are still reported
 - [x] The article is dropped from the rendering looked for and never from the term looked up: English tells `the Wall` from `wall` by that article, and dropping it flagged the row against six ordinary walls
 - [x] A capitalised term is matched case-sensitively, for the same reason
 - [x] The inflection tail is one letter and the pattern is anchored: an open tail read `watch-lieutenancy` as `watch-lieutenant` and called a correct rendering of the office a missing rendering of the person
 - [x] Measured again on the same three chapters: twelve flags became one, and the one is a judgement the critic is there to make
 - [x] Suite green: 628 passed, 354 subtests (era 621). Reinstall, commit & push
-- [x] Fix landfall's malformed glossary row at the source
+- [x] Fix a pilot project's malformed glossary row at the source
 - [x] Re-review the three Italian chapters so the real misses are repaired, re-export, update Drive
 
 **Done when:** Every term the check reports is a term the translation is missing.
@@ -3611,7 +3611,7 @@ Four out of ten right is usable as advice and would have been a disaster as a ga
 
 **Status: ✅ Done — 2026-09-01**
 
-**Found on the final review of landfall's Italian.** One chapter of three was read. CH-0002's critic answered with prose instead of the contract, and CH-0003 then died on `Run does not accept dispatch while blocked` — not because anything was wrong with CH-0003, but because the failure on the chapter before it had blocked the run.
+**Found on the final review of a pilot project's Italian.** One chapter of three was read. CH-0002's critic answered with prose instead of the contract, and CH-0003 then died on `Run does not accept dispatch while blocked` — not because anything was wrong with CH-0003, but because the failure on the chapter before it had blocked the run.
 
 Two defects, and both are the same sentence written twice: this pass is advisory and behaves as though it were not.
 
@@ -3627,7 +3627,7 @@ And it asks once. The translator gets a repair, the audit halves a window and th
 - [x] Test: a critic that fails twice sets the chapter aside, leaves the run running, and the next chapter is still read
 - [x] Test: a failure on one chapter does not stop the chapters after it in a multi-chapter review
 - [x] Suite green: 630 passed, 354 subtests (era 628). Reinstall, commit & push
-- [x] Re-run the review over landfall's three chapters and report what each one got — three chapters read where one was read before, and CH-0003's later failure to answer readably no longer stops CH-0001 or CH-0002
+- [x] Re-run the review over a pilot project's three chapters and report what each one got — three chapters read where one was read before, and CH-0003's later failure to answer readably no longer stops CH-0001 or CH-0002
 
 **Done when:** No chapter goes unread because of what happened to another one.
 
@@ -3635,7 +3635,7 @@ And it asks once. The translator gets a repair, the audit halves a window and th
 
 **Status: ✅ Done — 2026-09-02**
 
-**Found on landfall's CH-0003, in the pass that fixed the layer above.** The critic returned thirteen findings, ten of them meaning, and the repair that carried them came back containing `volle` — a form the locale forbids. The gate held: the repair is validated exactly as the translation was, so the worse text was refused and the accepted translation kept. Then the pass stopped, and thirteen findings, ten of which are meaning changed or lost, stayed unapplied.
+**Found on a pilot project's CH-0003, in the pass that fixed the layer above.** The critic returned thirteen findings, ten of them meaning, and the repair that carried them came back containing `volle` — a form the locale forbids. The gate held: the repair is validated exactly as the translation was, so the worse text was refused and the accepted translation kept. Then the pass stopped, and thirteen findings, ten of which are meaning changed or lost, stayed unapplied.
 
 The refusal is right and the giving up is not. Everything else here that produces text gets told what was wrong with it and asked again — the translator does, the writer does, the critic does as of an hour ago. The repair is the one call that is judged and never answered.
 
@@ -3692,7 +3692,7 @@ And the wait is skipped whenever the runner is not the real one. A substituted p
 
 **Status: ✅ Done — 2026-09-01**
 
-The deterministic checks are cheap and they are sometimes wrong. On landfall's three Italian chapters the glossary check reported twelve missing terms and was right about five; after the matcher was repaired it reports one, and that one is a polysemous word the critic correctly declined to act on. Both of those numbers were counted by hand, by reading twelve findings against three chapters and deciding one at a time. Nothing in the pipeline knows its own precision, so the next time it drifts, the person who finds out is whoever is reading the book.
+The deterministic checks are cheap and they are sometimes wrong. On a pilot project's three Italian chapters the glossary check reported twelve missing terms and was right about five; after the matcher was repaired it reports one, and that one is a polysemous word the critic correctly declined to act on. Both of those numbers were counted by hand, by reading twelve findings against three chapters and deciding one at a time. Nothing in the pipeline knows its own precision, so the next time it drifts, the person who finds out is whoever is reading the book.
 
 A sampling audit would cost a call per sample and measure the check by asking a model the same question twice. There is something better available for nothing: **the critic is already reading the source, the translation, the style and the glossary, and it is already shown the deterministic findings.** Asking it to mark each one `holds` or `mistaken`, with a reason, costs a few tokens in an answer it is already producing, and it comes from the reader best placed to judge — the one that has both texts open.
 
@@ -3710,7 +3710,7 @@ A sampling audit would cost a call per sample and measure the check by asking a 
 - [x] Test: a critic that does not answer on the machine findings leaves them all standing, since silence is not a refutation
 - [x] Test: the `trestle` case — a polysemous term the translation renders correctly — is marked mistaken and drops out
 - [x] Suite green: 639 passed, 354 subtests (era 632). Reinstall, commit & push
-- [x] Run it over landfall's three chapters and report the measured rate — one machine finding raised across the pass, held 0, mistaken 1: the polysemous `trestle`, which the critic refuted and which therefore never reached a repair. One sample is not a rate, and the counting is now the engine's rather than mine
+- [x] Run it over a pilot project's three chapters and report the measured rate — one machine finding raised across the pass, held 0, mistaken 1: the polysemous `trestle`, which the critic refuted and which therefore never reached a repair. One sample is not a rate, and the counting is now the engine's rather than mine
 
 **Done when:** The pipeline reports how often its own checks are wrong, and stops acting on the ones that are.
 
@@ -3740,7 +3740,7 @@ The signals cost nothing and are already produced. A pass with no actionable fin
 - [x] Test: `faithful` beside a meaning finding is recorded inconsistent and the finding is still acted on
 - [x] Test: the cap ends a chapter that never converges, and the run does not stop
 - [x] Suite green: 650 passed, 354 subtests (era 644). Reinstall, commit & push
-- [x] Run `--until-clean` over landfall's three chapters and report how each one ended
+- [x] Run `--until-clean` over a pilot project's three chapters and report how each one ended
 
 **One condition came out of building it that was not in the plan:** `nothing-applied`. A pass whose repair changed nothing would have the next pass read the identical text and ask the identical question, so it stops there rather than spending three more calls to be told the same thing. And the two signals — a finding that did not land, a verdict that contradicts its own findings — are sticky across the passes, because reporting only the last pass hid them exactly where they mattered.
 
@@ -3858,7 +3858,7 @@ The cause is that `clean` is computed from the count of actionable findings, and
 - [x] Test: a genuine zero-finding answer still records `clean`
 - [x] Test: a pass after a failed one compares against the last reading that succeeded
 - [x] Suite green: 658 passed, 354 subtests (era 650). Reinstall, commit & push
-- [x] Re-read landfall's three state files and confirm none of them claims a reading that did not happen — **verified on the real files.** CH-0001 and CH-0002 record `unread`, `asks: 1`, reason `the critic was not read in 1 ask(s)`, and carry 2 and 5 fingerprints from the last pass that read them. Before this change both would have recorded `clean`, reason `nothing left to act on`, with an empty fingerprint list. CH-0003 records `no-progress` from a reading that happened.
+- [x] Re-read a pilot project's three state files and confirm none of them claims a reading that did not happen — **verified on the real files.** CH-0001 and CH-0002 record `unread`, `asks: 1`, reason `the critic was not read in 1 ask(s)`, and carry 2 and 5 fingerprints from the last pass that read them. Before this change both would have recorded `clean`, reason `nothing left to act on`, with an empty fingerprint list. CH-0003 records `no-progress` from a reading that happened.
 
 **Two came out of building it that were not in the plan.** `unread_because` is written into the state file, because the review artifact beside it is only produced by a pass that succeeded — a pass that failed outright had nowhere to record which of the two failures it was. And a pass that fails with no earlier reading behind it records `carried_from: "no earlier pass"` rather than pretending to carry something, so an empty fingerprint list is legible as never-read rather than as read-and-empty.
 
@@ -3896,7 +3896,7 @@ So the check would refuse one true finding in 140 and catch nothing, because the
 
 **Status: ✅ Done — 2026-09-02**
 
-**Left open deliberately when the bake-off was decided, and never taken.** `roles.writer` decides who writes the book — landfall chose `glm-5.3-flash` at `high` by reading three drafts of CH-0001. The reviser also writes prose: it applies the cold reader's and the technical editor's findings to a chapter, sentence by sentence. It is not pinned, so it runs on the project default, which on landfall is `deepseek-v4-flash-0731` at `low`.
+**Left open deliberately when the bake-off was decided, and never taken.** `roles.writer` decides who writes the book — a pilot project chose `glm-5.3-flash` at `high` by reading three drafts of CH-0001. The reviser also writes prose: it applies the cold reader's and the technical editor's findings to a chapter, sentence by sentence. It is not pinned, so it runs on the project default, which on a pilot project is `deepseek-v4-flash-0731` at `low`.
 
 So every chapter is written by one model and repaired by another, at a different effort. Both read the same style preset, which makes the register nominally shared and does not make the hand the same. The bake-off existed to decide that hand by reading, and half the prose escapes the decision.
 
@@ -3910,7 +3910,7 @@ So every chapter is written by one model and repaired by another, at a different
 - [x] Test: a project pinning neither resolves as it does today
 - [x] The generated agents reflect it, so the runtime guard does not fire on a project that never edited its config
 - [x] Suite green: 675 passed, 405 subtests (era 661). Reinstall, commit & push
-- [x] Landfall resolves both roles to `glm-5.3-flash` at `high`, confirmed by `runtime sync`
+- [x] A pilot project resolves both roles to `glm-5.3-flash` at `high`, confirmed by `runtime sync`
 
 **One test came out of building it that was not in the plan.** Pinning the writer must move the reviser and *nothing else* — a rule that quietly dragged the cold reader or the auditor onto the writer's model would be a worse defect than the one being fixed, and harder to see.
 
@@ -3933,7 +3933,7 @@ So every chapter is written by one model and repaired by another, at a different
 
 **Found while building it, and it changes what this entry was for.** The project-level `author` already existed in `book-forge.yaml` and was already threaded into both formats — `dc:creator` in the epub, the author field in the PDF. Four editions shipped with none because nobody had a reason to set one for a whole universe. So the work was not adding the field but making it addressable at the level a book is actually written at: a universe can hold books by different hands, and now the book's own value wins where it has one.
 
-**Left unset on landfall, deliberately.** An author is a name, and naming one is not a default this can pick. The mechanism is there and the value is one word away.
+**Left unset on a pilot project, deliberately.** An author is a name, and naming one is not a default this can pick. The mechanism is there and the value is one word away.
 
 **Done when:** An edition names its author when the book has one.
 
@@ -4127,7 +4127,7 @@ The critic exceeds its lease on **46 calls out of 51**. Half this engine's roles
 - [x] Test: an abandoned claim is still reclaimable once the lease has passed — unchanged and still covered by the recovery tests, which set their own lease rather than reading the constant
 - [x] The measurement above is recorded beside the constant, so the next person who shortens it knows what it costs
 - [x] Suite green: 703 passed, 405 subtests (era 701). Reinstall, commit & push
-- [x] `advance` runs a chapter without the error appearing. **Measured on landfall:** the last two occurrences were ATT-0301 and ATT-0312, at 02:32 and 03:17 on 2026-09-03; the derived lease shipped at 03:28 the same morning. The 208 attempts since — ATT-0313 to ATT-0520, seventeen chapters and seventeen translations, through 2026-09-04 15:38 — carry none.
+- [x] `advance` runs a chapter without the error appearing. **Measured on a pilot project:** the last two occurrences were ATT-0301 and ATT-0312, at 02:32 and 03:17 on 2026-09-03; the derived lease shipped at 03:28 the same morning. The 208 attempts since — ATT-0313 to ATT-0520, seventeen chapters and seventeen translations, through 2026-09-04 15:38 — carry none.
 
 **Done when:** A claim outlives the work it covers, and only a dead process loses it.
 
@@ -4278,7 +4278,7 @@ So `max_output_tokens` is a number the engine writes into the payload and valida
 
 **Why `maxTokens: 3000` in a model's options changed nothing**, the probe recorded above: the provider passes camelCase straight through into the JSON body, where OpenRouter ignores it. The snake_case `max_tokens` would have worked. The environment variable is the better lever — per invocation, and provider-agnostic.
 
-**Measured over 288 answered calls on landfall, and it names the two roles that fail:**
+**Measured over 288 answered calls on a pilot project, and it names the two roles that fail:**
 
 | role | out p50 | out max | reasoning p50 | reasoning max | sum max |
 |---|---|---|---|---|---|
@@ -4298,7 +4298,7 @@ The two roles whose answers come back empty are the two whose *successful* calls
 - [x] The measurement sits beside the constant, so the next person who changes it knows which roles it binds
 - [x] Test: every role is given room its reasoning cannot take, and no generated variant still carries the dropped key
 - [x] Suite green: 760 passed, 405 subtests. Reinstall, commit & push
-- [x] Watch a chapter close and a translation review run with the ladder connected, and record whether the two roles still spend their ceiling. **Measured on landfall's CH-0001, the chapter the `locale-reader` had failed to read twice on exactly this ceiling: it read it, and `locale_reader_unread` came back empty.** Four stumbles, and the first of them is the class this whole thread started from — *«Date loro un naufragio da mettere sotto ferita»*, a word-for-word rendering of *to put under 'wound'* that means nothing in Italian, reported `blocking`. The repair replaced it with *«da scrivere sotto la voce 'ferita'»*, and *«l'ora disse peggio»* with *«l'ora pesò ancora di più»*. Both were defects a person had had to find by hand the day before.
+- [x] Watch a chapter close and a translation review run with the ladder connected, and record whether the two roles still spend their ceiling. **Measured on a pilot project's CH-0001, the chapter the `locale-reader` had failed to read twice on exactly this ceiling: it read it, and `locale_reader_unread` came back empty.** Four stumbles, and the first of them is the class this whole thread started from — *«Date loro un naufragio da mettere sotto ferita»*, a word-for-word rendering of *to put under 'wound'* that means nothing in Italian, reported `blocking`. The repair replaced it with *«da scrivere sotto la voce 'ferita'»*, and *«l'ora disse peggio»* with *«l'ora pesò ancora di più»*. Both were defects a person had had to find by hand the day before.
 
 **Left standing and not this entry's business:** the mechanical locale checks raised four findings on that chapter and the critic called all four mistaken, which the engine now prints as *a check that is mostly wrong is a defect in the check*. That is the third run in a row where they scored zero, and the `su` rule removed yesterday was the same shape.
 
@@ -4330,7 +4330,7 @@ The two roles whose answers come back empty are the two whose *successful* calls
 - [x] Suite green: 716 passed, 405 subtests (era 715). Reinstall, commit & push
 - [x] The seventeen chapters translate, or the ones that cannot are named. **Measured:** CH-0007 and CH-0010 were set aside on the run that found this, both on the same locale rule (`su la` for `sulla`), and both were named in `refused.json` rather than stopping the run. Both landed on the following run. All seventeen are translated.
 
-**Left open, found while closing this:** `refused.json` is written when a chapter is set aside and never cleared when that chapter later succeeds. Landfall's still names CH-0007 and CH-0010 although both are translated, so the file reads as a list of broken chapters when it is a record of one past run. Small, and it misleads exactly the person who goes looking after a refusal.
+**Left open, found while closing this:** `refused.json` is written when a chapter is set aside and never cleared when that chapter later succeeds. A pilot project's `refused.json` still names CH-0007 and CH-0010 although both are translated, so the file reads as a list of broken chapters when it is a record of one past run. Small, and it misleads exactly the person who goes looking after a refusal.
 
 **One thing came out of building it that the plan did not say.** The last refused attempt was settled with `block=True`, which stops the run — so setting the chapter aside was not enough on its own: the chapter behind it still could not dispatch. It settles with `block=False` now. The lesson is the one from three hours earlier in another form: deciding to carry on is not the same as leaving the run in a state that can.
 
@@ -4363,7 +4363,7 @@ The batch variant is the same model at half price, and this role already takes s
 - [ ] Its ladder matches what the model reports it supports, rather than being copied from a sibling
 - [ ] Test: the new model resolves as a critic pin and is refused as the translator's own model like any other
 - [x] Suite green: 720 passed, 405 subtests (era 716). Reinstall, commit & push
-- [ ] Pinned on landfall once the running translation finishes, so the change does not land mid-chapter
+- [ ] Pinned on a pilot project once the running translation finishes, so the change does not land mid-chapter
 - [ ] Measured after a few chapters: cost per critic call against the $0.110 it is replacing
 
 **Done when:** The critic reads at half the price of the model it replaced, and the catalogue can hold a batch variant.
@@ -4378,7 +4378,7 @@ The batch variant is the same model at half price, and this role already takes s
 
 **What would make it available:** `opencode upgrade`. Not done here — another harness runs `opencode serve` on this machine and the binary is not this project's to replace.
 
-**Re-checked 2026-10-18: an upgrade does not make it available.** OpenCode 1.18.32 resolves `openrouter/google/gemini-3.8-flash` (the Ground Truth critic ran on it on 2026-09-28) but lists no `:batch` id, and `opencode run -m openrouter/google/gemini-3.8-flash:batch` fails with `UnknownError`. A direct call to OpenRouter's `/chat/completions` with `google/gemini-3.8-flash:batch` returns 404: "cannot be used with the chat/completions endpoint (adapter VertexGeminiBatchAdapter)". Batch variants are served only through OpenRouter's batch API (submitted jobs, results within a 24-hour window), which OpenCode does not call. Using one would need a dispatch path outside OpenCode for the critic, with its own submission, polling, recovery and receipts. Against a saving of about half the critic's cost (≈ $0.16 a chapter on Ground Truth, ≈ $5 over a 30-chapter book), the author decided on 2026-10-18 not to build that path.
+**Re-checked 2026-10-18: an upgrade does not make it available.** OpenCode 1.18.32 resolves `openrouter/google/gemini-3.8-flash` (the third pilot project's critic ran on it on 2026-09-28) but lists no `:batch` id, and `opencode run -m openrouter/google/gemini-3.8-flash:batch` fails with `UnknownError`. A direct call to OpenRouter's `/chat/completions` with `google/gemini-3.8-flash:batch` returns 404: "cannot be used with the chat/completions endpoint (adapter VertexGeminiBatchAdapter)". Batch variants are served only through OpenRouter's batch API (submitted jobs, results within a 24-hour window), which OpenCode does not call. Using one would need a dispatch path outside OpenCode for the critic, with its own submission, polling, recovery and receipts. Against a saving of about half the critic's cost (≈ $0.16 a chapter on the third pilot project, ≈ $5 over a 30-chapter book), the author decided on 2026-10-18 not to build that path.
 
 
 ## A draft is published in the book's order, not in the order it was translated ✅
@@ -4400,7 +4400,7 @@ So the gate refuses a state its sibling feature now produces routinely. The list
 - [x] Test: a locale whose log is out of order publishes, and its chapters come out in the book's order
 - [x] Test: a completed chapter the book does not have is still refused
 - [x] Suite green: 720 passed, 405 subtests (era 716). Reinstall, commit & push
-- [x] Landfall's Italian publishes with all seventeen chapters in order — verified in the epub's spine, `chapter-0001` through `chapter-0017`, and the four files are on Drive at their existing ids
+- [x] A pilot project's Italian publishes with all seventeen chapters in order — verified in the epub's spine, `chapter-0001` through `chapter-0017`, and the four files are on Drive at their existing ids
 - [x] **The source branch of the same gate, which was left as it was.** Publishing the English after CH-0001, CH-0002 and CH-0003 were rewritten failed with `Draft publication refused: closed chapters out of order`: `closed_chapters` reads `CH-0004 … CH-0017, CH-0001, CH-0002, CH-0003`, because a rewritten chapter closes late. `reset --chapter` makes that the ordinary case rather than the rare one. The fix is the one already written and justified twenty lines above, applied to the branch that reads `closed_chapters` instead of `completed_chapters`
 - [x] Test: a book whose closed log is out of order publishes a draft, and its chapters come out in the outline's order
 - [x] Test: a closed chapter the book does not have is still refused. Suite green: 750 passed, 405 subtests (era 746)
@@ -4412,7 +4412,7 @@ So the gate refuses a state its sibling feature now produces routinely. The list
 
 **Status: ✅ Done — 2026-09-05**
 
-**Found by giving landfall's first Italian chapter to readers who knew nothing about it.** Nine broken constructions in two pages, every one a word-for-word calque: `go count your chalk` → «vai a contare il tuo gesso», an English idiom rendered literally and meaning nothing; `stood the last dark` → «era di guardia all'ultimo buio»; `the rolls carried the watch, and the watch carried no Binta` → «i registri riportavano la guardia, e la guardia non riportava nessuna Binta», where the English pun on *carry* holds and the Italian verb cannot; `She stood it the way the wall stood it` → «La montava come la montava il muro», a wall mounting a watch, which is not a sentence in Italian; `a faint blue smolder` → «un ardore azzurro fioco», where *ardore* means passion.
+**Found by giving a pilot project's first Italian chapter to readers who knew nothing about it.** Nine broken constructions in two pages, every one a word-for-word calque: `go count your chalk` → «vai a contare il tuo gesso», an English idiom rendered literally and meaning nothing; `stood the last dark` → «era di guardia all'ultimo buio»; `the rolls carried the watch, and the watch carried no Binta` → «i registri riportavano la guardia, e la guardia non riportava nessuna Binta», where the English pun on *carry* holds and the Italian verb cannot; `She stood it the way the wall stood it` → «La montava come la montava il muro», a wall mounting a watch, which is not a sentence in Italian; `a faint blue smolder` → «un ardore azzurro fioco», where *ardore* means passion.
 
 **The rules to catch these already exist and were read.** The locale style has a section headed *Contro il calco* saying an English idiom is rendered with its Italian equivalent and never word by word, and even *«a sentence that would not be said in Italian is rewritten, even when every single word is correct»*. The critic was given that style and approved the chapter anyway.
 
@@ -4431,7 +4431,7 @@ So the gate refuses a state its sibling feature now produces routinely. The list
 - [x] Test: a chapter carrying a literal calque that the bilingual critic passes is caught by the monolingual reader
 - [x] Test: the role's capsule is refused if it contains the source
 - [x] **The role answered on 2026-09-05, on CH-0002 and CH-0003: six stumbles and five.** They are the shape the entry asked for — quoted, first-pass, no rewrite proposed, and none of them reachable by a reader who can see the English. Three are pronouns with no findable referent (*«Binta la sentì salire lungo la torre»* — the rhyme, the laugh, or something else); one is the English word `misread` left standing inside Italian prose, which a person reading CH-0001 had caught independently; one is *«liscio come un gradino»*, read as a comparison of smoothness to a step before the sense arrives. On CH-0001 it spent its reasoning ceiling and read nothing, which is the third distinct way this role has failed and the second time on the ceiling.
-- [x] Measured on landfall's CH-0001 against the constructions the human readers found. **It answered on 2026-09-05, once the reasoning ceiling was fixed**, and the first thing it reported was that class exactly: *«Date loro un naufragio da mettere sotto ferita»*, a word-for-word rendering of *to put under 'wound'*, `blocking`. Repaired to *«da scrivere sotto la voce 'ferita'»*. Three more on the same chapter, four on CH-0002, five on CH-0003 — an English word left standing inside Italian prose, three pronouns with no findable referent, and a simile read the wrong way round. Two attempts on 2026-09-04, two different failures: the first found no agent at all (see *A role the engine has is a role the project can call*), the second returned `0 output token(s) after spending 32000 on reasoning` — `ReasoningCeilingSpent`, on a role declared at 3000 output tokens, which is the ceiling defect recorded in *What the engine calls an output budget never reaches the provider*. So the pass that exists to read the Italian has read none of it, twice, for two reasons that have nothing to do with each other.
+- [x] Measured on a pilot project's CH-0001 against the constructions the human readers found. **It answered on 2026-09-05, once the reasoning ceiling was fixed**, and the first thing it reported was that class exactly: *«Date loro un naufragio da mettere sotto ferita»*, a word-for-word rendering of *to put under 'wound'*, `blocking`. Repaired to *«da scrivere sotto la voce 'ferita'»*. Three more on the same chapter, four on CH-0002, five on CH-0003 — an English word left standing inside Italian prose, three pronouns with no findable referent, and a simile read the wrong way round. Two attempts on 2026-09-04, two different failures: the first found no agent at all (see *A role the engine has is a role the project can call*), the second returned `0 output token(s) after spending 32000 on reasoning` — `ReasoningCeilingSpent`, on a role declared at 3000 output tokens, which is the ceiling defect recorded in *What the engine calls an output budget never reaches the provider*. So the pass that exists to read the Italian has read none of it, twice, for two reasons that have nothing to do with each other.
 
 **Read by a person instead, on the re-translated CH-0001, five findings — the shape the role is meant to produce:** «una mano dagli occhi limpidi» and «Il quartiere dagli occhi limpidi», an attributive that only works on a person, attached to a hand and a district; «una traia di legno», which is not an Italian word; «avrei governato comunque su di quelli», a calque; «spina» and «secca» for the same bar of mud, so the reader cannot tell they are one object; and a rhythm fragment carried over from the English, «L'unico vero calore che avesse, quella mattina.»
 
@@ -4493,7 +4493,7 @@ Both named the same two moments where the writing improves, and both are the mom
 - [x] Test: `--scope prose` without `--chapter` still removes what it removed before
 - [x] A translation task depends on the chapter before it in the book, not on the last one translated
 - [x] A dropped task's id leaves no surviving task depending on it
-- [x] A dropped artifact's id leaves no surviving artifact depending on it — **the same requirement, missed on the registry.** Landfall's first re-translation after the reset ended `Error: Dangling artifact dependency: TRANSLATION-BOOK-0001-CH-0001-it`: chapter two's translation artifact depends on chapter one's, the same "previous chapter" chain the tasks carry, and the reset dropped the one without touching the other. The translation was written to disk and then not registered
+- [x] A dropped artifact's id leaves no surviving artifact depending on it — **the same requirement, missed on the registry.** A pilot project's first re-translation after the reset ended `Error: Dangling artifact dependency: TRANSLATION-BOOK-0001-CH-0001-it`: chapter two's translation artifact depends on chapter one's, the same "previous chapter" chain the tasks carry, and the reset dropped the one without touching the other. The translation was written to disk and then not registered
 - [x] Test: a reset leaves no surviving artifact depending on a dropped one, and a canon block id in the same list survives
 - [x] Suite green: 746 passed, 405 subtests (era 726). Reinstall, commit & push
 
@@ -4531,7 +4531,7 @@ A freshly created workspace has no `status` key — `translate add` seeds `{"sch
 
 **Status: ✅ Done — 2026-09-05**
 
-**Found closing the refusal entry, in landfall's own workspace.** `refused.json` still names CH-0007 and CH-0010, and both are translated. The file is written when a chapter is set aside and never touched again when a later run succeeds on it, so it reads as a list of chapters needing attention when it is a record of one past run.
+**Found closing the refusal entry, in a pilot project's own workspace.** `refused.json` still names CH-0007 and CH-0010, and both are translated. The file is written when a chapter is set aside and never touched again when a later run succeeds on it, so it reads as a list of chapters needing attention when it is a record of one past run.
 
 This costs exactly the person the file was written for: someone who comes back after a refusal, opens the one file that says what needs redoing, and finds two chapters named that do not.
 
@@ -4542,7 +4542,7 @@ This costs exactly the person the file was written for: someone who comes back a
 - [x] The file records when each refusal happened, so an old one is visible as old
 - [x] An empty list is written rather than the file being deleted, so "nothing refused" is stated rather than inferred from an absence
 - [x] Test: a chapter refused on one run and translated on the next is not listed afterwards
-- [x] Landfall's own `refused.json` is correct after the next translate run — CH-0007 and CH-0010 leave it the first time a run finishes with both translated
+- [x] A pilot project's own `refused.json` is correct after the next translate run — CH-0007 and CH-0010 leave it the first time a run finishes with both translated
 - [x] Suite green: 760 passed, 405 subtests. Reinstall, commit & push
 
 **Done when:** The file that says what needs redoing names only what needs redoing.
@@ -4552,14 +4552,14 @@ This costs exactly the person the file was written for: someone who comes back a
 
 **Status: ✅ Done — 2026-09-05**
 
-**The `locale-reader` was never asked a single question.** It shipped this morning with a prompt, a budget, a capsule and seven tests, and landfall's first translation after it went out ran without it:
+**The `locale-reader` was never asked a single question.** It shipped this morning with a prompt, a budget, a capsule and seven tests, and a pilot project's first translation after it went out ran without it:
 
 ```
 [locale-reader] CH-0001 was not read: OpenCode could not resolve agent locale-reader:
 Agent locale-reader not found, run 'opencode agent list' to get an agent list
 ```
 
-**The cause is that `.opencode/agents/` is generated when a project is created and never again.** Landfall was created with 28 agent files and had 28 that morning; `ROLE_SPECS` had grown to 29. So the engine dispatched a role the project could not resolve, and did it on the one role whose whole purpose was to catch what the bilingual critic cannot see.
+**The cause is that `.opencode/agents/` is generated when a project is created and never again.** A pilot project was created with 28 agent files and had 28 that morning; `ROLE_SPECS` had grown to 29. So the engine dispatched a role the project could not resolve, and did it on the one role whose whole purpose was to catch what the bilingual critic cannot see.
 
 **Two things made it invisible, and both were deliberate.** `_ask_locale_reader` catches broadly on purpose, so an advisory pass cannot stop a run by any route — which means a role that does not exist is indistinguishable from a role that found nothing. And the route that fixes it already exists: `runtime sync`'s own docstring says a new role *"would otherwise reach existing universes only by hand"*. Nothing runs it, and nothing says it needs running.
 
@@ -4573,7 +4573,7 @@ Agent locale-reader not found, run 'opencode agent list' to get an agent list
 - [x] An advisory role that could not be resolved is reported as unresolved, not as a clean read
 - [x] Test: a project created before a role existed can dispatch it without a person running anything
 - [x] Test: an unresolvable role still cannot stop a run, and still does not read as a clean pass
-- [x] Landfall's chapters are read by the `locale-reader` for the first time: six stumbles on CH-0002 and five on CH-0003, recorded in full under *A translation is read by someone who cannot see the source*. On CH-0001 it spent its reasoning ceiling, which is the entry below and not this one
+- [x] A pilot project's chapters are read by the `locale-reader` for the first time: six stumbles on CH-0002 and five on CH-0003, recorded in full under *A translation is read by someone who cannot see the source*. On CH-0001 it spent its reasoning ceiling, which is the entry below and not this one
 - [x] Suite green: 760 passed, 405 subtests. Reinstall, commit & push
 
 **Done when:** Adding a role to the engine is enough to have it asked.
@@ -4606,7 +4606,7 @@ The failing and succeeding calls interleaved within the same minutes, so the pro
 - [x] `_run_opencode_process` opens every opencode subprocess with `stdin` on `/dev/null`
 - [x] The measurement above sits beside it, so the next person who removes it knows what it costs
 - [x] Test: the subprocess is opened with stdin closed, on both the probe and the call. The behavioural one puts a live pipe on fd 0 the way a background launcher does and asserts a child that reads stdin still returns; with the fix reverted it fails with `OpenCode call for writer produced no result in 20s`, the same sentence production wrote seven times
-- [x] Re-read the `ProviderProducedNothing` failures this project has recorded and say how many carry this signature. **Five of five still in landfall's plan carry it exactly** — zero provider events, the full 900s, all the writer, all from the night it was found. The older ones cannot be counted: the day's resets dropped their rows with the chapters they belonged to.
+- [x] Re-read the `ProviderProducedNothing` failures this project has recorded and say how many carry this signature. **Five of five still in a pilot project's plan carry it exactly** — zero provider events, the full 900s, all the writer, all from the night it was found. The older ones cannot be counted: the day's resets dropped their rows with the chapters they belonged to.
 - [x] Suite green: 760 passed, 405 subtests (era 750). Reinstall, commit & push
 
 **Done when:** A call that answers by hand answers from a script.
@@ -4672,7 +4672,7 @@ the required rendering comes back as `'occhio limpido; **dagli occhi limpidi sol
 - [x] Test: each of the five modes, on the exact rows that produced them here
 - [x] Test: the four findings that held still hold
 - [x] Re-score the seventeen chapters and record it here: 75 → 38 → 29 as the parenthetical and the English-inflection fixes landed
-- [x] Landfall's glossary rows that cannot be checked are marked — twelve of them, each a phrase a translator is meant to read rather than reproduce
+- [x] A pilot project's glossary rows that cannot be checked are marked — twelve of them, each a phrase a translator is meant to read rather than reproduce
 - [x] Suite green: 768 passed, 405 subtests (era 760). Reinstall, commit & push
 
 **Done when:** The critic stops spending its answer on findings that were never there.
@@ -4682,7 +4682,7 @@ the required rendering comes back as `'occhio limpido; **dagli occhi limpidi sol
 
 **Status: ✅ Done — 2026-09-07, measured on the chapter this engine had already rebuilt**
 
-**The user read two paragraphs of landfall's Italian CH-0001 and asked whether they could be understood.** Two of ten defects are undecodable without the English beside them — `leghe di fango` for `leagues of mud`, where the Italian word reads as a metal alloy before it reads as a distance, and `grigio alle fughe` for `grey at the seams`, where *fuga* is a tiler's word for the grout line between two tiles. Eight more parse only by reconstructing the source underneath: `se lo compresse contro i molari` for `packed it against her back teeth`, `l'aria le sedeva sul petto` for `the air sat on her chest`, `il cielo teneva un colore` for `held a color`, `non rendeva niente` for `gave back nothing` where the Italian verb yields a profit before it returns an image, `che la luce salisse d'oro` for `come up gold`, `la pasta dell'intertidale` where an English adjective became an Italian noun that does not exist, `l'ufficio che fissava le ronde` where *fissare* is to stare before it is to set, and `a metà guardia` where the chapter's other word for a watch is *ronda*.
+**The user read two paragraphs of a pilot project's Italian CH-0001 and asked whether they could be understood.** Two of ten defects are undecodable without the English beside them — `leghe di fango` for `leagues of mud`, where the Italian word reads as a metal alloy before it reads as a distance, and `grigio alle fughe` for `grey at the seams`, where *fuga* is a tiler's word for the grout line between two tiles. Eight more parse only by reconstructing the source underneath: `se lo compresse contro i molari` for `packed it against her back teeth`, `l'aria le sedeva sul petto` for `the air sat on her chest`, `il cielo teneva un colore` for `held a color`, `non rendeva niente` for `gave back nothing` where the Italian verb yields a profit before it returns an image, `che la luce salisse d'oro` for `come up gold`, `la pasta dell'intertidale` where an English adjective became an Italian noun that does not exist, `l'ufficio che fissava le ronde` where *fissare* is to stare before it is to set, and `a metà guardia` where the chapter's other word for a watch is *ronda*.
 
 **This is CH-0001 after the rebuild.** Both languages were redone on 2026-09-04 and 05, the English against the three new craft rules, the Italian against a corrected glossary. The rebuild removed the effect-sentences and replaced «il Muro»; the interference layer survived it untouched, which is why the earlier measurement — nine effect-sentences left in the English — was counting the wrong thing.
 
@@ -4700,15 +4700,15 @@ A `note` is written to the review file and reaches no repair. The role built to 
 
 **The repair is bilingual, and is told something false about where the finding came from.** `_repair_translation` builds a capsule carrying `source_markdown`, and its reason reads `"a critic read this translation against its source"` for every finding in the list, including the ones whose `origin` is `reader` — a role defined by never having seen the source. So the sentence that is defective *as Italian* is rewritten by a role with the English in front of it, which is the condition under which the calque parses. `_locale_reader_capsule` already states this in its own docstring as the reason the reader is denied the source; the repair does not honour it.
 
-**The prose under discussion was translated with no reasoning effort at all.** `ROLE_SPECS["translator"] = ("all", "low", 7)` is the default a new project gets, and landfall overrides it: `roles.translator` pins `openrouter/z-ai/glm-5.3-flash` at `variant: high`. That pin was inert until 09:42 this morning, when the variant ladder stopped emitting `reasoningEffort` — a key the OpenRouter provider does not read — and started emitting `reasoning: {effort}`. The two sentences quoted above entered the file at 23:29 on 2026-09-04 (`leghe di fango`, TXN-0312) and 03:35 on 2026-09-05 (`l'aria le sedeva sul petto`, TXN-0332), both before the fix. Landfall's `opencode.json` has since been synced and carries the working key, so re-running the same pin today already sends an effort the provider acts on, which the text on disk was never given. That does not excuse the defects — it means the measurement of how bad the model is at this has not actually been taken yet.
+**The prose under discussion was translated with no reasoning effort at all.** `ROLE_SPECS["translator"] = ("all", "low", 7)` is the default a new project gets, and a pilot project overrides it: `roles.translator` pins `openrouter/z-ai/glm-5.3-flash` at `variant: high`. That pin was inert until 09:42 this morning, when the variant ladder stopped emitting `reasoningEffort` — a key the OpenRouter provider does not read — and started emitting `reasoning: {effort}`. The two sentences quoted above entered the file at 23:29 on 2026-09-04 (`leghe di fango`, TXN-0312) and 03:35 on 2026-09-05 (`l'aria le sedeva sul petto`, TXN-0332), both before the fix. A pilot project's `opencode.json` has since been synced and carries the working key, so re-running the same pin today already sends an effort the provider acts on, which the text on disk was never given. That does not excuse the defects — it means the measurement of how bad the model is at this has not actually been taken yet.
 
 **And the model was never chosen for this job.** `glm-5.3-flash` is a flash-tier model translating literary prose, pinned because it is the writer's model. `bakeoff` compares models on a chapter, but it drafts with the writer and there is no equivalent for the translator, so the one role whose output a person could not read is the one no comparison has ever covered. `model-score-ranking.csv` cannot decide it either: it scores agentic and coding indices, which say nothing about Italian prose. The catalogue already configures heavier siblings of the incumbent — `z-ai/glm-5.3` at `max`, `qwen3.8-max`, `deepseek-v4-pro-0813`, `kimi-k3` — at output prices from $0.86 to $15.00 per million tokens against the incumbent's tier, and a chapter is about six thousand output tokens.
 
-**The rule against this is already written, in both places the translator reads.** `assets/prompts/translator.md`: *Translate the meaning, never the words. A construction that is idiomatic in the source and meaningless in the target is a failure even when every word is right.* And landfall's own `translations/it/style.md` has a section headed **Contro il calco**: *Un'espressione idiomatica inglese si rende con l'equivalente italiano, mai parola per parola* — in a file the translator's prompt calls binding rather than advisory, alongside four more rules of the same kind that the quoted paragraphs also break. Ten calques were produced against two statements of the rule. **A third statement is not the lever.** What the pipeline has never had is a pass that checks the rule after the prose exists, in the language the prose is in.
+**The rule against this is already written, in both places the translator reads.** `assets/prompts/translator.md`: *Translate the meaning, never the words. A construction that is idiomatic in the source and meaningless in the target is a failure even when every word is right.* And a pilot project's own `translations/it/style.md` has a section headed **Contro il calco**: *Un'espressione idiomatica inglese si rende con l'equivalente italiano, mai parola per parola* — in a file the translator's prompt calls binding rather than advisory, alongside four more rules of the same kind that the quoted paragraphs also break. Ten calques were produced against two statements of the rule. **A third statement is not the lever.** What the pipeline has never had is a pass that checks the rule after the prose exists, in the language the prose is in.
 
 **The translator's prompt carries one line on the subject** — *Translate the meaning, never the words. A construction that is idiomatic in the source and meaningless in the target is a failure even when every word is right* — which states the rule and gives no procedure for applying it and no test for having failed it.
 
-**The glossary can hold two rows that contradict each other, and does.** Landfall's row 105: `the Wall (the tidal bore) / tide-wall → il Cavallone`, with **Never «il Muro»** written into the note and the reason recorded. Row 134: `Wall's clear / the watch formula → «Il Muro è libero»`, with *fissa ad ogni ricorrenza*. Nothing reads the glossary against itself, so the review that is meant to remove «il Muro» from the five chapters that still carry it would put it back through the watch formula.
+**The glossary can hold two rows that contradict each other, and does.** A pilot project's row 105: `the Wall (the tidal bore) / tide-wall → il Cavallone`, with **Never «il Muro»** written into the note and the reason recorded. Row 134: `Wall's clear / the watch formula → «Il Muro è libero»`, with *fissa ad ogni ricorrenza*. Nothing reads the glossary against itself, so the review that is meant to remove «il Muro» from the five chapters that still carry it would put it back through the watch formula.
 
 **The published work says the same thing, and corrects one part of the fix.** Toral's *Post-editese: an Exacerbated Translationese* (arXiv 1907.00900), across five language directions, measures post-edited text as simpler, more normalised and carrying **more source-language interference than translation done from scratch**; the literary follow-up (arXiv 2504.03045) states that the features of post-edited translations sit closer to the machine output than to human translation. Repairing a sentence with the source on the page produces the interference profile this entry exists to remove, which is what CH-0001 shows by hand. But *Iterative Translation Refinement with LLMs* (arXiv 2306.03856) finds that multi-turn refinement lowers string-similarity scores while neural metrics and human readers rate the result equal or better — readers called the refined text more fluent and natural than the initial translation and than the human references — **and its ablation finds that anchoring the refinement to the source matters**: dropping the original entirely costs fidelity. So the monolingual rewrite is right and the meaning check after it is not a nicety, it is the half that holds fidelity, and it is written below as a gate rather than a report. Two consequences follow. The measure of a translation cannot be similarity to a reference, because refinement lowers exactly that while raising judged quality — it has to be the reader's defect count. And the yardstick for naturalness is text originally written in the target language (*A Natural Diet*, Findings of ACL 2022, on machine output mirroring source constructs), which is the reader's second question in the first bullet below.
 
@@ -4732,7 +4732,7 @@ A `note` is written to the review file and reaches no repair. The role built to 
 - [x] Language findings from the reader route to the reviser and stop there. Its `blocking` findings still travel to the bilingual repair: a sentence whose sense a reader could not recover is a meaning failure and only the source settles it
 - [x] The translator's prompt gains the covered-source procedure — the six interference classes go in as its worked examples, not as a third statement of a rule it already has twice
 - [x] `bakeoff <book> <chapter> --locale <tag> --models a,b,c`: one chapter, N models, identical capsule, nothing promoted; translations land in `work/<chapter>/bakeoff-<locale>/`. The writer's candidate machinery was generalised rather than copied — `CANDIDATE_MODELS` maps a candidate role to its model *and its base role*, so `translator-<slug>` agents are generated beside `writer-<slug>` ones and answer on the translator's prompt. Kept apart because the agent body names its role, and a writer pin answering a translation capsule carries *you are the writer* into the call
-- [x] The bake-off ran, on nine models rather than the planned four, and as **rewriters** rather than translators — the pass that was added above turned out to be the one deciding the prose, so it is the one worth choosing a model for. Same ~500 words of landfall CH-0001, same capsule, 18 known defects. **Scored by reading, not by the reader's count**, which is the deviation from the plan and the reason it was made: the reader's own defect count did not separate the candidates at all — 5.99 per thousand words for the worst against 4.23 for the best, an ordering it does not support. The count measures how much a reader stumbled; it cannot say whether the sentence that caused the stumble was repaired
+- [x] The bake-off ran, on nine models rather than the planned four, and as **rewriters** rather than translators — the pass that was added above turned out to be the one deciding the prose, so it is the one worth choosing a model for. Same ~500 words of a pilot project's CH-0001, same capsule, 18 known defects. **Scored by reading, not by the reader's count**, which is the deviation from the plan and the reason it was made: the reader's own defect count did not separate the candidates at all — 5.99 per thousand words for the worst against 4.23 for the best, an ordering it does not support. The count measures how much a reader stumbled; it cannot say whether the sentence that caused the stumble was repaired
 
   | model | of 18 fixed | agreement held | $/passage |
   |---|---|---|---|
@@ -4747,12 +4747,12 @@ A `note` is written to the review file and reaches no repair. The role built to 
   | `moonshotai/kimi-k3` | — | — | no answer in 15 minutes |
 
   Price predicts nothing: the most expensive model fixed five, the cheapest three, and the two that fixed the most cost the same as each other and less than half of grok. **No model's fixes contained another's** — gemini missed `come up gold`, terra was alone in fixing it and alone in breaking an agreement across two sentences, grok was alone in finding `fascia di marea`. That is what the chain is for, and it is why the winner is two models and not one
-- [x] Landfall pins the chain `translation.rewriters: [gpt-5.6-terra, gemini-3.8-flash]`, and `translation-critic`, the chorus and the style review all moved to `gemini-3.8-flash`. `_runtime_models` was needed to make the pin work at all: `sync_runtime` generated agents from the chorus alone, so a chain model had no agent and the first run blocked on it
+- [x] A pilot project pins the chain `translation.rewriters: [gpt-5.6-terra, gemini-3.8-flash]`, and `translation-critic`, the chorus and the style review all moved to `gemini-3.8-flash`. `_runtime_models` was needed to make the pin work at all: `sync_runtime` generated agents from the chorus alone, so a chain model had no agent and the first run blocked on it
 - [x] The two models had to be added to the operator's own `~/.config/opencode/opencode.json` whitelist before either could be called. Not a book-forge defect and worth recording here: an unwhitelisted model fails as `UnknownError: Unexpected server error` in about four seconds, whatever the catalogue says, and the failure names neither the whitelist nor the model — two sessions were spent calling it a provider outage
-- [x] The glossary is checked against itself, on a `✗` marker rather than on prose — landfall's prohibition was written **Never «il Muro»** in bold and every check walked past it. The same marker gave a second check nobody asked for: a *forbidden* rendering present in a chapter, which finds all five «il Muro» chapters mechanically. Extending the row to `bore` was needed first, because CH-0011 and CH-0016 say «a bore» in English and the row only covered `the Wall`
+- [x] The glossary is checked against itself, on a `✗` marker rather than on prose — a pilot project's prohibition was written **Never «il Muro»** in bold and every check walked past it. The same marker gave a second check nobody asked for: a *forbidden* rendering present in a chapter, which finds all five «il Muro» chapters mechanically. Extending the row to `bore` was needed first, because CH-0011 and CH-0016 say «a bore» in English and the row only covered `the Wall`
 - [x] `glossary_updates` stops promoting a chapter's repair note to a permanent row — see the entry below
 - [x] Suite green. Reinstall, commit & push
-- [x] Landfall CH-0001 to CH-0003 regenerated in Italian through the rebuilt path. **All eighteen defects are gone from CH-0001**, including the two this entry opened on: `leghe di fango` and `l'aria le sedeva sul petto`. The first sentence is now «Binta spezzava tra i denti il gesso di marea» against the «Binta si morse il gesso di marea in pezzettini» that a reader could not parse. The chapter cost $0.86. The engine then found «la Scrofa» unidentifiable on its own and repaired it to «La chiatta Scrofa della Palude», which is the pass doing what the entry was written for
+- [x] A pilot project's CH-0001 to CH-0003 regenerated in Italian through the rebuilt path. **All eighteen defects are gone from CH-0001**, including the two this entry opened on: `leghe di fango` and `l'aria le sedeva sul petto`. The first sentence is now «Binta spezzava tra i denti il gesso di marea» against the «Binta si morse il gesso di marea in pezzettini» that a reader could not parse. The chapter cost $0.86. The engine then found «la Scrofa» unidentifiable on its own and repaired it to «La chiatta Scrofa della Palude», which is the pass doing what the entry was written for
 
 **Done when:** The two paragraphs the user could not read come back with their ten defects gone, the reader's `note` findings are the ones that stayed notes, and the translator's model and effort are the ones a bake-off picked.
 
@@ -4761,7 +4761,7 @@ A `note` is written to the review file and reaches no repair. The role built to 
 
 **Status: ✅ Done — 2026-09-06**
 
-**The translator returns `glossary_updates` and the engine promotes every row to the permanent glossary.** Landfall's has grown to 216 rows, and rows like `By then → A quel punto`, `gleams → brilla` and `The Wall took the shelf the way it always took it → Il Cavallone prese le secche come le prendeva sempre` are in it. None of these is a term of the book: the first two are ordinary vocabulary a translator does not need told, and the third is a whole sentence recorded because one chapter got its tense wrong once.
+**The translator returns `glossary_updates` and the engine promotes every row to the permanent glossary.** A pilot project's has grown to 216 rows, and rows like `By then → A quel punto`, `gleams → brilla` and `The Wall took the shelf the way it always took it → Il Cavallone prese le secche come le prendeva sempre` are in it. None of these is a term of the book: the first two are ordinary vocabulary a translator does not need told, and the third is a whole sentence recorded because one chapter got its tense wrong once.
 
 **What it costs is not disk.** The glossary is read into every translator call, every critic call and every repair, so a row is context the model pays for on every chapter for the rest of the book. It is also the authority the critic cites, so an ordinary word promoted to a fixed rendering turns a defensible synonym elsewhere into a finding. And the mechanical check reads it: twelve rows had to be marked `→?` on 2026-09-04 because they were phrases a translator is meant to read rather than reproduce, which is a symptom of the same thing — sentences entering a term list.
 
@@ -4773,7 +4773,7 @@ A `note` is written to the review file and reaches no repair. The role built to 
 - [x] A returned update is classified before it is promoted. The translator returns `kind` — `term` or `note` — because it knows which it meant; the lengths are the backstop, counted on the row's **shortest alternative with glosses stripped**, the way the matcher reads it
 - [x] What is not a term is recorded in `translations/<locale>/notes/<chapter>.json` instead of the book's glossary
 - [x] Test: an ordinary-word update and a whole-sentence update do not reach the glossary; a coined term does; a rendering longer than the matcher can check never does whatever it calls itself
-- [x] Landfall's glossary re-derived: **219 → 190 rows, 29 moved**. The first version of the rule refused **61**, and the data said it was wrong — among them `the Wall (the tidal bore) / tide-wall / bore`, `Vent, Lens, Vault, Watch, Loom, Keel`, `pit-water / pit-tea / pit-bread`: the book's own coinages, long on the page because a term carries its gloss and its alternatives. Counting the shortest alternative took it to 29, and those 29 are whole sentences of prose. Shipped as `translate glossary <book> <locale> [--apply]`, a route and not a one-off script, because every project that ran the old behaviour carries the same rows
+- [x] A pilot project's glossary re-derived: **219 → 190 rows, 29 moved**. The first version of the rule refused **61**, and the data said it was wrong — among them `the Wall (the tidal bore) / tide-wall / bore`, `Vent, Lens, Vault, Watch, Loom, Keel`, `pit-water / pit-tea / pit-bread`: the book's own coinages, long on the page because a term carries its gloss and its alternatives. Counting the shortest alternative took it to 29, and those 29 are whole sentences of prose. Shipped as `translate glossary <book> <locale> [--apply]`, a route and not a one-off script, because every project that ran the old behaviour carries the same rows
 - [x] Suite green: 800 passed, 405 subtests. Reinstall, commit & push
 
 **Done when:** The glossary holds the book's terms and nothing else.
@@ -4864,7 +4864,7 @@ Price and size predict nothing: the most expensive of the first six did the leas
 
 **Status: ✅ Done — 2026-09-08, approved after CH-0003 showed the same three questions cannot be closed by any pass**
 
-**Landfall's glossary kept two English words untranslated, and only one of them deserved it.** `revert` is said by a machine — the buried mind under Ark-Cradle hums it, the crypt screen wakes and speaks it — and it is a word in a language nobody in the book speaks. An English reader trips on it too; that is the effect. `misread` is the Faith's filing verdict, stamped on Binta's sighting and used as a chapter title: an ordinary English word doing official work, which an English reader takes as plain vocabulary in a bureaucratic register.
+**A pilot project's glossary kept two English words untranslated, and only one of them deserved it.** `revert` is said by a machine — the buried mind under Ark-Cradle hums it, the crypt screen wakes and speaks it — and it is a word in a language nobody in the book speaks. An English reader trips on it too; that is the effect. `misread` is the Faith's filing verdict, stamped on Binta's sighting and used as a chapter title: an ordinary English word doing official work, which an English reader takes as plain vocabulary in a bureaucratic register.
 
 **Kept in English, they become the same thing.** An Italian reader meets both as foreign words and cannot tell the administrative stamp from the machine's voice — so a distinction the book builds is flattened by a glossary row. The reader raised it exactly that way: *«l'ho preso per una parola inglese lasciata in originale, non ho capito se sia un marchio»*.
 
@@ -4880,7 +4880,7 @@ Price and size predict nothing: the most expensive of the first six did the leas
 - [x] `_glossary_kept_rows` recognises a row whose source and target are the same term as a decision to keep a word rather than a rendering, and carries its note
 - [x] `_glossary_fixed_terms` and `_mark_author_questions`: a name the reader could not place that the glossary settled is flagged `author_question`, excluded from `_bilingual_repair_findings`, and named on stderr once per pass
 - [x] **The match is `_term_pattern`, not equality — corrected after the first build shipped and flagged nothing.** The first version compared the reader's name to the glossary term with `casefold()`, and CH-0003's next run marked none of its three names. The reader names a thing as the text names it: it returned `i keelback`, `un Silenzioso` and `la gabbia`, against rows holding `keelback` and `i Silenziosi`. The tests passed because they fed bare terms invented for the test, so they exercised a matcher no real run could reach — the defect was in what the test fed, not in what it asserted. `_settled_term` now uses the same matcher the compliance check uses, which drops the leading article and leaves the ending open, and that is what carries `i Silenziosi` onto `un Silenzioso`
-- [x] Test: a kept term and a rendered term both raise the question; a name the glossary never settled stays an ordinary defect and still reaches the repair; an author question reaches no repair at all. **With the shapes the role returns**: `i keelback` and `un Silenzioso` are questions, `la gabbia` is a defect. Checked against landfall's real glossary as well as the fixture — six names, including two that must not be marked
+- [x] Test: a kept term and a rendered term both raise the question; a name the glossary never settled stays an ordinary defect and still reaches the repair; an author question reaches no repair at all. **With the shapes the role returns**: `i keelback` and `un Silenzioso` are questions, `la gabbia` is a defect. Checked against a pilot project's real glossary as well as the fixture — six names, including two that must not be marked
 - [x] `prune_glossary` reports rows that keep a word and say nothing about why. The mechanical half only — an empty note states nothing, and whether a note that exists actually gives a reason is not checkable
 - [x] Suite green. Reinstall, commit & push
 
@@ -4891,7 +4891,7 @@ Price and size predict nothing: the most expensive of the first six did the leas
 
 **Status: ✅ Done — 2026-09-07, measured on a run that failed three times for a reason printed nowhere**
 
-**Two chapters failed to be repaired and the engine gave a reason that was not the reason.** `translate review` on landfall CH-0002 and CH-0003 ended with `the critic was not read in 3 ask(s)` and `CH-0003 repair: the provider answered nothing`. Both readings are wrong. `.book-forge/runs/RUN-0037/attempts/ATT-1050/provider-events.jsonl` carries what actually happened, on the wire, in the file the engine wrote itself:
+**Two chapters failed to be repaired and the engine gave a reason that was not the reason.** `translate review` on a pilot project's CH-0002 and CH-0003 ended with `the critic was not read in 3 ask(s)` and `CH-0003 repair: the provider answered nothing`. Both readings are wrong. `.book-forge/runs/RUN-0037/attempts/ATT-1050/provider-events.jsonl` carries what actually happened, on the wire, in the file the engine wrote itself:
 
 ```json
 {"type": "error", "error": {"name": "APIError", "data": {"message": "Key limit exceeded (daily limit). Manage it using https://openrouter.ai/workspaces/default/keys/…"}}}
@@ -4925,7 +4925,7 @@ if result.returncode != 0 or not session_id:
 
 **Status: ✅ Done — 2026-09-07, measured on the chapter that shipped with it**
 
-**Twelve paragraphs of landfall CH-0003 went through the monolingual revision untouched, and the chapter reported success.** The line that says so is on stderr and nowhere else:
+**Twelve paragraphs of a pilot project's CH-0003 went through the monolingual revision untouched, and the chapter reported success.** The line that says so is on stderr and nowhere else:
 
 ```
 [locale-reviser] CH-0003 paragraphs 25-36 kept as they were: Model output is not contract JSON: Unterminated string starting at: line 1 column 5583
@@ -4950,7 +4950,7 @@ The chapter's own summary, two lines later, reads `CH-0003: 42 sentence(s) writt
 
 **Status: ✅ Done — 2026-09-09. Six sites moved, and the receipt audit was read before deciding not to touch it**
 
-**Every slice of landfall's CH-0003 that was successfully rewritten is recorded in `plan.json` as `validation_failed`.**
+**Every slice of a pilot project's CH-0003 that was successfully rewritten is recorded in `plan.json` as `validation_failed`.**
 
 ```
 ATT-1124  LOCREV-BOOK-0001-CH-0003-it  validation_failed  passage revised
@@ -4984,7 +4984,7 @@ ATT-1145  LOCREAD-BOOK-0001-CH-0003-it validation_failed  advisory pass complete
 
 **Status: ✅ Done — 2026-09-08, measured on a pass that fixed everything it had been told about**
 
-**landfall CH-0003 was reviewed twice. The second pass fixed all seven findings of the first, repeated none of them, and was recorded as making no progress.**
+**A pilot project's CH-0003 was reviewed twice. The second pass fixed all seven findings of the first, repeated none of them, and was recorded as making no progress.**
 
 ```json
 {"repeated": 0, "gone": 7, "new": 11, "state": "no-progress",
@@ -5027,7 +5027,7 @@ The reader is denied the glossary by design, so that an unreadable term is repor
 
 **Status: ✅ Done — 2026-09-08, measured on a sentence the repair explained away**
 
-**The last sentence of landfall's CH-0003 gained an explanation the English does not have, because a reader was asked a chapter-level question with a twelfth of the chapter in front of it.**
+**The last sentence of a pilot project's CH-0003 gained an explanation the English does not have, because a reader was asked a chapter-level question with a twelfth of the chapter in front of it.**
 
 ```
 before   «…la gabbia ticchettava ancora, bevendo.»
@@ -5051,7 +5051,7 @@ English  «…the cage ticked on, drinking.»
 - [x] **The answer is dropped as well as unasked.** `_locale_reader_findings` takes `names_asked` and ignores the `unidentified` block without it. A prompt is a request, and this finding class reaches a repair that changes the prose
 - [x] Test: the capsule of the first slice lists both questions and a later slice lists one; a chapter short enough for a single call keeps both; a slice still reports its stumbles
 - [x] Test, end to end over a sliced chapter: every call returns the same unidentified name and exactly one is heard
-- [x] Re-run landfall CH-0003 and check the closing sentence comes back without the gloss. **It needed the chapter retranslated, not re-revised.** The scope fix stops the finding being produced; it cannot withdraw a sentence the repair already wrote, and the reviser has no source to notice it with. Translated again from the English, the closing line is «la gabbia continuava a ticchettare e a bere» for `the cage ticked on, drinking`, and it then survived a further review pass unchanged. The reader raised one name on that pass — `la Voce`, a glossary term — and it went to the author instead of the repair, which is the same defect caught one stage earlier
+- [x] Re-run a pilot project's CH-0003 and check the closing sentence comes back without the gloss. **It needed the chapter retranslated, not re-revised.** The scope fix stops the finding being produced; it cannot withdraw a sentence the repair already wrote, and the reviser has no source to notice it with. Translated again from the English, the closing line is «la gabbia continuava a ticchettare e a bere» for `the cage ticked on, drinking`, and it then survived a further review pass unchanged. The reader raised one name on that pass — `la Voce`, a glossary term — and it went to the author instead of the repair, which is the same defect caught one stage earlier
 - [x] Suite green. Reinstall, commit & push
 
 **Done when:** A reader is only asked what it was given enough to answer.
@@ -5061,7 +5061,7 @@ English  «…the cage ticked on, drinking.»
 
 **Status: ✅ Done — 2026-09-08. The statistic this entry proposed could not see the defect, and the one that can was measured against it**
 
-**landfall CH-0003 ends `the cage ticked on, drinking`. The Italian says «la gabbia ticchettava ancora e dentro le zecche bevevano».** The chapter names what is in the cage thirty paragraphs earlier, in both languages; the English closes without repeating it. The Italian repeats it. Nothing in the chain refuses this, and the addition has now survived two full review passes.
+**A pilot project's CH-0003 ends `the cage ticked on, drinking`. The Italian says «la gabbia ticchettava ancora e dentro le zecche bevevano».** The chapter names what is in the cage thirty paragraphs earlier, in both languages; the English closes without repeating it. The Italian repeats it. Nothing in the chain refuses this, and the addition has now survived two full review passes.
 
 **The rule is already written, twice, in the critic's own prompt.** Category 1: *Include anything the source withholds that the translation reveals.* Category 5: *a sentence the source leaves short and the translation explains.* This is the second time in this project that a defect has been produced against a rule stated twice — the calque entry above found ten of them against two statements — and the conclusion there holds here: **a third statement is not the lever.**
 
@@ -5099,7 +5099,7 @@ English  «…the cage ticked on, drinking.»
 - [x] Additions are answered under their own bound, separate from `CRITIC_MAX_FINDINGS`: three candidates a chapter, and the capsule carries `machine_findings_bound` saying they are answered in addition to the four and not instead of them
 - [x] An addition is repaired by the call that holds the source, and the instruction is to take the addition out and leave the sentence otherwise standing — the opposite of the `unidentified` repair, which puts a word in
 - [x] Test: a translated sentence carrying a clause with no counterpart in the source is proposed; a sentence merely longer because the target language is longer is not; a chapter whose critic already returned four blocking findings still reports the addition. Fourteen tests, including the two that keep the check honest — a paragraph the two languages cut into a different number of sentences is dropped rather than aligned by guess, and a translation that runs half again as long *everywhere* proposes nothing
-- [x] Re-measure landfall CH-0003, with the shipped check: on the text as it stands it proposes three candidates and none of them is an addition; on the version that carried the defect it proposes the closing line
+- [x] Re-measure a pilot project's CH-0003, with the shipped check: on the text as it stands it proposes three candidates and none of them is an addition; on the version that carried the defect it proposes the closing line
 - [x] Suite green: 879 passed, 405 subtests (era 865). Reinstall, commit & push
 
 **Done when:** A sentence the source leaves short cannot be explained without something saying so.
@@ -5109,7 +5109,7 @@ English  «…the cage ticked on, drinking.»
 
 **Status: ✅ Done — 2026-09-08, measured on two runs killed by a rate limit that had lifted by the time anyone looked**
 
-**Retranslating landfall CH-0003 failed twice on the same transient refusal, and each failure ended the route on its first occurrence.**
+**Retranslating a pilot project's CH-0003 failed twice on the same transient refusal, and each failure ended the route on its first occurrence.**
 
 ```
 Error: OpenCode ended without a complete result: APIError: [Z.AI] z-ai/glm-5.3-flash
@@ -5237,32 +5237,32 @@ rimasti rispondono a `opencode run --pure -m <id>`, e l'agente globale
 `book-forge-orchestrator` parte sul primario nuovo.
 
 **Resta aperto, e non è lavoro di questa skill:** i due progetti su questo disco
-(`~/Documents/art/books/landfall`, `~/Documents/art/books/margherita`) pinnano nel proprio
+(`<project>`, `<project>`) pinnano nel proprio
 `book-forge.yaml` modelli che la whitelist non ha più. Vedi l'entry seguente.
 
 ## I due progetti esistenti pinnano modelli che la whitelist non ha più ✅
 
 **Status: ✅ Done — 2026-09-19, entrambi migrati e risincronizzati**
 
-`landfall` ha `chorus.models` con `deepseek-v4-flash-0731`, `deepseek-v4-pro-0813`, `kimi-k3` e
+Il primo ha `chorus.models` con `deepseek-v4-flash-0731`, `deepseek-v4-pro-0813`, `kimi-k3` e
 `gpt-5.6-luna`, sintetizzatore `deepseek-v4-pro-0813`, `style_review` con `gpt-5.6-luna`, e
-`translation.rewriters: [gpt-5.6-terra, google/gemini-3.8-flash]`. `margherita` ha un coro di un
+`translation.rewriters: [gpt-5.6-terra, google/gemini-3.8-flash]`. Il secondo ha un coro di un
 solo modello, `gemini-3.7-flash`, e lo stesso sintetizzatore e style review.
 
 Nessuno dei due gira in questo momento, ma alla prossima sessione ogni round di coro, la sintesi,
-la style review e — su landfall — la riscrittura monolingue chiamano modelli che non si risolvono
+la style review e — nel primo — la riscrittura monolingue chiamano modelli che non si risolvono
 più. Il `book-forge.yaml` è la fonte di quei pin: si corregge lì, non rigenerando il runtime, che
 li rileggerebbe uguali.
 
 La mappatura senza perdite è quella già decisa per la skill: `0731` → `deepseek-v4.1-flash`,
 `v4-pro-0813` (sintetizzatore) → `gemini-3.8-flash`, `gemini-3.7-flash` → `gemini-3.8-flash`,
-`kimi-k3` e `gpt-5.6-luna` fuori dal coro. La sola scelta che cambia un risultato è la catena di
-landfall: con terra fuori resta `[gemini-3.8-flash]`, cioè un anello invece di due, e quella
+`kimi-k3` e `gpt-5.6-luna` fuori dal coro. La sola scelta che cambia un risultato è la catena del
+primo progetto: con terra fuori resta `[gemini-3.8-flash]`, cioè un anello invece di due, e quella
 catena è la riscrittura che decide se il libro tradotto si legge.
 
 **Come sono stati migrati.** `0731` → `deepseek-v4.1-flash`, `gemini-3.7-flash` →
-`gemini-3.8-flash`, `kimi-k3` e `gpt-5.6-luna` fuori dal coro e dalla style review, la catena di
-landfall ridotta a `[gemini-3.8-flash]`. Poi `runtime sync` in ciascun progetto, perché il
+`gemini-3.8-flash`, `kimi-k3` e `gpt-5.6-luna` fuori dal coro e dalla style review, la catena del
+primo progetto ridotta a `[gemini-3.8-flash]`. Poi `runtime sync` in ciascun progetto, perché il
 runtime si rigenera dal config e non si corregge a mano: entrambi rispondono `synced: true` con
 `roles_without_an_agent: []`, e nei due progetti il catalogo generato e i 34 agenti non nominano
 più nessun modello fuori whitelist.
@@ -5274,14 +5274,14 @@ aggiornato lo stesso, perché registrava un modello che non esiste più, ma camb
 chi sintetizza. Vale la pena saperlo prima di provare a differenziare il sintetizzatore per
 progetto: oggi non si può dal config.
 
-**Una scelta su margherita.** Il suo coro era un solo advisor diverso dal sintetizzatore. La
+**Una scelta sul secondo progetto.** Il suo coro era un solo advisor diverso dal sintetizzatore. La
 successione diretta (`gemini-3.7-flash` → `gemini-3.8-flash`) lo avrebbe reso identico al
 sintetizzatore effettivo, cioè lo stesso modello che rilegge il proprio parere, quindi l'advisor
 è `deepseek-v4.1-flash`. È l'unica riga di questa migrazione scelta e non derivata.
 
 ---
 
-## Phase L — Ground Truth adoption: reader isolation, evidence and bounded production
+## Phase L — Adoption of a third pilot project: reader isolation, evidence and bounded production
 
 **Status (2026-09-28): partially implemented, on `main`.** M52, M53, M54 and M56
 are done; M55 is pending approval; M44–M51 are planned and not implemented. The phase was first written (2026-09-27) as
@@ -5290,10 +5290,9 @@ migration or new prose. The source
 inspected was `c41a7e755949d7a2225e2c9b45e40b47dcbdcf74`. Existing pending work
 above remains pending; this phase does not retroactively close it.
 
-**Companion plans:** Ground Truth
-`../../../art/books/ground-truth/DEVPLAN.md`, Phase 157 (editorial decisions,
-research, source preservation, import and pilot); legacy
-`../ground-truth-book/DEVPLAN.md`, Phase 35 (hold on the old controller route).
+**Companion plans:** the third pilot project's own devplan, Phase 157 (editorial decisions,
+research, source preservation, import and pilot); the legacy
+book devplan, Phase 35 (hold on the old controller route).
 Recovered advisory memos and receipts live in the book's
 `archive/redesign-2026-09-27/`. They are evidence, not approved implementations.
 
@@ -5301,7 +5300,7 @@ Recovered advisory memos and receipts live in the book's
 
 1. Read Phase 157 before executing this phase. The goal is readable, technically
    persuasive fiction at a measured lower production cost, not a larger review
-   system. Landfall is the working reference consumer and must keep working.
+   system. A pilot project is the working reference consumer and must keep working.
 2. Follow the user's devplan gate: present the scoped implementation milestone
    and obtain explicit approval before code changes. A later explicit instruction
    to execute this plan supplies that approval; do not ask repeatedly for work
@@ -5321,7 +5320,7 @@ Recovered advisory memos and receipts live in the book's
 6. Commit scoped changes and record actual tests. For this handoff no push or
    install is requested. Future installation must use committed source and
    `./install.sh --force`; first isolate through `BOOK_FORGE_CONFIG_HOME`, which
-   the installer already supports. Do not silently replace Landfall's runtime.
+   the installer already supports. Do not silently replace a pilot project's runtime.
 
 ### Findings and mechanisms to preserve
 
@@ -5348,7 +5347,7 @@ Locations below refer to the discovery commit; use symbols after code moves.
   technical review, retries and accepted attempts whose result is unknown.
 - `migrate_project` (~1414) upgrades native schema 0→1, not arbitrary legacy
   fiction. `init` (~1159) validates a nonempty directory as already native.
-  Ground Truth therefore needs a fresh native sibling and project-specific
+  The third pilot project therefore needs a fresh native sibling and project-specific
   translation, not `init` in its populated source directory.
 - `_execute_materialized_task` provides useful validated promotion and receipts.
   `apply_universe_design` (~4850) and `apply_book_design` (~5136) create synthetic
@@ -5449,7 +5448,7 @@ artifacts and objective verifier, not a new universal review database.
 **Tests/done:** Mocked ordinary, chorus, split-review, timeout-after-acceptance,
 retry, resume and exhausted-budget paths reconcile with their receipts. No hidden
 paid call bypasses the cap and no unknown outcome silently repeats. Reuse the
-existing telemetry/receipt mechanisms and Ground Truth baseline definitions.
+existing telemetry/receipt mechanisms and the third pilot project's baseline definitions.
 
 ### M47 — Pin the executable workflow and isolate deployments
 
@@ -5462,7 +5461,7 @@ run must not continue under silently changed behavior.
 - [ ] Detect material engine/config drift on resume before dispatch or mutation.
   Require an explicit supported restart/migration decision with old receipts kept.
 - [ ] Document and test `BOOK_FORGE_CONFIG_HOME` isolation, installation manifest
-  verification and the selected runtime path. Keep Landfall on its known version
+  verification and the selected runtime path. Keep a pilot project on its known version
   until shared deployment is intentionally promoted.
 
 **Tests/done:** A changed engine with unchanged prompt is detected; identical
@@ -5472,7 +5471,7 @@ interfaces and `--check`; no second package manager or parallel skill fork.
 
 ### M48 — Support honest, minimal native import proposals — not needed
 
-**Why:** Ground Truth's legacy Markdown needs conversion, but most migration
+**Why:** the third pilot project's legacy Markdown needs conversion, but most migration
 logic and artistic decisions belong in the book repository.
 
 - [ ] Define/document the minimal validated native proposal interface needed by
@@ -5486,7 +5485,7 @@ logic and artistic decisions belong in the book repository.
   mark it staged/unreviewed; do not create a closed-chapter importer merely to
   preserve thirteen chapters whose prose is being reconsidered.
 
-**Not built (author, 2026-10-25).** Ground Truth is the only book that will ever
+**Not built (author, 2026-10-25).** The third pilot project is the only book that will ever
 come from the legacy skill. Its design is imported once by a script in the
 book's repository, which calls the engine's own `_reopen_task` and
 `apply_*_design` and then audits with `design universe|book`. The script and the
@@ -5495,7 +5494,7 @@ record are in that project's `DEVPLAN-RECOVERY.md` P9.
 **Tests/done:** Malformed imports fail without partial promotion; interruption
 recovers correctly; replay is idempotent; structural validation cannot forge
 editorial clearance. Extend migration/transaction fixtures. The project-specific
-translator and content mapping remain in the experimental Ground Truth repo.
+translator and content mapping remain in the experimental repo of the third pilot project.
 
 ### M49 — Carry research provenance without adding a per-chapter research stage
 
@@ -5508,7 +5507,7 @@ not acquire the same authority merely by entering canon.
 - [ ] Put concise evidence references on relevant canon blocks; import only what
   a role needs. Do not attach the whole bibliography to every chapter envelope.
 - [ ] Document stale/contested-source handling and successful remedies alongside
-  harms. Use Ground Truth's Phase 157 dossier as a fixture, not universal canon.
+  harms. Use the third pilot project's Phase 157 dossier as a fixture, not universal canon.
 - [ ] Add shared engine support only for a demonstrated missing requirement;
   a documented convention may satisfy this milestone without new schema/code.
 
@@ -5546,10 +5545,10 @@ remain selectable. No mandatory new review lane or fixed sentence-length metric.
   applicable suite and installer/reference checks from the final source state.
 - [ ] Include three-book disclosure fixtures, two POVs, feedback replay,
   interrupted import/resume, unknown provider outcome and budget exhaustion.
-- [ ] Exercise Landfall-compatible native fixtures without mutating the real
-  Landfall project; record any explicit compatibility decision before rollout.
+- [ ] Exercise native fixtures compatible with a pilot project without mutating the real
+  pilot project; record any explicit compatibility decision before rollout.
 - [ ] Commit, install to an isolated root from that commit, verify the manifest,
-  and record the pinned engine in Ground Truth's Phase 157. Record exact commands
+  and record the pinned engine in the third pilot project's Phase 157. Record exact commands
   and counts, including limitations; do not reuse an old passing count.
 
 **Done:** Required fixtures and compatibility gates pass; the next action is the
@@ -5711,7 +5710,7 @@ contract queues CH-0002 and whatever its consequences reach, and nothing else;
 a universe block added with `earliest_safe_book` after BOOK-0001 leaves
 BOOK-0001's closed chapters closed.
 
-### Observations from the Ground Truth pilot (2026-09-27)
+### Observations from the third pilot project (2026-09-27)
 
 One chapter (CH-0001 of a fresh native project) ran at `1d0ad41`, engine
 sha256 `42f26a0c…`, OpenCode 1.18.32. Line numbers refer to that commit.
@@ -5772,7 +5771,7 @@ sha256 `42f26a0c…`, OpenCode 1.18.32. Line numbers refer to that commit.
 
 ### M56 — Make translation refusals actionable for the translator ✅
 
-**Why:** On the Ground Truth pilot (CH-0003 into Italian, engine sha256
+**Why:** On the third pilot project (CH-0003 into Italian, engine sha256
 `42f26a0c…`) three translator asks returned the same text and the chapter was
 set aside twice, because the repair reason carried no location.
 
@@ -5818,8 +5817,8 @@ explicitly as `deepseek/deepseek-v4.1-flash-1017`.
   variants low/medium/high/max and the `limit` stay as they are.
 - [x] `assets/opencode/book-forge-orchestrator.md`: `model:` takes the new id.
 - [x] `SKILL.md` and `references/init.md`: name the new id.
-- [x] The three book projects on this disk (`landfall`, `margherita`,
-  `ground-truth-forge`): every `deepseek-v4.1-flash` and `deepseek-v4-flash-0731`
+- [x] The three book projects on this disk (two pilot projects and
+  a third): every `deepseek-v4.1-flash` and `deepseek-v4-flash-0731`
   id in `book-forge.yaml` takes the new id, because that file is the source of
   the chorus and rewriter pins and `runtime sync` rebuilds the runtime from it.
   A chorus entry left on the old id would get no provider pin and run beside
@@ -5832,13 +5831,13 @@ outside the milestones that record the earlier migration and pilot.
 
 Done 2026-10-18. `pytest -q`: 971 passed, 404 subtests. The three projects
 answer `synced: true` with no role left without an agent, and their generated
-catalogue keeps the `deepseek` pin on the new id. `landfall` and `margherita`
+catalogue keeps the `deepseek` pin on the new id. The two pilot projects
 still named `deepseek-v4-flash-0731` in their top-level `model`, a field no code
-reads; it takes the new id as well. In `ground-truth-forge` the sync also
+reads; it takes the new id as well. In the third pilot project the sync also
 removed the `grok-4.6` agents left from its 2026-09-27 initialization: its
 config names no grok model, and `_runtime_models` at the previous HEAD returns
-the same set apart from the DeepSeek id. Project commits: landfall `32f2d852`,
-margherita `2324e65`, ground-truth-forge `20c6a78`.
+the same set apart from the DeepSeek id. Project commits: first pilot project `32f2d852`,
+second pilot project `2324e65`, third pilot project `20c6a78`.
 
 ### M58 — Revise one passage of a promoted chapter from an author note — done except the beat amendment, which waits for M55
 
@@ -5894,7 +5893,7 @@ unmet leaves the chapter as it was. Depends on M55 for the versioned contract.
 
 ### M59 — A call that spends its reasoning and writes nothing is asked again one step lower 🔄
 
-**Why:** Since M57 (DeepSeek V4.1 Flash 1017), the Italian read-back of Ground Truth
+**Why:** Since M57 (DeepSeek V4.1 Flash 1017), the Italian read-back of the third pilot project
 CH-0001 on 2026-10-18 lost most of its asks to `ReasoningCeilingSpent`, which is
 reasoning spent to the ceiling with 0 output tokens:
 - locale-reviser, through the rewriter chain's `reviser-deepseek-deepseek-v4-1-flash-1017`
@@ -5932,7 +5931,7 @@ catalogue's `default_effort` (`high`), not at the `medium` that `ROLE_SPECS` giv
   The first attempt on 2026-10-23 broke 82 review tests: an unchecked
   replacement matched the telemetry line inside `draft_chapter` instead of
   `_provider_telemetry` and inserted a dedented block into the drafting code.
-Observed 2026-10-25 on the Ground Truth Italian read-back of CH-0001: the
+Observed 2026-10-25 on the third pilot project's Italian read-back of CH-0001: the
 step-down fired in production (locale reader "asking again 2/2 at low",
 locale reviser "asking again at medium"), and one reader ask still came back
 empty at `low`. The read-back ran 1 h 30 on CH-0001 alone, 22 reader and 20
@@ -5947,7 +5946,7 @@ next thing to measure with point 1.
   fails as today. The rewriter agent's `variant` follows the role.
 
 **Tests/done:** `pytest -q` green, `./install.sh --force`, `runtime sync` in the
-three projects. Then the Ground Truth Italian read-back (`translate review
+three projects. Then the third pilot project's Italian read-back (`translate review
 --chapter`, CH-0001 to CH-0003) runs with no passage left unrevised for an empty
 answer, or the remaining cases are counted in the receipts.
 
@@ -6072,7 +6071,7 @@ Truth's three chapters, in English and Italian.
   disagrees with its quote is placed by the quote.
 - [x] Tests: a scripted reader and reviser change only the flagged paragraphs;
   a chapter with no notes is left byte-identical and costs one call.
-- [x] A cut for effect keeps the facts. The first run on Ground Truth
+- [x] A cut for effect keeps the facts. The first run on the third pilot project
   (2026-10-25, 23 paragraphs) lost five: a passer-by who looked beside Noah
   now looked at him, the father's game left the list of what Noah had, the
   perfume left the hall, the reason for the local agent went, and "not him"
@@ -6083,17 +6082,17 @@ Truth's three chapters, in English and Italian.
   actor is not shape 5. `revise --notes <file>` takes several notes for one
   chapter in one call, for repairs like these.
 
-**Tests/done:** `pytest -q` green, install; Ground Truth CH-0001 to CH-0003
+**Tests/done:** `pytest -q` green, install; the third pilot project's CH-0001 to CH-0003
 humanized in English, their Italian re-translated where the source changed,
 the reading package rebuilt and uploaded to the book's Drive folder.
 Done 2026-10-25: 23 paragraphs humanized, 9 facts restored and 3 sentences
 smoothed by `revise --notes`, every changed paragraph re-translated and
-checked (4 re-asked after the critic's note). Ground Truth `fe4350e`.
+checked (4 re-asked after the critic's note). The third pilot project `fe4350e`.
 Spend: humanize and repairs USD 0.28.
 
 ### M64 — The chapter reviews step down a rung when a call spends its ceiling ✅
 
-**Why:** On 2026-10-25 Landfall rewrote CH-0001 from scratch. Its canon half of
+**Why:** On 2026-10-25 a pilot project rewrote CH-0001 from scratch. Its canon half of
 the technical review, `REVIEW-TECH`, failed with the same answer six times:
 - the role was on DeepSeek V4.1 Flash 1017, 3 asks at `high` and 3 at `medium`;
 - each answer was 13,379 input, 35,000 reasoning and 0 output tokens, then `length`
@@ -6113,7 +6112,7 @@ The comment above the `OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX` override says
 the role's budget is "room it [reasoning] cannot take". Measured here, reasoning
 took all of it.
 
-- [x] Measure on Landfall's `REVIEW-TECH` envelope (ATT-1344), technical
+- [x] Measure on a pilot project's `REVIEW-TECH` envelope (ATT-1344), technical
   editor on DeepSeek V4.1 Flash 1017. Arms: 2 asks at `low`, and 2 asks at
   `medium` with the cap raised to 64,000 + 3,000. Budget USD 0.30.
 - [x] Pass `*_role_ladder(root, role)` to the review batch, so a spent ceiling
@@ -6136,7 +6135,7 @@ took all of it.
   - Full suite green.
 - [x] Commit, push, `./install.sh --force`.
 
-Approved 2026-10-25 with the measurement and the fallback model. Landfall's
+Approved 2026-10-25 with the measurement and the fallback model. A pilot project's
 technical editor itself is the author's project choice: on 2026-10-25 the author
 moved it to `gemini-3.8-flash` at `high`, the project's translation critic.
 
@@ -6161,14 +6160,14 @@ Done 2026-10-25:
 
 ### M65 — A book's reader entry and exit survive its first chapter — proposed
 
-**Why:** Found on 2026-10-25 while importing Ground Truth's design. The book
+**Why:** Found on 2026-10-25 while importing the third pilot project's design. The book
 design writes the reader's entry and intended exit into
 `books/<book>/reader-state.md`. Two things lose them:
 - each chapter close rewrites that file with the reviser's reader state, so
   after CH-0001 the lines are gone;
 - `_book_proposal_from_artifacts` reads them back only as JSON objects
   (`^Entry: (\{.*\})$`), while designs have written them as strings. The
-  Ground Truth pilot wrote `Entry: "The reader arrives knowing nothing…"`, and
+  third pilot project wrote `Entry: "The reader arrives knowing nothing…"`, and
   the engine could not read it back even before the first close.
 
 A later `design book`, run after the auditor changes, rebuilds the proposal
@@ -6186,7 +6185,7 @@ and the auditor is asked about a book with no start or end.
 
 ### M66 — A chunked audit or design reports the model that answered it ✅
 
-**Why:** Found on 2026-10-25 while auditing Ground Truth's BOOK-0001, whose
+**Why:** Found on 2026-10-25 while auditing the third pilot project's BOOK-0001, whose
 canon auditor is pinned to GLM 5.3 Flash because DeepSeek spent its ceiling on
 the universe audit.
 - All 23 chunks answered, and the receipt was then refused: "Provider receipt
@@ -6201,7 +6200,7 @@ the universe audit.
   role's pin.
 - [x] Tests: a chunked audit on a project that pins `canon-auditor` to another
   model promotes, and its receipt names that model.
-- [x] Commit, push, install. Rerun Ground Truth's BOOK-0001 audit from its
+- [x] Commit, push, install. Rerun the third pilot project's BOOK-0001 audit from its
   cached answers.
 
 Done 2026-10-25: `_synthetic_chunk_result` takes the model and variant from the
@@ -6566,7 +6565,7 @@ In `produce_pivotal_chapter` the judge call is claimed, then `_parse_contract_js
 - [x] Test in `tests/test_roles.py` or a new `tests/test_reasoning_room.py`: the override env value written for each of those roles is 64,000 plus the role's output budget, like the technical editor's.
 
 **M89: a pivotal chapter whose draft exists resumes at the review** ✅
-`run` sends every pivotal chapter without a manuscript to `produce_pivotal_chapter`, which redoes the judge and the draft even when `work/<chapter>/draft.md` is already there and only the review is pending. On 2026-11-01 Margherita's CH-0003 was blocked in `REVISE`, was unblocked with `resume --resolve-blocked`, and every later `run` failed with `Task is not ready: JUDGE-...` and `Design task cannot accept outputs while succeeded`, because the judge and the draft had already succeeded.
+`run` sends every pivotal chapter without a manuscript to `produce_pivotal_chapter`, which redoes the judge and the draft even when `work/<chapter>/draft.md` is already there and only the review is pending. On 2026-11-01 a pilot project's CH-0003 was blocked in `REVISE`, was unblocked with `resume --resolve-blocked`, and every later `run` failed with `Task is not ready: JUDGE-...` and `Design task cannot accept outputs while succeeded`, because the judge and the draft had already succeeded.
 - [x] The dispatch in `run` (the loop over `chapters/CH-*.json` in `scripts/book_forge.py`, near `return produce_pivotal_chapter(`): when the contract is pivotal and `draft.md` exists, go to `review_and_close_chapter` as for a non-pivotal chapter; `produce_pivotal_chapter` only when there is no draft.
 - [x] Test in `tests/test_pivotal.py`: a pivotal chapter with `draft.md` present and its pivot, judge and draft tasks `succeeded` is routed to `review_and_close_chapter` and calls neither the judge nor the writer.
 
@@ -6594,33 +6593,33 @@ Two running `translate run` processes on one project also block the run (`Canoni
 - [x] `references/` and `SKILL.md` document `adopt`; the full test suite passes.
 - [x] Installed with `./install.sh --force`.
 - [x] `adopt --keep-translations`: accepts the new hash and re-pins the dependency hashes of the artifacts that depend on it, so translations already made stay current; default behaviour unchanged (they read as stale); the journal row records `kept_dependents`.
-- [x] `adopt` also accepts a hand-edited `translation-chapter` (the de/uk chapters of Margherita CH-0001–0006 were fixed by hand in the same commit); the reconcile hint names `adopt` for both kinds.
-- [~] On the Margherita project (adopted 2026-11-08: source CH-0001–0006 and 0008 with `--keep-translations`, de/uk translations CH-0001–0006; still to confirm: the next `translate run` ends without the error): `adopt SOURCE-BOOK-0001-CH-0001 --keep-translations --reason "Italian words replaced by English, no content change"` (commit 088f6e4: Camere/piazza/Cognome/tesoro/Tedesca); confirm `translate run` ends without the error and CH-0001 is not retranslated.
+- [x] `adopt` also accepts a hand-edited `translation-chapter` (the de/uk chapters of a pilot project's CH-0001–0006 were fixed by hand in the same commit); the reconcile hint names `adopt` for both kinds.
+- [~] On the pilot project (adopted 2026-11-08: source CH-0001–0006 and 0008 with `--keep-translations`, de/uk translations CH-0001–0006; still to confirm: the next `translate run` ends without the error): `adopt SOURCE-BOOK-0001-CH-0001 --keep-translations --reason "Italian words replaced by English, no content change"` (commit 088f6e4: Camere/piazza/Cognome/tesoro/Tedesca); confirm `translate run` ends without the error and CH-0001 is not retranslated.
 
 ### M93 — A source fix reaches its translations, every translation is tracked, and continuity is checked before translating 🔄
 
-Measured on Margherita, 2026-11-04 to 2026-11-09: (1) five continuity slips (an interval of 1.5 months in CH-0007 against two months in CH-0012 set earlier in the year, a blouse and a dress for the same night, "cones" and "pyramids" for the same heaps, gossip at 4 a.m. under a dawn sky, a named widow never recalled) were found by a manual read-through after the chapters were closed, and translated into three languages before being fixed; (2) a source fix is carried into each translation by hand, with no record of which translation received it (`adopt --keep-translations` only re-pins hashes); (3) `it` and `de` of CH-0007–0012 are not registered as artifacts (only `uk` is), so a source change never marks them stale; (4) the Italian reader did not flag "gliela mise sulla testa" (a literal calque of "put it over her head"), and a reader run at `low` was in use for two chapters before it was reverted.
+Measured on a pilot project, 2026-11-04 to 2026-11-09: (1) five continuity slips (an interval of 1.5 months in CH-0007 against two months in CH-0012 set earlier in the year, a blouse and a dress for the same night, "cones" and "pyramids" for the same heaps, gossip at 4 a.m. under a dawn sky, a named widow never recalled) were found by a manual read-through after the chapters were closed, and translated into three languages before being fixed; (2) a source fix is carried into each translation by hand, with no record of which translation received it (`adopt --keep-translations` only re-pins hashes); (3) `it` and `de` of CH-0007–0012 are not registered as artifacts (only `uk` is), so a source change never marks them stale; (4) the Italian reader did not flag "gliela mise sulla testa" (a literal calque of "put it over her head"), and a reader run at `low` was in use for two chapters before it was reverted.
 
 - [x] Test: after `adopt`, `status` lists each translation of that chapter as "source edit not carried" with the changed paragraphs (old and new text, stored in `adopted.jsonl`). Done: `source_edits_not_confirmed` in `status`; paragraph pairs kept in `.book-forge/carries.json` from a text snapshot per source hash in `.book-forge/source-text/`.
 - [x] `translate sync <book> <locale> [--chapter C]`: re-translates only the changed paragraphs, in the context of their neighbours, and clears the flag; `--confirm-carried` clears it for a translation patched by hand, recording who and when. Done as listing plus `--confirm-carried`. Re-translating the changed paragraphs with a model is NOT done: left as its own item below.
-- [x] Test: `translate run` registers a translation-chapter artifact for every locale and chapter it closes; a source edit then marks all of them stale. Find why `it`/`de` CH-0007–0012 were not registered. Cause found: `reconcile_artifacts` ran before the registration and raised on any hand-edited artifact, so the registration never ran; registration now comes first (`_register_then_reconcile`). `artifacts backfill` on Margherita registered the 12 missing rows.
+- [x] Test: `translate run` registers a translation-chapter artifact for every locale and chapter it closes; a source edit then marks all of them stale. Find why `it`/`de` CH-0007–0012 were not registered. Cause found: `reconcile_artifacts` ran before the registration and raised on any hand-edited artifact, so the registration never ran; registration now comes first (`_register_then_reconcile`). `artifacts backfill` on a pilot project registered the 12 missing rows.
 - [x] `continuity ledger`: per closed chapter, a facts file (elapsed-time statements, clock times, clothing, names for recurring objects and places) extracted by a cheap model, compared with earlier chapters by a second call; contradictions are written as open flags with both quotes. Done: `continuity ledger|flags|resolve`, roles `continuity-extractor` and `continuity-checker`, facts keyed by source hash under `books/<BOOK>/work/continuity/`.
 - [x] `translate run` refuses a chapter while the book has open continuity flags on it or on an earlier chapter, unless `--accept-flags`; the flags and the refusal are shown by `status`. Done: `translate next|run --accept-flags`; `status` carries `continuity_flags_open`.
 - [x] Locale-reader brief: a "literal calque" class (an idiom rendered word for word) and a rule that the reader result gates the chapter's `current` state; a reader setting below the default is refused for explicit-scene chapters. Done: the calque class is in the prompt, and `translate review` refuses a reader pinned below `medium` when `style.preset` is explicit. The reader's result does not yet gate `current`: left open below.
 - [x] `translate run --retry-dead`: tasks whose owner process is gone are resolved as retry at start, with a line naming them.
 - [ ] `translate sync` re-translates only the changed paragraphs (model call, neighbours as context).
 - [ ] The locale-reader's result gates the chapter's `current` state.
-- [x] `continuity ledger` runs by itself: when a chapter closes (`review_and_close_chapter`) and before `translate` picks a chapter, so a slip is flagged and a source fix is re-read without a person typing the command. Never raises (a failed read is printed), skipped for a substituted runner, off with `"continuity": {"auto": false}` in `book-forge.yaml`. Measured 2026-11-10: the ledger found 11 slips in 12 Margherita chapters; the later ones appeared after hand fixes changed the facts of the chapters they were compared with, which is why the re-read after an edit matters. A pass compares only what changed, so repeating it on unchanged text finds nothing new.
+- [x] `continuity ledger` runs by itself: when a chapter closes (`review_and_close_chapter`) and before `translate` picks a chapter, so a slip is flagged and a source fix is re-read without a person typing the command. Never raises (a failed read is printed), skipped for a substituted runner, off with `"continuity": {"auto": false}` in `book-forge.yaml`. Measured 2026-11-10: the ledger found 11 slips in 12 chapters of a pilot project; the later ones appeared after hand fixes changed the facts of the chapters they were compared with, which is why the re-read after an edit matters. A pass compares only what changed, so repeating it on unchanged text finds nothing new.
 - [ ] Docs in `references/` and `SKILL.md`; full suite passes; installed.
-- [ ] Check the same five dimensions on the Landfall and Ground Truth projects (continuity slips across closed chapters, source fixes not carried into translations, unregistered translations, reader coverage, orphaned tasks) and report what each shows. Requested by the author 2026-11-09, after the skill work.
+- [ ] Check the same five dimensions on a pilot project and the third pilot project (continuity slips across closed chapters, source fixes not carried into translations, unregistered translations, reader coverage, orphaned tasks) and report what each shows. Requested by the author 2026-11-09, after the skill work.
 
 ### M94 — Reasoning room for canon-auditor and continuity-checker ✅
 
-Measured: canon-auditor on DeepSeek V4.1 Flash 1017 (design universe audit, variant high and medium) spent 35,000 of 35,000 tokens on reasoning and wrote 0, so the audit never closed; continuity-checker spent 36,000 of 36,000 on one Margherita chapter (2026-11-10). Neither role was in `REASONING_ROOM`, so both got the 32,000 default. The empty answer is already reported as `ReasoningCeilingSpent` (not a JSON error) by `_refuse_empty_answer`.
+Measured: canon-auditor on DeepSeek V4.1 Flash 1017 (design universe audit, variant high and medium) spent 35,000 of 35,000 tokens on reasoning and wrote 0, so the audit never closed; continuity-checker spent 36,000 of 36,000 on one chapter of a pilot project (2026-11-10). Neither role was in `REASONING_ROOM`, so both got the 32,000 default. The empty answer is already reported as `ReasoningCeilingSpent` (not a JSON error) by `_refuse_empty_answer`.
 
 - [x] Test: `canon-auditor` and `continuity-checker` get 64,000 + their output budget (`tests/test_reasoning_room.py`).
 - [x] Add both roles to `REASONING_ROOM`.
-- [x] Same for `continuity-extractor` (37,000 of 37,000 on Margherita CH-0004) and re-run the ledger on Margherita CH-0004 and Landfall CH-0005.
+- [x] Same for `continuity-extractor` (37,000 of 37,000 on a pilot project's CH-0004) and re-run the ledger on CH-0004 of that project and CH-0005 of another pilot project.
 
 ### M95 — Universe design chunks see each other, and a blocked universe audit is repaired ✅
 
@@ -6635,14 +6634,14 @@ Measured on a book's universe (2026-11-10): `_run_design_chunk` received only th
 
 ### M96 — The skill fixes the contradictions its ledger finds, before they are translated ✅
 
-Measured on Margherita (2026-11-10): the ledger opened 14 flags over four passes; each was fixed by hand in the English source and in three translations, then the ledger was run again. The loop (flag, minimal source edit, re-read) is mechanical and belongs in the skill, so a slip is repaired before the chapter reaches `translate` and nobody carries the fix into translations by hand.
+Measured on a pilot project (2026-11-10): the ledger opened 14 flags over four passes; each was fixed by hand in the English source and in three translations, then the ledger was run again. The loop (flag, minimal source edit, re-read) is mechanical and belongs in the skill, so a slip is repaired before the chapter reaches `translate` and nobody carries the fix into translations by hand.
 
 - [x] Test: for an open flag, `continuity-reviser` returns exact-text edits to the later or the earlier chapter; an edit is applied only if its `old` text occurs exactly once in a chapter the flag names, differs from `new`, and is small; anything else leaves the flag open.
 - [x] Role `continuity-reviser` (prompt, budget, reasoning room, agent file); `_repair_continuity` applies the edits, records each in `.book-forge/continuity-repairs.jsonl`, adopts the changed source, re-reads with the ledger and stops when no flag is open or a round edits nothing (`CONTINUITY_REPAIR_ROUNDS`).
 - [x] `continuity repair <book>` by hand; the automatic ledger runs it after a pass that leaves flags open (off with `"continuity": {"repair": false}`); a chapter with translations is reported as having stale translations.
 - [x] Docs in `references/continuity.md`.
 - [x] Full suite (1223 OK); installed.
-- [x] Margherita re-run: the skill repaired 6 of 9 flags itself (8 verified edits); the other three were fixed by hand and the ledger came back clean (2026-11-10).
+- [x] A pilot project re-run: the skill repaired 6 of 9 flags itself (8 verified edits); the other three were fixed by hand and the ledger came back clean (2026-11-10).
 
 ### Dependencies and exclusions
 
@@ -6652,7 +6651,7 @@ visibility model and the book's source-preservation/mapping work. M49 can begin 
 project documentation in parallel. M52 touches `runtime sync`, as M47 does:
 serialize them. M51 gates production; Phase 157 owns the
 artistic decision and author pilot verdict. None of these milestones authorizes
-deleting the legacy project, copying secrets/runtime journals, rewriting Landfall,
+deleting the legacy project, copying secrets/runtime journals, rewriting a pilot project,
 porting the legacy tournament/graph system, or automatic publication/push.
 
 ### M97 — The skill decides open choices itself instead of asking the author ✅
@@ -6688,7 +6687,7 @@ A designed book has no command that merges, drops or inserts chapters. Changing 
 
 ### M100 — The design audit says what it is doing and notices a hand edit to a contract 📋
 
-Measured on Finders Keepers, 2026-11-12: (1) an audit with an alive process wrote nothing for long stretches, so a stalled call and a slow one look the same; (2) after six contracts were edited by hand and `sync-outline` ran, `design book` answered `design_clean` from the stored verdict with 0 calls, so the edit was never audited; the audit only ran again after the task was reopened by hand.
+Measured on a fourth pilot project, 2026-11-12: (1) an audit with an alive process wrote nothing for long stretches, so a stalled call and a slow one look the same; (2) after six contracts were edited by hand and `sync-outline` ran, `design book` answered `design_clean` from the stored verdict with 0 calls, so the edit was never audited; the audit only ran again after the task was reopened by hand.
 
 - [ ] Test: while the audit waits on a call, a line with the window name and the seconds waited is printed at a fixed interval; a call over a limit is reported as stalled, naming the window.
 - [ ] Test: `design book` compares the hash of each contract with the one the stored verdict was written under, and reopens `AUDIT-<book>` when one differs; `design sync-outline` does the same.
@@ -7410,9 +7409,11 @@ Result:
 - **Normal revise.** It now names on stderr a fact rewrite with an unknown number or empty text, instead of skipping it silently.
 - **Suite 1794: OK.**
 
-### M162 — The public repo names no project of its users 🔄
+### M162 — The public repo names no project of its users ✅
 
-Seen 2026-12-20. Comments in the engine, test fixtures and this devplan named two of the user's own book projects: 69 times in `scripts/book_forge.py`, 63 in the tests and 224 in this file. The repo is public and installed by other people, so a project name of its users does not belong in it.
+Seen 2026-12-20. Comments in the engine, test fixtures and this devplan named the user's own book projects, a book title and paths of the machine's folder layout: about 70 times in `scripts/book_forge.py`, 65 in the tests and 260 in this file. The repo is public and installed by other people, so a project name of its users does not belong in it.
 
-- [~] Every mention in code, comments, tests, docs and this devplan says what happened without naming the project: "a pilot project", "one book", or a fictional name in a test. Numbers and measurements stay.
-- [~] `git grep -niE` for the two names finds nothing; the full suite passes.
+- [x] Every mention in code, comments, tests, docs and this devplan says what happened without naming the project: "a pilot project", "one book", or a fictional name in a test. Numbers and measurements stay.
+- [x] `git grep -niE` for the two names finds nothing; the full suite passes.
+
+Result: the projects are now "a pilot project", "another", or "a third/fourth pilot project" where passages compare them; every number, model name and message stays. Test fixtures that used a project name as a book title use "Harbor". Paths read `<project>`. A `git grep` for the names and paths finds only the repo's own public name. Suite 1794: OK.

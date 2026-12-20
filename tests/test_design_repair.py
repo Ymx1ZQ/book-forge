@@ -254,7 +254,7 @@ class BlockedRecordTests(unittest.TestCase):
 
 
 class AStaleVerdictIsNotRepairedAgainstTests(unittest.TestCase):
-    """Landfall repaired against four findings written by an auditor that had just
+    """A pilot project repaired against four findings written by an auditor that had just
     been corrected: three of them came from a pass reading the book's opening as
     its own boundary, and the fix left the conclusions standing."""
 

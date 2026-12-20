@@ -44,7 +44,7 @@ class VoiceProvider:
 
 
 class PovVoiceFixture(unittest.TestCase):
-    """Landfall carried ten characters and one voice block. Three of its four
+    """A pilot project carried ten characters and one voice block. Three of its four
     points of view had none, so six chapters were about to be written with the
     character's summary and nothing about how they sound."""
 

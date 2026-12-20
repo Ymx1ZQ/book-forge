@@ -46,7 +46,7 @@ class ScriptedProvider:
 
     def _envelope(self, value, role, finish="stop"):
         # Echo the model and variant the envelope asked for. A role the project
-        # pins elsewhere — the translation critic is pinned on landfall — makes a
+        # pins elsewhere — the translation critic is pinned on a pilot project — makes a
         # hard-coded model come back as a receipt that does not match the pin.
         payload = self.payload or {}
         return {

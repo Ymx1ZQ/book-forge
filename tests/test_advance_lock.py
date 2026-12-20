@@ -182,7 +182,7 @@ class DeadDriverResumeTests(unittest.TestCase):
         `_set_attempt_failure` pops the pointer. Together they produce a task in the
         one state that requires a resolution and no attempt to resolve, and `resume`
         died on `KeyError: 'attempt'` — the recovery command crashing on the state
-        its own recovery writes. Landfall's audit reached it."""
+        its own recovery writes. A pilot project's audit reached it."""
         self._stale_accepted_attempt(lease=1.0)
         plan = self.bf._load_plan(self.root)
         task = next(row for row in plan["tasks"] if row["id"] == "DESIGN-BOOK-0001")

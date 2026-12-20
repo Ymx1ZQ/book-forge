@@ -45,7 +45,7 @@ CONTENT_REFUSAL = {
 
 
 class WhatTheProviderSaidTests(unittest.TestCase):
-    """landfall spent three stage attempts per task, a model swap and a memory
+    """A pilot project spent three stage attempts per task, a model swap and a memory
     lookup on `Key limit exceeded (daily limit)` — a message the engine had already
     written to `provider-events.jsonl` and then replaced, in what it showed the
     operator, with `OpenCode ended without a complete result`."""

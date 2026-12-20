@@ -112,7 +112,7 @@ class SliceBoundaryTests(unittest.TestCase):
         self.bf = load_module()
 
     def test_forty_chapters_open_at_the_width_that_answered(self):
-        """Eight was the opening width and landfall measured it as too wide: its
+        """Eight was the opening width and a pilot project measured it as too wide: its
         four-chapter slices all answered, its eight-chapter slices were halved."""
         chunks = self.bf._book_design_chunks(40)
         self.assertEqual(len(chunks), 10)
@@ -347,7 +347,7 @@ class WrappedAnswerTests(BookDesignSliceFixture):
 
 
 class ASliceIsTheWidthTheBookTurnedOutToNeedTests(unittest.TestCase):
-    """Landfall's per-chapter output ran 788 tokens at chapters 1-4 and 1558 at
+    """A pilot project's per-chapter output ran 788 tokens at chapters 1-4 and 1558 at
     23-24 — a factor of two inside one book. Any single typed width is a guess that
     is wrong for the next book, and being wrong costs three empty calls per slice
     to find out."""
@@ -377,7 +377,7 @@ class ASliceIsTheWidthTheBookTurnedOutToNeedTests(unittest.TestCase):
         self.assertEqual(self.bf._design_slice_width([(8, 8)]), self.bf.BOOK_DESIGN_SLICE_SIZE)
 
     def test_a_slice_holding_a_reveal_is_narrowed_before_it_is_called(self):
-        """Landfall split 17-24 to 17-20 and then to 17-18, because CH-0017 and
+        """A pilot project split 17-24 to 17-20 and then to 17-18, because CH-0017 and
         CH-0018 carry the first two withheld layers. The withheld rows said so
         before any of those three calls was made."""
         plain = [c["part"] for c in self.bf._book_design_chunks(26)]

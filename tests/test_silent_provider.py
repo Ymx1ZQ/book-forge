@@ -107,7 +107,7 @@ class SilentOnSomeWindows:
 
 
 class ACallThatNeverAnswersIsAPassToReAskTests(unittest.TestCase):
-    """Landfall's re-audit ended on `produced no result in 900s` with six windows
+    """A pilot project's re-audit ended on `produced no result in 900s` with six windows
     already answered. Nothing was accepted, so nothing was paid for, and the pass
     could simply have been asked again."""
 
@@ -157,7 +157,7 @@ class ACallThatNeverAnswersIsAPassToReAskTests(unittest.TestCase):
 
     def test_a_window_whose_last_answer_cannot_be_read_is_set_aside_not_fatal(self):
         """The rescue covered a silent provider and not the common failure: an
-        answer that arrives with its whole budget spent on reasoning. Landfall's
+        answer that arrives with its whole budget spent on reasoning. A pilot project's
         first audit died on exactly that, at window-11-11."""
         provider = SilentOnSomeWindows(self.bf, silent=set(), unreadable={"3-4", "3-3", "4-4"})
         record = self.bf.execute_book_design(self.project, self.book, provider=provider)

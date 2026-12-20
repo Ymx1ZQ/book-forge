@@ -132,7 +132,7 @@ class RoleTopologyTests(unittest.TestCase):
     def test_a_project_behind_the_engine_s_roles_is_named_not_left_to_be_found(self):
         """`.opencode/agents/` is written when a project is created and never again.
         The locale-reader shipped with a prompt, a budget and seven tests, and
-        landfall's first translation after it dispatched a role the project could
+        a pilot project's first translation after it dispatched a role the project could
         not resolve — which for an advisory role is indistinguishable from clean."""
         agent = self.project / ".opencode" / "agents" / "locale-reader.md"
         self.assertTrue(agent.is_file())

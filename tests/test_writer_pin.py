@@ -63,7 +63,7 @@ class EnvelopePinnedProvider:
 
 
 class WriterPinFixture(unittest.TestCase):
-    """Landfall's design closed with no chapter written, so the prose model could
+    """A pilot project's design closed with no chapter written, so the prose model could
     still be chosen. It could not be changed on its own: every role read one
     constant, and moving the writer moved the canon-auditor with it."""
 

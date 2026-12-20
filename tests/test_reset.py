@@ -209,7 +209,7 @@ class ResetGuardTests(ResetFixture):
 
 
 class TranslationResetTests(ResetFixture):
-    """Landfall's Italian came back with the wrong tense rule and a translator on
+    """A pilot project's Italian came back with the wrong tense rule and a translator on
     `low`. Both causes were fixed at the source, and then nothing could ask the
     question again: `translate run` skips a chapter whose file exists, and the
     only reset that revisited it deleted the English manuscript with it."""
@@ -512,7 +512,7 @@ class ChapterResetTests(ResetFixture):
 
 
 class AttemptIdTests(ResetFixture):
-    """Landfall had 207 attempt directories against 69 planned attempts, and the
+    """A pilot project had 207 attempt directories against 69 planned attempts, and the
     first claim after a reset was handed an id whose directory already held a
     receipt. The immutability guard that protects the audit trail fired on honest
     work, and the translation died with the call already paid for."""

@@ -528,7 +528,7 @@ def _quiet_pass(root: Path, attempt_id: str | None, exc: BookForgeError) -> str:
 class ReasoningCeilingSpent(BookForgeError):
     """The model answered, was charged for it, and left no text to read.
 
-    Measured over every translation-critic call landfall has made: 40 calls, 22 of
+    Measured over every translation-critic call a pilot project has made: 40 calls, 22 of
     which returned `output: 0` after exactly 32000 tokens of reasoning — $1.91 of
     the $3.36 the role has cost, for no characters. It is a third failure class,
     and the two remedies this engine already has are both wrong for it. Re-asking
@@ -560,7 +560,7 @@ class ProviderProducedNothing(BookForgeError):
 
     Nothing was accepted, so nothing was paid for and the question can simply be
     asked again — unlike `ProviderOutcomeUnknown`, where a session id means a
-    retry may pay twice and a person decides. Landfall's re-audit ended on this,
+    retry may pay twice and a person decides. A pilot project's re-audit ended on this,
     six windows in, over a call that cost nothing and could have been re-asked.
     A refusal is the same event when the provider's error status is all that came
     back (`_refused_before_answering`): a content refusal (403,
@@ -576,7 +576,7 @@ class ProviderLimitReached(BookForgeError):
     """The provider refused the call for a limit that asking again cannot clear.
 
     A spending cap, a quota or exhausted credit is settled before the call is made,
-    so every retry spends its latency for an outcome fixed in advance. Landfall spent
+    so every retry spends its latency for an outcome fixed in advance. A pilot project spent
     three stage attempts per task on `Key limit exceeded (daily limit)` and reported
     it as `the critic was not read in 3 ask(s)`, which sent the operator to the model
     and the memory file. Raised instead of `ProviderOutcomeUnknown` so the run stops
@@ -589,7 +589,7 @@ class StaleRuntime(ProviderLimitReached):
 
     Not a provider refusal, but handled as one on purpose: every retry handler that
     lets `ProviderLimitReached` through stops on this too, because asking again
-    cannot clear it. After the Ground Truth pilot re-pinned its translator, three
+    cannot clear it. After a third pilot project re-pinned its translator, three
     attempts were claimed, recorded as `validation_failed`, and each ended telling
     the operator to run `runtime sync`. `claim_task` now refuses first.
     """
@@ -784,7 +784,7 @@ def _next_attempt_id(root: Path, plan: dict[str, object]) -> str:
     tasks it drops and a settled run prunes more, while the directories stay
     because they are the audit trail. Allocating from the plan alone walks the
     counter back over occupied ground, and the first claim to land on an occupied
-    id dies on the immutability guard that protects that evidence. Landfall hit it
+    id dies on the immutability guard that protects that evidence. A pilot project hit it
     with 207 directories against 69 planned attempts.
     """
     existing = [str(row["id"]) for row in plan.get("attempts", [])]
@@ -910,7 +910,7 @@ def _runtime_models(config: dict[str, object]) -> list[str]:
 
     The chorus, plus anything a role pin or the rewriter chain names. Without the last
     of these, a chain naming a model outside the chorus has no generated agent for it:
-    landfall's second writer died on `Agent reviser-openai-gpt-5-6-terra not found`, the
+    a pilot project's second writer died on `Agent reviser-openai-gpt-5-6-terra not found`, the
     recovery regenerated the runtime from the chorus — which is where the model was
     not — and the repeated failure blocked the run.
     """
@@ -2254,7 +2254,7 @@ def _run_opencode_process(
     launcher, a script, CI, cron, a supervisor — it blocks on it and the call
     returns nothing for its whole wall clock, which the engine then records as
     `produced no result in {timeout}s` and attributes to the provider. Measured on
-    landfall's CH-0002: seven calls launched from a background script produced
+    a pilot project's CH-0002: seven calls launched from a background script produced
     zero provider events in 900s each, while five replays of the same argv, the
     same environment and the same envelope answered in 139-294s. The seventeen
     chapters written before it were protected only by having been launched with
@@ -3670,7 +3670,7 @@ def resume_run(
         # The task may carry no attempt: lease recovery marks a task
         # outcome_unknown from its attempt's side, and `_set_attempt_failure` pops
         # the pointer, so the two together produce a task in the one state that
-        # requires a resolution and no attempt to resolve. Landfall reached it, and
+        # requires a resolution and no attempt to resolve. A pilot project reached it, and
         # `resume` died on `KeyError: 'attempt'` — the recovery command crashing on
         # the state its own recovery writes. The most recent attempt of the task is
         # the one the resolution is about.
@@ -4427,7 +4427,7 @@ def reconcile_artifacts(project: Path | str) -> list[str]:
 # reasoning cannot take, which is why the override below is the provider's own
 # default plus the role's budget rather than the budget alone.
 #
-# Measured over 288 answered calls on landfall, output and reasoning per call:
+# Measured over 288 answered calls on a pilot project, output and reasoning per call:
 #
 #   role                 out p50   out max   rsn p50   rsn max   sum max
 #   translation-critic       733      3031     21121     30425     31565
@@ -4443,11 +4443,11 @@ def reconcile_artifacts(project: Path | str) -> list[str]:
 OPENCODE_OUTPUT_TOKEN_MAX = 32000
 OPENCODE_OUTPUT_TOKEN_MAX_ENV = "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX"
 # Reasoning room above the provider's default, for the roles measured to need it
-# (M64). Landfall's canon review on DeepSeek V4.1 Flash 1017, one 13,379-token
+# (M64). A pilot project's canon review on DeepSeek V4.1 Flash 1017, one 13,379-token
 # envelope: at `medium` it reasoned 31,607 and 34,203 tokens and answered both
 # times under 64,000 + 3,000; under 32,000 + 3,000 it spent all 35,000 three times
 # in three, and at `low` once in two.
-# canon-auditor on the same model spent 35,000 of 35,000 on reasoning with 0 output twice (variant high and medium) on a new book's universe audit; continuity-checker spent 36,000 of 36,000 on one Margherita chapter and one Landfall chapter, continuity-extractor 37,000 of 37,000 on Margherita CH-0004 (2026-11-10).
+# canon-auditor on the same model spent 35,000 of 35,000 on reasoning with 0 output twice (variant high and medium) on a new book's universe audit; continuity-checker spent 36,000 of 36,000 on one chapter of one pilot project and one chapter of another, continuity-extractor 37,000 of 37,000 on CH-0004 of the first (2026-11-10).
 # On 2026-11-01 a writer on DeepSeek V4.1 Flash 1017 at `high` used all 38,000 tokens on reasoning and returned no answer, twice, on one chapter.
 # The reviser at `low` already reached 31,264 of the 32,000 default (table above); since
 # M101 it runs at `medium`, and is given the room the other roles at `medium` have.
@@ -4462,7 +4462,7 @@ ROLE_BUDGETS = {
     "canon-auditor": (32000, 3500),
     "translator": (16000, 6000),
     # Every finding quotes the source, the translation and the replacement, so a
-    # chapter's worth of them is long. Landfall's first critic answer was cut
+    # chapter's worth of them is long. A pilot project's first critic answer was cut
     # mid-string at 3000 and the whole pass was lost.
     "translation-critic": (24000, 9000),
     # It reads one chapter and answers in a few quoted stumbles: a small question
@@ -4958,17 +4958,17 @@ def _run_with_length_retry(root, task_id: str, role: str, envelope: dict[str, ob
 BOOK_DESIGN_SLICE_SIZE = 4
 # The width the engine starts from before it knows anything about this book, and
 # not the width it uses all the way through. Four rather than eight because eight
-# is what landfall measured as too wide: its four-chapter slices all answered,
+# is what a pilot project measured as too wide: its four-chapter slices all answered,
 # producing 3151, 3732, 3833, 4011 and 3588 tokens of output, while eight-chapter
 # slices had to be halved. Every later slice is sized from what the finished ones
 # actually cost — see `_design_slice_width`.
 #
-# What a slice may spend on output before it is narrowed. Landfall's answering
+# What a slice may spend on output before it is narrowed. A pilot project's answering
 # slices came in between 2420 and 4011 tokens, so this is the top of the band that
 # worked rather than a ceiling nobody has reached.
 DESIGN_SLICE_OUTPUT_TARGET = 4000
 # A slice holding a chapter where something is revealed is narrowed before it is
-# called rather than after it fails. Measured on landfall: 17-24 split to 17-20,
+# called rather than after it fails. Measured on a pilot project: 17-24 split to 17-20,
 # then to 17-18, because CH-0017 and CH-0018 carry the first two withheld layers
 # and their contracts hold far heavier plants and reveals than a chapter of
 # crossing does. Three empty calls to discover what the withheld rows already said.
@@ -4976,7 +4976,7 @@ DESIGN_REVEAL_SLICE_SIZE = 2
 # Measured in production, not on a probe: ten chapters failed at 9508 tokens of
 # input with reasoning 31999 and no output, and five answered at 7638 with 16816 of
 # reasoning. The first request has to be the size that answers.
-# Measured again on landfall, where five almost never answered: window-6-10 came
+# Measured again on a pilot project, where five almost never answered: window-6-10 came
 # back empty, then 6-8, then 6-7, and only 6-6 and 7-7 answered — in a minute each.
 # It is not the payload. A five-chapter window is 48400 bytes against the design's
 # 150000, and a one-chapter window is 41803. What fails is the judgment: reading a
@@ -4995,7 +4995,7 @@ AUDIT_NEIGHBOURS = 4
 # A schedule pass reads this many chapters and carries forward what they left
 # open, so a promise made in chapter three is still checked at chapter forty
 # without any one call reading the whole book.
-# Measured across two full runs of landfall: an eight-chapter fold never once
+# Measured across two full runs of a pilot project: an eight-chapter fold never once
 # answered on this book. 1-8, 5-8, 17-24, 17-20, 21-24 and 25-26 all came back
 # empty in both runs and were halved anyway, so eight bought three empty calls and
 # then the narrow calls it would have made regardless. Four is the width that
@@ -5028,7 +5028,7 @@ def _cached_call(root: Path, task_id: str, envelope: dict[str, object]) -> dict[
     """An answer this project already paid for, or None.
 
     A book design is around thirty calls and an hour and a half, and it writes its
-    artifacts once, at the end. Landfall's was killed at the twenty-seventh call
+    artifacts once, at the end. A pilot project's design was killed at the twenty-seventh call
     and the other twenty-six were lost: their answers sat on disk as raw text that
     nothing read back. The key is the envelope's hash, so a changed brief, canon or
     spine misses the cache — it cannot serve a stale answer to a question that has
@@ -5080,7 +5080,7 @@ def _remember_call(
 def backfill_call_cache(project: Path | str, *, run: str | None = None) -> dict[str, object]:
     """Remember answers a run paid for before the cache existed.
 
-    Landfall's design was killed after twenty-six accepted answers that nothing
+    A pilot project's design was killed after twenty-six accepted answers that nothing
     read back. They are still on disk beside the envelopes that produced them,
     and an envelope's hash is the sha256 of exactly the bytes that were written,
     so the entries the cache would have made can be made now. A hash that no
@@ -5099,7 +5099,7 @@ def backfill_call_cache(project: Path | str, *, run: str | None = None) -> dict[
         # Most complete attempt first. Two attempts of the same run can answer the
         # identical question differently — both valid — and every later chunk
         # carries the spine in its capsule, so keeping the wrong one strands that
-        # attempt's whole chain. Landfall lost fourteen chapter-contract answers
+        # attempt's whole chain. A pilot project lost fourteen chapter-contract answers
         # that way, to an attempt chosen by directory order. The answer worth
         # keeping is the one the rest of its attempt was built on.
         attempts = sorted((runs_dir / run_id).glob("attempts/*"), key=lambda path: (-accepted_answers(path), path.name))
@@ -5371,7 +5371,7 @@ def _run_design_chunk(
     Length truncation is retried locally up to three times. A chunk carrying a
     range of chapters is then handed back to the caller to be halved. A chunk
     carrying none — the spine, the withheld list, a repair — has no halving to
-    fall back on, and used to block the whole design: landfall's withheld chunk
+    fall back on, and used to block the whole design: a pilot project's withheld chunk
     came back empty three times and the driver restarted from the spine, paying
     nine chorus calls to arrive at the same wall. So it is asked once more with
     the bulk of its capsule removed before the task is blocked.
@@ -5496,7 +5496,7 @@ def _design_slice_width(measured: list[tuple[int, int]]) -> int | None:
 
     Sized by the heaviest chapter seen and not by the average, because the chapter
     that overruns a slice is the one that had most to say, and an average lets it
-    hide behind the light chapters beside it. Landfall's per-chapter output ran
+    hide behind the light chapters beside it. A pilot project's per-chapter output ran
     788 tokens at chapters 1-4 and 1558 at 23-24 — a factor of two inside one book,
     which is why no single typed number is right for the next one.
     """
@@ -5663,7 +5663,7 @@ def _run_book_design_chunked(
 
     The first split was spine-then-chapters, and it left the spine carrying one
     outline row per chapter — an answer whose size is the book's size. That is
-    what failed on landfall: 15822 bytes cut off mid-sentence, then twice
+    what failed on a pilot project: 15822 bytes cut off mid-sentence, then twice
     `input 42241, reasoning 31999, output 0`, and the spine is the one chunk
     `_halve_chunk` cannot rescue because it carries no range to halve. So the
     spine now returns only what is constant — premise, entry state, arc, exit
@@ -5871,7 +5871,7 @@ def _synthetic_chunk_result(results: list[dict[str, object]], merged: dict[str, 
     The model and variant are the ones the chunks were answered at: completion
     verifies the receipt against the role's pin, and a record reporting anything
     else is rejected by the check that exists to catch a model swap. It used to
-    report the engine default whatever the pin, so Ground Truth's canon auditor on
+    report the engine default whatever the pin, so a third pilot project's canon auditor on
     GLM 5.3 Flash answered all 23 passes of a book and was refused (M66). With no
     answer to read them from, the role's default stands, as before."""
     answered = [row for row in results if row.get("model")]
@@ -6396,7 +6396,7 @@ def validate_book_design(
         # that imports nothing is written and judged with no world in front of it.
         # Asked of the character, not of the block. It used to be asked only for a
         # block already in the index, so the requirement disappeared exactly when
-        # the block was missing: landfall reached six chapters whose POV had no
+        # the block was missing: a pilot project reached six chapters whose POV had no
         # voice in canon at all, and nothing said so. A POV who is not in canon at
         # all is a different hole, and `chapter.import-unknown` is where it lands.
         missing = [
@@ -7239,7 +7239,7 @@ def _audit_chunk_scope(
     # boundaries: a window on chapters nine and ten reported that the Candle was
     # "still cold in the Counting nave" and that Binta "does not yet know the Heart
     # exists" — the book's first page, quoted against its tenth chapter as a
-    # contradiction. Three of landfall's four blocking findings were that mistake.
+    # contradiction. Three of a pilot project's four blocking findings were that mistake.
     orders = [int(row.get("order") or 0) for row in chapters] or [0]
     edges = set()
     if first <= min(orders) <= last:
@@ -7304,7 +7304,7 @@ def _carry_open_promises(
     whole open set on the grounds that a difference would make the engine guess
     which promise a sentence meant. Promises carry ids, so it guesses nothing;
     and the whole set made the answer grow with the book, which is what killed
-    landfall's audit at `schedule-11-11`: input 6087 tokens, reasoning 32000,
+    a pilot project's audit at `schedule-11-11`: input 6087 tokens, reasoning 32000,
     output nothing, after an attempt that stopped mid-list on its eleventh
     promise. A window's answer is now the size of what that window changed.
 
@@ -7312,7 +7312,7 @@ def _carry_open_promises(
     it: losing it silently would turn an unpaid promise into a clean book.
 
     A promise is dropped when it falls due in a chapter the book does not have.
-    Thirty-nine of landfall's fifty-nine promises named CH-0030, CH-0033, CH-0035
+    Thirty-nine of a pilot project's fifty-nine promises named CH-0030, CH-0033, CH-0035
     or CH-0040 in a twenty-six chapter book, and the auditor then reasoned soundly
     from a false premise — promised at forty, paid at twenty-three, so it fires
     early — and blocked six chapters on the last repair round available. The
@@ -7396,7 +7396,7 @@ def _with_canon_block(text: str, block: str, body: str) -> str:
 def _missing_pov_voices(root: Path, proposal: dict[str, object]) -> list[dict[str, object]]:
     """The POV characters this book takes whose canon has no voice.
 
-    Landfall carried ten characters and one voice block. Three of its four points
+    A pilot project carried ten characters and one voice block. Three of its four points
     of view — Weyr, Ren, Flint — had none, so six chapters were about to be
     written with the character's summary and nothing about how they sound. The
     guard that should have caught it is the reason it passed: `validate` asks a
@@ -7614,7 +7614,7 @@ def _run_book_audit_chunked(
                 pending = halves + pending
                 continue
             # A window of one chapter cannot be halved, and an audit that gives up
-            # there ends the design and burns one of three attempts — landfall's
+            # there ends the design and burns one of three attempts — a pilot project's
             # first audit died exactly that way on window-11-11. So it is asked once
             # more about the chapter alone, without the neighbourhood it was being
             # read against and without the canon blocks: a narrower question than
@@ -7723,7 +7723,7 @@ def _auditor_question_hash() -> str:
 
     A verdict on disk has no memory of what produced it, so a design whose audit
     already blocked repaired against findings written by an auditor that had just
-    been corrected — three of landfall's four came from a pass reading the book's
+    been corrected — three of a pilot project's four came from a pass reading the book's
     opening as its own boundary, and the fix that removed that reading left the
     conclusions standing. The call cache solves this shape for calls by keying on
     the envelope; a verdict needs the same key.
@@ -11558,7 +11558,7 @@ def run_opencode_role(
         # `.opencode/agents/` is written when a project is created and never again,
         # so a role added to the engine afterwards reaches an existing universe only
         # through `runtime sync` — and nothing runs it. The `locale-reader` shipped
-        # with a prompt, a budget and seven tests, and landfall's first translation
+        # with a prompt, a budget and seven tests, and a pilot project's first translation
         # after it dispatched a role the project could not resolve. Regenerating from
         # config is the same operation `runtime sync` performs, so the state stays
         # reproducible and nothing here is written by hand. Guarded on the file being
@@ -11593,7 +11593,7 @@ def run_opencode_role(
     # all night. The override is the provider's own default plus this role's
     # budget, because the cap is shared between reasoning and completion. The
     # budget is room for the answer only while reasoning stops short of the
-    # provider's default: Landfall's technical editor on DeepSeek V4.1 Flash 1017
+    # provider's default: a pilot project's technical editor on DeepSeek V4.1 Flash 1017
     # spent all 35000 on reasoning, at `high` and at `medium` alike (M64).
     declared = int(json.loads(envelope["bytes"]).get("max_output_tokens") or 0)
     if declared > 0:
@@ -11793,7 +11793,7 @@ def _release_claim(
     slices, the reader over the same five, the critic over a chapter it then
     repairs — has to release the claim between calls and return the task to
     `pending`. Until this existed the only function that did was the one that
-    records a failure, so every rewritten slice of landfall CH-0003 sits in
+    records a failure, so every rewritten slice of a pilot project's CH-0003 sits in
     `plan.json` as `validation_failed` with `passage revised` in the field meant
     for what went wrong. The attempt log is the audit surface, and on it a run
     that worked was indistinguishable from one that failed six times.
@@ -11943,7 +11943,7 @@ def prune_glossary(project: Path | str, book_id: str, locale: str, *, apply: boo
     """Re-derive a glossary through the rule that now governs what enters it.
 
     `_append_glossary` stops the next ordinary word from becoming a permanent row,
-    and does nothing about the ones already there — landfall reached 219 rows with
+    and does nothing about the ones already there — a pilot project reached 219 rows with
     whole sentences among them, each read into every call for the rest of the book.
     A route rather than a one-off script, because every project that ran the old
     behaviour has the same rows and the fix has to reach them the same way.
@@ -13205,7 +13205,7 @@ def _with_contract_heading(prose: str, contract: dict[str, object]) -> str:
 
     The title used to be enforced only on the branch where the style check found
     nothing, so a chapter that went through the reviser kept whatever heading the
-    model returned: Landfall shipped `Chapter Two — ...` and `III — ...` against
+    model returned: a pilot project shipped `Chapter Two — ...` and `III — ...` against
     contract titles carrying neither prefix, three conventions in one book."""
     title = str(contract.get("title") or "").strip()
     lines = prose.split("\n")
@@ -13220,7 +13220,7 @@ def _with_contract_heading(prose: str, contract: dict[str, object]) -> str:
 def _title_is_beat_prefix(chapter: dict[str, object]) -> bool:
     """True when a designer's title is only the opening words of its own beat.
 
-    Measured on Landfall's twenty-one designer titles: the beat heads run from two
+    Measured on a pilot project's twenty-one designer titles: the beat heads run from two
     words (`At waelu`) to six (`At the counting the floor is`), so a four-word floor
     caught none of the short ones. At floors 3 and 2 alike, none of the six titles
     known to be good is flagged — including the three-word `The Mistimed Dawn`.
@@ -13907,7 +13907,7 @@ REVIEW_MAX_FINDINGS = 6
 # an answer bounded in the question is an answer that arrives.
 LOCALE_READER_MAX_FINDINGS = 6
 # How much of a chapter one monolingual call is asked to hold. Measured on
-# landfall's CH-0001, 45 paragraphs read in one call: the reader had a bound of six
+# a pilot project's CH-0001, 45 paragraphs read in one call: the reader had a bound of six
 # and reported three, so the bound was never what stopped it — attention over a long
 # text was. Raising the bound is the move that was already measured and lost, the
 # unbounded question having returned nothing at all in four attempts out of four.
@@ -13951,7 +13951,7 @@ def _locale_reader_capsule(  # noqa: PLR0913 - a slice needs to know which one i
     front of you the calque is legible, and you supply the sense the Italian does not
     carry. The defect exists only for a reader who does not have the original, and no
     role in this engine was that reader. Nine broken constructions shipped in two
-    pages of landfall's first Italian chapter, past a locale style that forbids
+    pages of a pilot project's first Italian chapter, past a locale style that forbids
     exactly them and a critic that had read it.
 
     So: no `source_markdown`, because seeing the source makes a calque parse. And no
@@ -13967,7 +13967,7 @@ def _locale_reader_capsule(  # noqa: PLR0913 - a slice needs to know which one i
         # Which of the two questions this call is being asked, because they have
         # different scopes. Whether a sentence reads as the language is answered by
         # the sentence; whether the text ever says what a thing is, is a claim about
-        # the whole chapter, and a slice cannot support it. landfall CH-0003 closes
+        # the whole chapter, and a slice cannot support it. A pilot project's CH-0003 closes
         # on «la gabbia ticchettava ancora, bevendo», and the reader of paragraphs
         # 49-51 could not tell what the cage was — the chapter says so in paragraph
         # 21. The finding reached the repair, which explained the closing image.
@@ -13998,7 +13998,7 @@ def _locale_reader_findings(value: object, *, names_asked: bool = True) -> list[
     such a reader could not place is not evidence — the chapter may name the thing
     in a paragraph it was never given — and the finding does not stop at being
     useless: it routes to the repair that holds the source, which supplies what is
-    missing. On landfall CH-0003 that turned `the cage ticked on, drinking` into
+    missing. On a pilot project's CH-0003 that turned `the cage ticked on, drinking` into
     «la gabbia ticchettava ancora, e le zecche dentro bevevano», explaining an image
     the English withholds and the chapter had already given thirty paragraphs back.
     Dropped here as well as asked for in the prompt, because a prompt is a request.
@@ -14018,7 +14018,7 @@ def _locale_reader_findings(value: object, *, names_asked: bool = True) -> list[
             # The floor, and the reason this role stopped earning its call. The old
             # scale graded by what happened to the reader, and `note` meant "wrong
             # but it did not stop you" — which is the definition of a calque, and
-            # `note` is the one grade the repair filter drops. landfall's CH-0001
+            # `note` is the one grade the repair filter drops. A pilot project's CH-0001
             # came back with R-04 `note`, «l'aria della palude le sedeva sul petto»,
             # a construction Italian does not build; it was written to the review
             # file and never repaired. The prompt now grades by defect rather than
@@ -14137,7 +14137,7 @@ def _lower_effort(runner, current: str | None, ladder: list[str] | None) -> str 
 
 # Asked once when every rung of a role's own model spent its ceiling (M64): another
 # family, already in every project's runtime as the translation critic and a style
-# reviewer, and one that answered Landfall's canon review where DeepSeek did not.
+# reviewer, and one that answered a pilot project's canon review where DeepSeek did not.
 FALLBACK_PIN = ("openrouter/google/gemini-3.8-flash", "high")
 
 
@@ -16300,12 +16300,12 @@ def _forbidden_form_problems(translated: str, checks: dict[str, object]) -> list
     r"""Forms the locale forbids outright.
 
     Exact, free, and never wrong about what it found: the pattern either matches
-    the delivered text or it does not. Landfall's `stette` sat in three chapters
+    the delivered text or it does not. A pilot project's `stette` sat in three chapters
     that every other gate passed, because no gate read the target language.
 
     A pattern ignores case unless its row says `case_sensitive: true`. Ignoring it
     is the default because the rules written so far depend on it — `stette` has to
-    catch the `Stette` that opens a sentence — and the Ground Truth pilot showed
+    catch the `Stette` that opens a sentence — and a third pilot project showed
     what it costs: `\b(in|a|da|di)\s+(il|lo|…)\b` matched "A lo" in "Settore 7-A lo
     accolse", a correct sentence. The refusal therefore quotes the whole match, the
     text around it and the pattern with its case rule, so both the translator and
@@ -16396,7 +16396,7 @@ def _glossary_kept_rows(glossary: str) -> list[tuple[str, str]]:
     A row whose source and target are the same word is a decision to leave that word
     in the source language, and it is the one kind of row the compliance check cannot
     test: `misread → misread` is satisfied by any translation that does nothing, so
-    the rendering is self-satisfying and the decision is never revisited. landfall
+    the rendering is self-satisfying and the decision is never revisited. A pilot project
     carried two — `revert`, said by a machine in a language nobody in the book speaks,
     and `misread`, an ordinary English word doing official work — and only the first
     deserved it. A reader met both as foreign words and could not tell them apart.
@@ -16474,7 +16474,7 @@ def _mark_author_questions(
 # What separates an inflected form from a different word: one letter of ending.
 INFLECTION_TAIL = r"\w?"
 # A rendering longer than this cannot be matched literally: a translator will vary
-# a phrase that long and be right to. Landfall carried fourteen such rows and each
+# a phrase that long and be right to. A pilot project carried fourteen such rows and each
 # one reported a correct chapter. They are skipped and named rather than enforced.
 GLOSSARY_MAX_TARGET_WORDS = 6
 # The row's own way of saying its rendering depends on something the matcher cannot
@@ -16484,7 +16484,7 @@ GLOSSARY_MAX_TARGET_WORDS = 6
 GLOSSARY_CONDITIONAL_ARROW = "→?"
 # A row may name renderings it forbids: `✗ il Muro`, in the note, one per mark. It
 # is a marker rather than prose for the same reason the conditional arrow is —
-# landfall's row for the tidal bore said **Never «il Muro»** in words, and nothing
+# a pilot project's row for the tidal bore said **Never «il Muro»** in words, and nothing
 # read it, so a second row two thirds down the file fixed the watch formula as
 # «Il Muro è libero» and a review would have put back exactly what the first row
 # existed to remove. A rule a maintainer can rephrase is a rule that breaks.
@@ -16552,7 +16552,7 @@ def _term_pattern(term: str, *, drop_leading_article: bool = False) -> str:
             pieces.append(re.escape(word) + INFLECTION_TAIL)
     # Anchored at both ends. The tail was bounded and the head was not, so a short
     # term matched inside a longer word: `wake` was found in `awake` and the row was
-    # reported against a chapter that never used it. Twelve of landfall's rows have
+    # reported against a chapter that never used it. Twelve of a pilot project's rows have
     # a source term of five characters or fewer and every one of them was free to do
     # this.
     return r"\b" + r"[\s\-\u2010-\u2015]+".join(pieces) + r"\b" if pieces else ""
@@ -16571,7 +16571,7 @@ def _glossary_compliance(source: str, translated: str, glossary: str) -> list[st
         if not matchable:
             # Reported, not enforced. A rendering this long is a sentence the
             # translator is meant to read, and requiring it literally reported
-            # fourteen of landfall's rows against chapters that were correct.
+            # fourteen of a pilot project's rows against chapters that were correct.
             row = f"{sources[0]} → {targets[0]}"
             if row not in _GLOSSARY_UNMATCHABLE_REPORTED:
                 _GLOSSARY_UNMATCHABLE_REPORTED.add(row)
@@ -16629,7 +16629,7 @@ def _glossary_forbidden(glossary: str) -> list[tuple[list[str], str]]:
 def _glossary_self_contradictions(glossary: str) -> list[str]:
     """Rows of one glossary that disagree with each other. No model, no call.
 
-    landfall carried two: `the Wall → il Cavallone`, whose note forbids «il Muro»
+    A pilot project carried two: `the Wall → il Cavallone`, whose note forbids «il Muro»
     and records why two readers lost half a chapter to it, and `Wall's clear →
     «Il Muro è libero»`, marked *fissa ad ogni ricorrenza*. Nothing read a glossary
     against itself, so the review meant to take «il Muro» out of five chapters
@@ -16970,7 +16970,7 @@ def _translation_validation(source: str, value: dict[str, object], checks: dict[
 
 
 # What a glossary row is for: a name or a coinage whose rendering must not vary
-# across the book. Landfall's grew to 216 rows and holds `By then → A quel punto`,
+# across the book. A pilot project's glossary grew to 216 rows and holds `By then → A quel punto`,
 # `gleams → brilla` and a whole sentence recorded because one chapter got its tense
 # wrong once. The cost is not disk: the glossary is read into every translator,
 # critic, reviser and repair call for the rest of the book, and it is the authority
@@ -16999,7 +16999,7 @@ def _is_glossary_term(row: dict[str, object]) -> bool:
         # Counted the way the matcher reads the row, not on the raw string. A term
         # is long on the page because it carries a gloss and its alternatives —
         # `the Wall (the tidal bore) / tide-wall / bore` is one name written three
-        # ways, and counting that raw refused sixty-one of landfall's rows, most of
+        # ways, and counting that raw refused sixty-one of a pilot project's rows, most of
         # them the book's own coinages. The shortest alternative is the term.
         pieces = [
             re.findall(WORD_RE, re.sub(r"\*+", "", re.sub(r"\([^)]*\)", "", piece)), re.UNICODE)
@@ -17101,7 +17101,7 @@ CRITIC_MAX_FINDINGS = 4
 
 # A sentence the translation explained, proposed by measurement rather than found
 # by reading. The critic knows the rule — its prompt states it twice — and lost to
-# its own ceiling: on landfall CH-0003 the pass returned exactly four findings,
+# its own ceiling: on a pilot project's CH-0003 the pass returned exactly four findings,
 # every one a real meaning error, and the closing line came back with the cage's
 # occupants named where the English leaves them unnamed. An addition that is true
 # ranks below four assertions that are wrong, and correctly so, which is why this
@@ -17332,7 +17332,7 @@ def _convergence(
     # Questions for the author are held out of the set that decides. No pass can
     # close them — the glossary settled the rendering and the text still does not say
     # what the thing is — so counting them means a chapter carrying three of them can
-    # never read as finished however well the models work. landfall CH-0003 carried
+    # never read as finished however well the models work. A pilot project's CH-0003 carried
     # `keelback` twice and `zecche-lanterna` once, both fixed terms.
     deciding = [row for row in _actionable(findings) if not row.get("author_question")]
     questions = [row for row in _actionable(findings) if row.get("author_question")]
@@ -17344,7 +17344,7 @@ def _convergence(
     # A reading that did not happen and a reading that found nothing both arrive
     # here with an empty finding set, and they are opposite outcomes: one says the
     # chapter is finished, the other says the pass failed. Two consecutive reviews
-    # of landfall's CH-0001 failed all three asks apiece and were recorded as
+    # of a pilot project's CH-0001 failed all three asks apiece and were recorded as
     # `clean`, reason `nothing left to act on` — on a chapter nobody had read.
     read = str(verdict).casefold() != "unread"
     state = "more-to-do"
@@ -17365,7 +17365,7 @@ def _convergence(
         # Which findings came back, not how many there are. The totals are not
         # comparable across passes: a pass that rewrites more of the chapter hands
         # the reader more new prose and it finds more in it, so counting made a
-        # better pass look like a worse one. landfall CH-0003 fixed all seven
+        # better pass look like a worse one. A pilot project's CH-0003 fixed all seven
         # findings of the pass before, repeated none, produced eleven new ones on
         # the 34 paragraphs it had rewritten, and was recorded as no-progress.
         state = "no-progress"
@@ -17461,7 +17461,7 @@ def _read_one_slice(  # noqa: PLR0913 - one call over one run of paragraphs
         claim = claim_task(root, task_id, request_hash=str(envelope["hash"]))
         attempt_dir = Path(claim["capsule"]).parent
         # One re-ask, one rung lower, on an answer that spent its ceiling and wrote
-        # nothing: three of four reads of Ground Truth CH-0001 ended that way (M59).
+        # nothing: three of four reads of a third pilot project's CH-0001 ended that way (M59).
         result = _ask_past_empty(runner, "locale-reader", envelope, attempt_dir,
                                  *_role_ladder(root, "locale-reader"), asks=2, only_lower=True)
         mark_provider_accepted(root, claim["attempt"], str(result.get("session_id") or ""))
@@ -17610,7 +17610,7 @@ def _read_revise_and_review(  # noqa: PLR0913 - three stages over one chapter
     """Write it in its own language, then read it, then check it against the source.
 
     The order is the correction. The reader used to run first and feed the rewriter,
-    which made a bounded sample of a pervasive defect into the work list: on landfall's
+    which made a bounded sample of a pervasive defect into the work list: on a pilot project's
     CH-0001 it named fifteen sentences, the rewriter did five, and the book's opening
     sentence was in neither set. Now the rewrite is unconditional and the reader is the
     acceptance test — a much easier question than finding everything, and one it
@@ -17749,7 +17749,7 @@ def _revision_moved_meaning(
         rows = answer.get("moved") if isinstance(answer.get("moved"), list) else []
         # The pairs, not a verdict on the passage. Reverting the whole rewrite for one
         # moved fact is what discarded `Torv si trattenne un respiro ancora` → `Torv
-        # trattenne un altro respiro` on landfall's CH-0001: Italian against
+        # trattenne un altro respiro` on a pilot project's CH-0001: Italian against
         # not-Italian, thrown out because three other sentences in the chapter moved.
         moved = [
             {
@@ -17792,7 +17792,7 @@ def _revise_one_slice(  # noqa: PLR0913 - one rewrite over one run of paragraphs
     because the answer was unusable is indistinguishable in the text from one the
     writer had nothing to change, and the caller has to report the difference.
 
-    Asked twice before giving up. Landfall CH-0003 lost paragraphs 25-36 to a single
+    Asked twice before giving up. A pilot project's CH-0003 lost paragraphs 25-36 to a single
     truncated JSON answer — the failure a second ask exists for, and the one the
     engine already gives a length truncation in `_run_with_length_retry` and a
     bake-off candidate in `_bakeoff_translation`.
@@ -17882,7 +17882,7 @@ def _rewrite_in_locale(  # noqa: PLR0913 - a stage takes the chapter, its rules 
     """Every passage of the chapter written again in its own language, gated on the facts.
 
     **Unconditional, and that is the whole design.** It used to rewrite the sentences a
-    reader had named, which made it an editor: on landfall's CH-0001 the reader named
+    reader had named, which made it an editor: on a pilot project's CH-0001 the reader named
     fifteen and it rewrote five, and the book's first sentence — «Binta si morse il
     gesso di marea in pezzettini», a reflexive Italian uses for parts of the body and a
     resultative Italian does not build — was never named, so the role built for exactly
@@ -18149,7 +18149,7 @@ def _score_machine_findings(
     """Split the mechanical findings by what the reader they feed made of them.
 
     The checks are cheap and sometimes wrong, and nothing here knew how often.
-    On landfall's three Italian chapters the glossary check raised twelve and was
+    On a pilot project's three Italian chapters the glossary check raised twelve and was
     right about five, and that number was counted by hand — so the next time it
     drifted, the person who found out would have been whoever read the book.
 
@@ -18228,7 +18228,7 @@ def _review_translation(  # noqa: PLR0913 - the bilingual pass takes what the mo
     ]
     # The locale's own rules run here too, not only while a chapter is translated.
     # A rule written after a translation exists is exactly the rule that chapter
-    # never met: landfall's review repaired forty-eight findings and left an
+    # never met: a pilot project's review repaired forty-eight findings and left an
     # un-contracted preposition standing, because `checks.yaml` was never opened.
     findings.extend(
         {
@@ -18305,7 +18305,7 @@ def _review_translation(  # noqa: PLR0913 - the bilingual pass takes what the mo
         _reopen_task(root, task_id)
     # The critic's output is the most structured this engine asks for, which makes
     # it the most likely to come back malformed, and it was the only role with no
-    # second ask. Two of landfall's three chapters went unread for want of one.
+    # second ask. Two of a pilot project's three chapters went unread for want of one.
     unreadable = ""
     critic_pin, critic_ladder = _role_ladder(root, "translation-critic")
     critic_effort = critic_pin
@@ -18441,7 +18441,7 @@ def _review_translation(  # noqa: PLR0913 - the bilingual pass takes what the mo
             if claim is not None:
                 # `block=False`, always. This pass advises; a reading that fails is
                 # a chapter without advice, and it must not be a run that stops for
-                # every chapter after it. Landfall lost two that way.
+                # every chapter after it. A pilot project lost two that way.
                 _set_attempt_failure(root, claim["attempt"], block=False, reason=unreadable)
             # An identical envelope that exhausted the ceiling exhausts it again, so
             # the remaining asks are not spent. Two of every three calls on this
@@ -18529,7 +18529,7 @@ def _repair_translation(
         _reopen_task(root, task_id)
     # Everything else here that produces text is told what was wrong with it and
     # asked again. The repair was the one call that was judged and never answered:
-    # landfall's CH-0003 came back carrying a forbidden form, was rightly refused,
+    # a pilot project's CH-0003 came back carrying a forbidden form, was rightly refused,
     # and took thirteen findings — ten of them meaning — down with it.
     refused = ""
     for attempt_number in range(1, CRITIC_ATTEMPTS + 1):
@@ -18726,7 +18726,7 @@ def _translate_one(
         # model said — malformed JSON, a failed validation — and the call that decides
         # whether it said anything used to sit above it, so `ProviderOutcomeUnknown`,
         # the class this engine defines for *ask again*, ended the route on its first
-        # occurrence. Retranslating landfall CH-0003 died twice on `temporarily
+        # occurrence. Retranslating a pilot project's CH-0003 died twice on `temporarily
         # rate-limited upstream`, a condition that had lifted by the time either model
         # was probed, and the engine's answer to it was a person with a shell loop.
         claim = None
@@ -18899,7 +18899,7 @@ def _record_refusals(locale_root: Path, locale: str, refused: list[dict[str, obj
     """Rewrite the refusal record from what is on disk plus this run's refusals.
 
     It used to be written only at the moment a chapter was set aside, and never
-    touched again when that chapter later landed. Landfall's still named CH-0007
+    touched again when that chapter later landed. A pilot project's `refused.json` still named CH-0007
     and CH-0010 while both were translated, so the one file a person opens after a
     refusal to see what needs redoing was naming chapters that did not. A chapter
     with a translated file on disk is not refused any more, whoever produced it;
@@ -19790,7 +19790,7 @@ def assemble_edition(project: Path | str, book_id: str, language: str, draft: bo
             # though, is the outline's business and not the log's: `completed_chapters`
             # records when a chapter finished, and a chapter refused once and retried
             # finishes late — which is what setting a chapter aside and carrying on
-            # was built to allow. Landfall's Italian read `… CH-0009, CH-0011,
+            # was built to allow. A pilot project's Italian read `… CH-0009, CH-0011,
             # CH-0007, CH-0010 …` and was refused for it, on a state the engine's own
             # retry produces routinely.
             if not all(ch in expected for ch in completed):
@@ -19816,7 +19816,7 @@ def assemble_edition(project: Path | str, book_id: str, language: str, draft: bo
             # The same reading the translated branch above already takes: the log
             # records when a chapter closed, and a chapter rewritten after the book
             # moved on closes last. `reset --chapter` makes that ordinary rather than
-            # rare — landfall's read `CH-0004 … CH-0017, CH-0001, CH-0002, CH-0003`
+            # rare — a pilot project's log read `CH-0004 … CH-0017, CH-0001, CH-0002, CH-0003`
             # after the first three were redone. A chapter the book does not have is
             # still refused; where a chapter sits is the outline's business.
             if not all(ch in expected for ch in closed):
@@ -21215,7 +21215,7 @@ PASSAGE_TOKENS_PER_PARAGRAPH = 450
 PASSAGE_MAX_PARAGRAPHS = 14
 HUMANIZE_MAX_NOTES = 12
 # The reader gets the whole chapter, numbered. The cold reader's own ceiling is
-# sized for a synopsis and one chapter's findings, and Ground Truth's first
+# sized for a synopsis and one chapter's findings, and a third pilot project's first
 # chapter alone is about 5,000 tokens.
 HUMANIZE_INPUT_BUDGET = 14000
 

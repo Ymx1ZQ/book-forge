@@ -126,7 +126,7 @@ class PassBoundaryTests(unittest.TestCase):
                 self.assertLessEqual(max(widths), max(self.bf.BOOK_AUDIT_SLICE_SIZE, self.bf.SCHEDULE_WINDOW_SIZE))
 
     def test_the_window_is_the_width_production_answers_at(self):
-        """Five almost never answered on landfall: window-6-10 came back empty, then
+        """Five almost never answered on a pilot project: window-6-10 came back empty, then
         6-8, then 6-7, and only 6-6 and 7-7 answered. It is not the payload — five
         chapters are 48400 bytes and one is 41803 — it is the difficulty."""
         self.assertEqual(self.bf.BOOK_AUDIT_SLICE_SIZE, 2)
@@ -245,7 +245,7 @@ class PassScopeTests(unittest.TestCase):
 
 class TheFoldCarriesADifferenceTests(unittest.TestCase):
     """Asking for the whole ledger back made a pass's answer grow with the book.
-    Landfall's audit died at schedule-11-11 on `input 6087, reasoning 32000,
+    A pilot project's audit died at schedule-11-11 on `input 6087, reasoning 32000,
     output 0`, after an attempt that stopped mid-list on its eleventh promise."""
 
     def setUp(self):
@@ -299,7 +299,7 @@ class TheFoldCarriesADifferenceTests(unittest.TestCase):
 
 
 class APromiseFallsDueInAChapterTheBookHasTests(unittest.TestCase):
-    """Thirty-nine of landfall's fifty-nine promises named CH-0030, CH-0033,
+    """Thirty-nine of a pilot project's fifty-nine promises named CH-0030, CH-0033,
     CH-0035 or CH-0040 in a twenty-six chapter book. The auditor then reasoned
     soundly from a false premise and blocked six chapters on the last repair
     round available."""
@@ -400,7 +400,7 @@ class ARowTheEngineCannotUseTests(unittest.TestCase):
 
 
 class PromiseEvidenceTests(unittest.TestCase):
-    """The fold gave the auditor an id and then refused it for using it: landfall's
+    """The fold gave the auditor an id and then refused it for using it: a pilot project's
     audit died on `OP-0014` after seventeen passes."""
 
     def setUp(self):
@@ -520,7 +520,7 @@ class SlicedAuditTests(AuditFixture):
         self.assertEqual(len(record["findings"]), 20 + walk)
 
     def test_a_role_pinned_to_another_model_promotes_its_chunked_audit(self):
-        """M66: Ground Truth's canon auditor on GLM 5.3 Flash answered all 23 passes
+        """M66: a third pilot project's canon auditor on GLM 5.3 Flash answered all 23 passes
         of a book and the receipt was refused, because the chunked result reported
         the engine's default model whatever the pin."""
         config = json.loads((self.project / "book-forge.yaml").read_text())
@@ -581,7 +581,7 @@ class SlicedAuditTests(AuditFixture):
         self.assertEqual(sum(answered), 40, "every chapter is still walked exactly once")
 
     def test_a_window_of_one_chapter_is_asked_about_it_alone_before_the_audit_dies(self):
-        """Landfall's first audit ended on window-11-11: a window of one chapter
+        """A pilot project's first audit ended on window-11-11: a window of one chapter
         cannot be halved, and there was nothing between an empty answer and a dead
         design."""
         provider = AuditProvider(self.bf, chapter_count=6, silent_windows={"window-3-4", "window-3-3", "window-4-4"})

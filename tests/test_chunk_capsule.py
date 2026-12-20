@@ -89,7 +89,7 @@ class ChunkCapsuleFixture(unittest.TestCase):
         config["chorus"] = {"enabled": False, "models": [], "synthesizer": self.bf.CHORUS_SYNTHESIZER}
         (self.project / "book-forge.yaml").write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
         (self.project / "universe" / "worldbuilding.md").write_text(WORLD, encoding="utf-8")
-        self.book = self.bf.add_book(self.project, "Landfall")["id"]
+        self.book = self.bf.add_book(self.project, "Harbor")["id"]
         (self.project / f"books/{self.book}/book-brief.json").write_text(json.dumps({
             "schema": 1, "premise": "A warden decides.", "characters": ["Binta"], "plot": ["walk"],
             "tone": "quiet", "reader_knowledge": "The reader is not told where this is.",

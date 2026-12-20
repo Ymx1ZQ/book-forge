@@ -218,7 +218,7 @@ class ChorusCatalogTests(unittest.TestCase):
 
 
 class TheProjectDecidesWhichModelsItsRuntimeCanCallTests(unittest.TestCase):
-    """M52. The Ground Truth pilot's `runtime sync` wrote grok-4.6 into opencode.json
+    """M52. A third pilot project's `runtime sync` wrote grok-4.6 into opencode.json
     and four grok agents although the project declared no grok model, and left
     `chorus-synthesizer.md` on gemini-3.8-flash although the project named
     deepseek-v4.1-flash-1017 as its synthesizer."""

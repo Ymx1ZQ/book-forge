@@ -116,7 +116,7 @@ class WithheldOnDiskTests(unittest.TestCase):
         self.bf.init_project(self.project, "World")
 
     def design(self, withheld):
-        book = self.bf.add_book(self.project, "Landfall")["id"]
+        book = self.bf.add_book(self.project, "Harbor")["id"]
         self.bf.apply_book_design(self.project, book, proposal(withheld))
         return book
 
@@ -151,7 +151,7 @@ class WithheldOnDiskTests(unittest.TestCase):
 
 
 class WithheldIsItsOwnCallTests(unittest.TestCase):
-    """Asking for the withheld list inside the spine is what broke landfall's
+    """Asking for the withheld list inside the spine is what broke a pilot project's
     design: the spine already carried a row per chapter, and the extra list cut
     the answer off mid-sentence."""
 
@@ -164,7 +164,7 @@ class WithheldIsItsOwnCallTests(unittest.TestCase):
         config = json.loads((self.project / "book-forge.yaml").read_text())
         config["chorus"] = {"enabled": False, "models": [], "synthesizer": self.bf.CHORUS_SYNTHESIZER}
         (self.project / "book-forge.yaml").write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
-        self.book = self.bf.add_book(self.project, "Landfall")["id"]
+        self.book = self.bf.add_book(self.project, "Harbor")["id"]
 
     def brief(self, reader_knowledge=None):
         value = {"schema": 1, "premise": "A warden decides.", "characters": ["Binta"], "plot": ["walk"], "tone": "quiet"}
@@ -258,7 +258,7 @@ class WithheldIsItsOwnCallTests(unittest.TestCase):
 
 class RevealWindowTests(unittest.TestCase):
     """Where a book does its telling is the author's decision. The engine had two
-    thirds compiled into it, and landfall's designer, offered only the last third
+    thirds compiled into it, and a pilot project's designer, offered only the last third
     of twenty-six chapters, chose the twenty-sixth."""
 
     def setUp(self):
@@ -334,7 +334,7 @@ class LayeredTruthTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         project = Path(temp.name) / "world"
         self.bf.init_project(project, "World")
-        book = self.bf.add_book(project, "Landfall")["id"]
+        book = self.bf.add_book(project, "Harbor")["id"]
         layered = [row(id="WH-0001", revealed_in="CH-0002"), row(id="WH-0002", revealed_in="CH-0099")]
         codes = {f["code"] for f in self.bf.validate_book_design(project, book, proposal(layered))}
         self.assertIn("withheld.reveal-unknown", codes)
@@ -347,7 +347,7 @@ class WithheldValidationTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.project = Path(self.temp.name) / "world"
         self.bf.init_project(self.project, "World")
-        self.book = self.bf.add_book(self.project, "Landfall")["id"]
+        self.book = self.bf.add_book(self.project, "Harbor")["id"]
 
     def codes(self, withheld):
         findings = self.bf.validate_book_design(self.project, self.book, proposal(withheld))
@@ -456,7 +456,7 @@ class NeverWriteTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         project = Path(temp.name) / "world"
         self.bf.init_project(project, "World")
-        book = self.bf.add_book(project, "Landfall")["id"]
+        book = self.bf.add_book(project, "Harbor")["id"]
         findings = self.bf.validate_book_design(project, book, proposal([row(never_write="ship")]))
         self.assertIn("withheld.never-write-shape", {finding["code"] for finding in findings})
 

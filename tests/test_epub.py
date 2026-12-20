@@ -142,7 +142,7 @@ class NavigationTests(EpubTests):
 
 class ASourceDraftPublishesInTheBookSOrderTests(EpubTests):
     """The same gate on the branch that reads `closed_chapters`, which was left as it
-    was. Publishing landfall's English after its first three chapters were rewritten
+    was. Publishing a pilot project's English after its first three chapters were rewritten
     failed with `closed chapters out of order`: the log read `CH-0004 … CH-0017,
     CH-0001, CH-0002, CH-0003`, because a rewritten chapter closes last.
     `reset --chapter` makes that the ordinary case."""
@@ -169,7 +169,7 @@ class ASourceDraftPublishesInTheBookSOrderTests(EpubTests):
 
 
 class ADraftPublishesInTheBookSOrderTests(EpubTests):
-    """Landfall's Italian was refused with `completed chapters out of order`: the log
+    """A pilot project's Italian was refused with `completed chapters out of order`: the log
     read `… CH-0009, CH-0011, CH-0007, CH-0010 …` because CH-0007 and CH-0010 were
     refused once and retried, which is what setting a chapter aside and carrying on
     was built to allow. The gate was rejecting a state its sibling produces."""

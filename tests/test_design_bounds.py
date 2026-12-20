@@ -81,7 +81,7 @@ class RecordingProvider:
 class BookLengthTests(unittest.TestCase):
     """A design call is bounded by construction, not by the book.
 
-    Landfall's spine failed three times because its answer carried one row per
+    A pilot project's spine failed three times because its answer carried one row per
     chapter: 15822 bytes cut off mid-sentence, then twice `input 42241,
     reasoning 31999, output 0`. Nothing in the suite measured that, so it was
     found by a design failing against a paid provider. This measures it.

@@ -678,7 +678,7 @@ class ARoleThatAnswersOnTheSecondAskIsGivenOneTests(ReviewTests):
 
 
 class AReviewThatSpendsItsCeilingIsAskedLowerThenOnAnotherModelTests(ReviewTests):
-    """M64. Landfall's canon review of a rewritten CH-0001 spent its 35000 tokens on
+    """M64. A pilot project's canon review of a rewritten CH-0001 spent its 35000 tokens on
     reasoning six times, three at `high` and three at `medium`: the chapter reviews
     re-asked at the pinned effort, on the pinned model, so the three asks were one
     call made three times."""

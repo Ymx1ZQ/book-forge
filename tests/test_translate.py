@@ -140,7 +140,7 @@ class TranslateTests(unittest.TestCase):
         self.assertIsInstance(recorded["refused"][0]["when"], (int, float), "a refusal says when it happened")
 
     def test_a_chapter_refused_once_and_translated_next_time_stops_being_listed(self):
-        """Landfall's record still named CH-0007 and CH-0010 while both were
+        """A pilot project's record still named CH-0007 and CH-0010 while both were
         translated: the file was written when a chapter was set aside and never
         touched again when it later landed, so the one file a person opens after a
         refusal to see what needs redoing was naming chapters that did not."""
@@ -273,7 +273,7 @@ class NumberLocalizationTests(unittest.TestCase):
 class ActionableRefusalTests(unittest.TestCase):
     """M56. A refusal the translator cannot act on is asked three times for the same text.
 
-    The Ground Truth pilot's CH-0003 wrote "Seven-F" in the source and "7-F" in the
+    A third pilot project's CH-0003 wrote "Seven-F" in the source and "7-F" in the
     translation on every ask, told only that numbers differed.
     """
 

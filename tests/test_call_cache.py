@@ -83,7 +83,7 @@ class CacheFixture(unittest.TestCase):
         config = json.loads((self.project / "book-forge.yaml").read_text())
         config["chorus"] = {"enabled": False, "models": [], "synthesizer": self.bf.CHORUS_SYNTHESIZER}
         (self.project / "book-forge.yaml").write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
-        self.book = self.bf.add_book(self.project, "Landfall")["id"]
+        self.book = self.bf.add_book(self.project, "Harbor")["id"]
         self.write_brief("A warden decides.")
 
     def write_brief(self, premise):
@@ -100,7 +100,7 @@ class CacheFixture(unittest.TestCase):
 
 
 class AResumedRunPaysOnlyForWhatIsMissingTests(CacheFixture):
-    """Landfall's design was killed at its twenty-seventh call and the other
+    """A pilot project's design was killed at its twenty-seventh call and the other
     twenty-six were lost: the artifacts are written once, at the end."""
 
     def test_asking_the_same_design_again_makes_no_designer_call_at_all(self):
@@ -253,7 +253,7 @@ class TheAnswerWorthKeepingTests(CacheFixture):
     """Two attempts of one run can answer the same question differently, both
     validly. Every later chunk carries the spine in its capsule, so keeping the
     answer from the attempt that got nowhere strands the one that got furthest —
-    landfall lost fourteen chapter-contract answers to a choice made by directory
+    a pilot project lost fourteen chapter-contract answers to a choice made by directory
     order."""
 
     def attempt(self, name: str, task: str, answers: dict[str, tuple[bytes, str]]) -> None:

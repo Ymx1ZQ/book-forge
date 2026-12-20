@@ -93,7 +93,7 @@ FORBIDDEN_BODY = "Binta stette sulla torre con il gesso di marea e la Fede conta
 class TranslationReviewFixture(unittest.TestCase):
     """The prose has a review stack — cold reader, technical editor, four style
     reviewers, reviser. A translation had one call and nobody read it, and
-    landfall's Italian shipped `Binta stette` and a word-by-word idiom."""
+    a pilot project's Italian shipped `Binta stette` and a word-by-word idiom."""
 
     def setUp(self):
         self.bf = load_module()
@@ -165,7 +165,7 @@ class WhatCostsNoModelCallTests(TranslationReviewFixture):
 
 
 class WhatTheGlossaryCheckFlagsTests(TranslationReviewFixture):
-    """On landfall's three chapters the check reported twelve missing terms and was
+    """On a pilot project's three chapters the check reported twelve missing terms and was
     wrong about seven, in four distinct ways. Advice nobody can trust is advice
     nobody reads, and the repair it drives is paid for either way."""
 
@@ -216,7 +216,7 @@ class WhatTheGlossaryCheckFlagsTests(TranslationReviewFixture):
 
 
 class WhatTheGlossaryCheckWasWrongAboutTests(TranslationReviewFixture):
-    """Scored over landfall's seventeen chapters the check raised 32 findings and
+    """Scored over a pilot project's seventeen chapters the check raised 32 findings and
     the critic called 28 of them mistaken. All 28 came from this pass, in three
     ways. Each one below is the exact row that produced it."""
 
@@ -233,7 +233,7 @@ class WhatTheGlossaryCheckWasWrongAboutTests(TranslationReviewFixture):
 
     def test_a_short_term_is_not_found_inside_a_longer_word(self):
         """`wake` matched inside `awake`: the pattern was anchored at the end and
-        open at the start, and twelve of landfall's rows are short enough to do it."""
+        open at the start, and twelve of a pilot project's rows are short enough to do it."""
         row = "- **wake** → la scia — the water a hull leaves.\n"
         self.assertEqual(self.bf._glossary_compliance("The crew were awake.", "L'equipaggio era sveglio.", row), [])
         self.assertEqual(len(self.bf._glossary_compliance("The hull left a wake.", "Lo scafo lasciò una traccia.", row)), 1)
@@ -494,7 +494,7 @@ class WhatTheCriticIsForTests(TranslationReviewFixture):
         self.assertTrue((self.locale_root / "chapters" / "CH-0001.md").is_file())
 
     def test_a_full_set_of_quoted_findings_is_parsed_and_repaired(self):
-        """Landfall's first critic answer was cut mid-string at 3000 tokens and the
+        """A pilot project's first critic answer was cut mid-string at 3000 tokens and the
         whole pass was lost. Every finding carries three quotes, so twelve of them
         must fit the budget the call is given."""
         findings = [
@@ -531,7 +531,7 @@ class WhatTheCriticIsForTests(TranslationReviewFixture):
 
 
 class TheChecksAreScoredByTheReaderTheyFeedTests(TranslationReviewFixture):
-    """On landfall's three chapters the glossary check raised twelve findings and
+    """On a pilot project's three chapters the glossary check raised twelve findings and
     was right about five, and that number was counted by hand."""
 
     def review(self, machine_verdicts, translated_body=CALQUE_BODY):
@@ -745,7 +745,7 @@ class ReadingBackWhatIsAlreadyTranslatedTests(TranslationReviewFixture):
         self.assertNotIn("su la scala", path.read_text(encoding="utf-8"))
 
     def test_a_chapter_can_be_read_back_more_than_once(self):
-        """The second review of landfall's CH-0001 produced its finding and could
+        """The second review of a pilot project's CH-0001 produced its finding and could
         not act on it: the task from the first review had already succeeded."""
         first = ScriptedProvider([translation(GOOD_BODY)], critic={"findings": [], "verdict": "faithful"})
         self.bf.review_translation(self.project, self.book, "it", provider=first)
@@ -767,7 +767,7 @@ class ReadingBackWhatIsAlreadyTranslatedTests(TranslationReviewFixture):
 
 
 class AChapterThatWasNotReadTests(TranslationReviewFixture):
-    """Two consecutive reviews of landfall's CH-0001 failed all three asks apiece.
+    """Two consecutive reviews of a pilot project's CH-0001 failed all three asks apiece.
     The route said so — `verdict: unread`, `converged: false`, `set_aside: 1` — and
     the state file written beside the chapter said `clean`, reason `nothing left to
     act on`, about a chapter nobody had read. That file is what the next pass
@@ -872,7 +872,7 @@ class AChapterThatWasNotReadTests(TranslationReviewFixture):
 
 
 class WhenTheCriticSpendsItsCeilingTests(TranslationReviewFixture):
-    """40 translation-critic calls on landfall, 22 of them `output: 0` after exactly
+    """40 translation-critic calls on a pilot project, 22 of them `output: 0` after exactly
     32000 reasoning tokens — $1.91 of $3.36 for no characters. The engine asked
     each one three times, because an empty answer looked to it like a malformed
     one."""
@@ -959,7 +959,7 @@ class WhenTheCriticSpendsItsCeilingTests(TranslationReviewFixture):
 
 
 class AnEmptyAnswerIsAskedAgainOneRungLowerTests(TranslationReviewFixture):
-    """M59: on DeepSeek V4.1 Flash 1017 the Italian read-back of Ground Truth CH-0001
+    """M59: on DeepSeek V4.1 Flash 1017 the Italian read-back of a third pilot project's CH-0001
     lost most of its asks to reasoning spent to the ceiling with nothing written.
     Asked again at the same effort the model spends the same and writes the same
     nothing; one rung lower it has room to write."""
@@ -1095,7 +1095,7 @@ class TheAnswerBoundTests(TranslationReviewFixture):
 
 
 class AReaderWhoCannotSeeTheSourceTests(TranslationReviewFixture):
-    """Nine broken constructions shipped in two pages of landfall's first Italian
+    """Nine broken constructions shipped in two pages of a pilot project's first Italian
     chapter, past a locale style that forbids exactly them and a critic that had read
     it. `go count your chalk` became «vai a contare il tuo gesso», which is not a
     thing anyone says. The critic passed it because it had the English in front of
@@ -1178,7 +1178,7 @@ if __name__ == "__main__":
 
 
 class WhatTheReaderCallsUnnaturalIsRewrittenTests(TranslationReviewFixture):
-    """landfall's CH-0001 review, finding R-04, severity `note`, origin `reader`:
+    """A pilot project's CH-0001 review, finding R-04, severity `note`, origin `reader`:
     «senza di esso l'aria della palude le sedeva sul petto come un cappotto bagnato
     a metà guardia». Italian does not seat air on a chest. The role built to find
     that found it, graded it by what it cost to read — nothing — and the repair
@@ -1202,7 +1202,7 @@ class WhatTheReaderCallsUnnaturalIsRewrittenTests(TranslationReviewFixture):
     def stumble(self, **over):
         # Quoted out of the fixture chapter, because a finding is filtered to the
         # passage it belongs to before the reviser sees it. The sentence this class
-        # is really about — «l'aria della palude le sedeva sul petto», landfall's
+        # is really about — «l'aria della palude le sedeva sul petto», a pilot project's
         # R-04 — is in the docstring; the mechanism is the same.
         row = {
             "sentence": "la Fede contava le lampade",
@@ -1213,7 +1213,7 @@ class WhatTheReaderCallsUnnaturalIsRewrittenTests(TranslationReviewFixture):
         return row
 
     def test_a_finding_outside_this_passage_never_reaches_it(self):
-        """The reader now finds a chapter's worth — fifteen on landfall's CH-0001
+        """The reader now finds a chapter's worth — fifteen on a pilot project's CH-0001
         against three when it read the whole thing at once — and handing all fifteen
         to each twelve-paragraph passage makes most of them noise the model sorts
         instead of working. It rewrote five of fifteen."""
@@ -1368,7 +1368,7 @@ class TheRewriteIsGatedSentenceBySentenceTests(TranslationReviewFixture):
 
 
 class AGlossaryIsReadAgainstItselfTests(TranslationReviewFixture):
-    """landfall's glossary said `the Wall → il Cavallone` with **Never «il Muro»**
+    """A pilot project's glossary said `the Wall → il Cavallone` with **Never «il Muro»**
     written into the note and the reason recorded, and two thirds of the way down
     the same file fixed the watch formula as «Il Muro è libero», *fissa ad ogni
     ricorrenza*. Nothing read a glossary against itself, so the review meant to take
@@ -1431,7 +1431,7 @@ class AGlossaryIsReadAgainstItselfTests(TranslationReviewFixture):
 
 
 class ASliceIsReadAndRewrittenOnItsOwnTests(TranslationReviewFixture):
-    """Measured on landfall's CH-0001, 45 paragraphs in one call each: the reader was
+    """Measured on a pilot project's CH-0001, 45 paragraphs in one call each: the reader was
     allowed six stumbles and reported three, and the reviser — told in as many words
     to read the whole chapter and not stop at the findings — rewrote exactly the three
     sentences it had been handed. Neither was short of allowance. Both were short of
@@ -1471,7 +1471,7 @@ class ASliceIsReadAndRewrittenOnItsOwnTests(TranslationReviewFixture):
 class TheTranslatorIsComparedTheWayTheWriterIsTests(TranslationReviewFixture):
     """`bakeoff` has compared writers since the beginning and never translators, so
     the role whose output a reader could not follow is the one no comparison covered.
-    landfall's translator was pinned to `glm-5.3-flash` because that is the writer's
+    A pilot project's translator was pinned to `glm-5.3-flash` because that is the writer's
     model, and nothing had ever measured it against another."""
 
     def bake(self, reader_by_model):
@@ -1536,7 +1536,7 @@ class TheTranslatorIsComparedTheWayTheWriterIsTests(TranslationReviewFixture):
 
 
 class TheGlossaryHoldsTheBooksTermsAndNothingElseTests(TranslationReviewFixture):
-    """landfall's glossary reached 216 rows and holds `By then → A quel punto`,
+    """A pilot project's glossary reached 216 rows and holds `By then → A quel punto`,
     `gleams → brilla`, and a whole sentence recorded because one chapter got its
     tense wrong once. Every row is read into every translator, critic, reviser and
     repair call for the rest of the book, and is the authority the critic cites — so
@@ -1586,7 +1586,7 @@ class TheGlossaryHoldsTheBooksTermsAndNothingElseTests(TranslationReviewFixture)
 
 class TheRewriteIsUnconditionalAndTheReaderIsTheTestTests(TranslationReviewFixture):
     """The order used to be reader-then-reviser, which made a bounded sample of a
-    pervasive defect into the work list. On landfall's CH-0001 the reader named fifteen
+    pervasive defect into the work list. On a pilot project's CH-0001 the reader named fifteen
     sentences, the reviser rewrote five, and «Binta si morse il gesso di marea in
     pezzettini» — the book's first sentence, a reflexive Italian keeps for parts of the
     body and a resultative it does not build — was in neither set. Nothing failed: the
@@ -1792,7 +1792,7 @@ REVISED_BODY = "Masticava il gesso di marea sulla torre mentre la Fede contava l
 
 
 class ASliceThatCameBackUnusableTests(TranslationReviewFixture):
-    """landfall's CH-0003 lost paragraphs 25-36 to one truncated JSON answer. The
+    """A pilot project's CH-0003 lost paragraphs 25-36 to one truncated JSON answer. The
     slice was kept as it came, the line saying so went to stderr, and the chapter's
     own summary reported the sentences the other slices had gained. The record in
     `revisions/` carried `slices`, `rewritten`, `reverted` and `changed`, and no
@@ -1893,7 +1893,7 @@ class WhatALimitDoesToTheRestOfTheChapterTests(TranslationReviewFixture):
 
 
 class ConvergenceIsAboutWhatCameBackTests(unittest.TestCase):
-    """landfall CH-0003 was reviewed twice. The second pass fixed all seven findings
+    """A pilot project's CH-0003 was reviewed twice. The second pass fixed all seven findings
     of the first, repeated none of them, produced eleven new ones on the 34 paragraphs
     it had rewritten, and was recorded `no-progress` because 11 >= 7. `repeated` was
     computed three lines above the decision and not consulted."""
@@ -1943,7 +1943,7 @@ class ConvergenceIsAboutWhatCameBackTests(unittest.TestCase):
 
 
 class QuestionsTheLoopCannotCloseTests(unittest.TestCase):
-    """`keelback` and `zecche-lanterna` are fixed terms in landfall's glossary, one
+    """`keelback` and `zecche-lanterna` are fixed terms in a pilot project's glossary, one
     kept and one rendered. The monolingual reader is denied the glossary so an
     unreadable term is reported rather than excused, and it reported both — every
     pass, forever, because no role can answer `yes, deliberately`. Three of CH-0003's
@@ -2042,7 +2042,7 @@ class QuestionsTheLoopCannotCloseTests(unittest.TestCase):
 
 
 class TheNamesQuestionBelongsToTheWholeChapterTests(TranslationReviewFixture):
-    """landfall CH-0003 closes on «la gabbia ticchettava ancora, bevendo», for the
+    """A pilot project's CH-0003 closes on «la gabbia ticchettava ancora, bevendo», for the
     English `the cage ticked on, drinking`. The reader of paragraphs 49-51 could not
     tell what the cage was; the chapter says so in paragraph 21, in both languages.
     The finding routed to the repair that holds the source, which supplied the
@@ -2105,7 +2105,7 @@ class TheNamesQuestionBelongsToTheWholeChapterTests(TranslationReviewFixture):
 
 
 class AProviderThatDidNotAnswerIsAskedAgainTests(TranslationReviewFixture):
-    """Retranslating landfall CH-0003 died twice on `[Z.AI] temporarily rate-limited
+    """Retranslating a pilot project's CH-0003 died twice on `[Z.AI] temporarily rate-limited
     upstream`, a condition that had lifted by the time either model was probed. The
     translator's retry loop guards what the model said — malformed JSON, a failed
     validation — and the call deciding whether it said anything sat above it, so
@@ -2182,7 +2182,7 @@ ORDINARY_IT = "Masticava gesso di marea sulla torre e la Fede contava."
 # The same sentence rendered at length because the target language needs the words,
 # not because anything was explained.
 LONGER_IT = "Masticava il gesso di marea sopra la torre mentre la Fede contava le lampade."
-# landfall CH-0003's closing line, and the rendering that carries the addition: the
+# The closing line of a pilot project's CH-0003, and the rendering that carries the addition: the
 # English never says what is in the cage, the chapter said it thirty paragraphs
 # earlier, and the Italian says it again here.
 ADDITION_EN = "Behind her, down the dark, the cage ticked on, drinking."
@@ -2195,7 +2195,7 @@ def chapter(sentences, title="# T"):
 
 
 class ASentenceTheTranslationExplainedTests(unittest.TestCase):
-    """landfall CH-0003 ends `the cage ticked on, drinking` and the Italian ends
+    """A pilot project's CH-0003 ends `the cage ticked on, drinking` and the Italian ends
     «la gabbia ticchettava ancora e dentro le zecche bevevano». Nothing in the chain
     can refuse it: both monolingual roles have no source, and the revision check asks
     whether a fact moved — nothing moved, because the ticks really are in the cage.
@@ -2231,7 +2231,7 @@ class ASentenceTheTranslationExplainedTests(unittest.TestCase):
 
     def test_a_sentence_merely_longer_because_the_language_is_longer_is_not(self):
         """The measurement that decided this: on raw word counts the defect and its
-        repair both run 1.40 times landfall CH-0003's median, so a word is not the
+        repair both run 1.40 times the median of a pilot project's CH-0003, so a word is not the
         unit. Words of four letters or more separated them, 1.50 against 1.17."""
         self.assertEqual(self.book_of(LONGER_IT, source_last=ORDINARY_EN), [])
 
@@ -2263,7 +2263,7 @@ class ASentenceTheTranslationExplainedTests(unittest.TestCase):
 
 
 class AnAdditionDoesNotCompeteWithAMeaningErrorTests(TranslationReviewFixture):
-    """The critic returned exactly four findings on landfall CH-0003, every one of
+    """The critic returned exactly four findings on a pilot project's CH-0003, every one of
     them blocking and every one a real meaning error, and the closing line came back
     explained. The bound was doing its job; the addition had nowhere to go."""
 
@@ -2333,7 +2333,7 @@ class AnAdditionDoesNotCompeteWithAMeaningErrorTests(TranslationReviewFixture):
 
 
 class AClaimHandedBackIsNotAFailureTests(TranslationReviewFixture):
-    """Every slice of landfall CH-0003 that was rewritten sits in `plan.json` as
+    """Every slice of a pilot project's CH-0003 that was rewritten sits in `plan.json` as
     `validation_failed`, with `passage revised` in the field meant for what went
     wrong, because releasing a claim and recording a failure were one function.
 
