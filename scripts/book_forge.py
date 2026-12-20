@@ -6995,20 +6995,6 @@ def _designed_reader_state(root: Path, book_id: str) -> bytes | None:
     return None
 
 
-def _settle_reader_ends(root: Path, book_id: str, proposal: dict[str, object]) -> dict[str, object]:
-    """The proposal with the designed entry and exit in place of placeholders (M149)."""
-    if READER_STATE_PLACEHOLDER not in (proposal.get("entry_state"), proposal.get("exit_boundary")):
-        return proposal
-    path = root / "books" / book_id / "reader-state.md"
-    entry, exit_ = _reader_state_ends(path.read_text(encoding="utf-8") if path.is_file() else "")
-    if not isinstance(entry, dict) or not isinstance(exit_, dict) or READER_STATE_PLACEHOLDER in (entry, exit_):
-        designed = _designed_reader_state(root, book_id)
-        if designed is None:
-            return proposal
-        entry, exit_ = _reader_state_ends(designed.decode("utf-8"))
-    return {**proposal, "entry_state": entry, "exit_boundary": exit_}
-
-
 def _book_proposal_from_artifacts(root: Path, book_id: str) -> dict[str, object]:
     book_root = root / "books" / book_id
     design_text = (book_root / "design.md").read_text(encoding="utf-8")
@@ -7816,8 +7802,13 @@ BOOK_BRIEF_CHECK = (
     "brief or the correction, cite the row, and name the row, not the chapter, in `repair_scope`. The same holds "
     "for this book's own design: a withheld fact (a `WH-` row under `withheld`) or a promise a chapter plants that "
     "contradicts the brief or a correction is blocking, and the finding names that `WH-` row, or the chapter that "
-    "plants the promise, in `repair_scope`, never the chapter that follows the brief (M144). Detail the brief "
-    "leaves unstated is not a finding."
+    "plants the promise, in `repair_scope`, never the chapter that follows the brief (M144). The book's own "
+    "fields are part of this design too: a `premise` or an `arc` that contradicts the brief or a correction is "
+    "blocking, and the finding names the field as the book id with the field, `BOOK-0001#premise` or "
+    "`BOOK-0001#arc` (this book's id), in `repair_scope`, never a chapter the field describes. A chapter in "
+    "`closed_chapters` is written, and its contract records the prose the reader has: name it only when that "
+    "chapter itself contradicts the brief or a correction (M158). Detail the brief leaves unstated is not a "
+    "finding."
 )
 AUTHOR_CORRECTIONS_FILE = "author-corrections.json"
 AUTHOR_CORRECTIONS_STAND = (
@@ -8478,6 +8469,10 @@ def _design_audit_record(
             f"{', '.join(str(row.get('id')) for row in unverifiable)}. Recorded in {output_path}",
             file=sys.stderr,
         )
+    if book_id:
+        # A design repair may not act on a finding that names written chapters and
+        # nothing else, so it is the author's to answer and holds nothing (M158).
+        findings = _settle_closed_findings(root, book_id, findings, replace=True)
     record = {
         "schema": 1,
         "state": (
@@ -9468,15 +9463,17 @@ def _book_review_check(root: Path, book_id: str, proposal: dict[str, object]):
     withheld = {str(row.get("id")) for row in _withheld_rows(proposal) if row.get("id")}
     rows = _timeline_rows(root)
     timeline = {str(row["id"]) for category in TIMELINE_CATEGORIES for row in rows[category] if row.get("id")}
+    # The book itself names its premise and arc, rewritten by the round (M158).
+    own = chapters | withheld | {book_id}
 
     def check(ids: list[str]) -> str | None:
-        unknown = [item for item in ids if item not in chapters | withheld and not _category_of(item)]
+        unknown = [item for item in ids if item not in own and not _category_of(item)]
         if not ids or unknown:
             return (
-                f"names {', '.join(unknown) or 'nothing'}, which is neither a chapter or withheld fact of {book_id} "
-                "nor a universe row"
+                f"names {', '.join(unknown) or 'nothing'}, which is neither {book_id}, a chapter or withheld fact "
+                "of it, nor a universe row"
             )
-        if not set(ids) & (chapters | withheld | timeline):
+        if not set(ids) & (own | timeline):
             return (
                 f"names no chapter or withheld fact of {book_id} and no ERA- or EVT- row; a finding on other "
                 "universe rows goes to `design universe --findings`"
@@ -9511,6 +9508,9 @@ def _review_findings(path: Path | str, check=_universe_review_check) -> list[dic
         named = row.get("repair_scope", row.get("rows"))
         named = [named] if isinstance(named, str) else named if isinstance(named, list) else []
         ids = sorted({str(item).split("#", 1)[0].strip() for item in named} - {""})
+        # A book's field stays named, so `BOOK-0001#premise` asks for the premise alone (M158).
+        fields = {str(item).strip() for item in named if str(item).startswith("BOOK-") and "#" in str(item)}
+        scope = sorted((set(ids) - {value.split("#", 1)[0] for value in fields}) | fields)
         reason = check(ids)
         if reason:
             refused.append(f"{label} {reason}")
@@ -9525,7 +9525,7 @@ def _review_findings(path: Path | str, check=_universe_review_check) -> list[dic
         findings.append({
             **{key: item for key, item in row.items() if key not in {"id", "rows"}},
             "id": f"R-{number:03d}", "review_id": row.get("id"), "severity": "blocking",
-            "issue": issue, "repair_scope": ids,
+            "issue": issue, "repair_scope": scope,
         })
     if refused:
         raise BookForgeError("--findings: nothing was repaired; " + "; ".join(refused))
@@ -10101,6 +10101,92 @@ def _blocking(audit: dict[str, object]) -> list[dict[str, object]]:
     return [row for row in audit.get("findings", []) if row.get("severity") == "blocking"]
 
 
+# The findings on written chapters that a design repair leaves to the author (M158).
+NEEDS_REVISE_FILE = "needs-revise.json"
+
+
+def _closed_only_scope(finding: dict[str, object], closed: set[str]) -> list[str]:
+    """The closed chapters a finding names, when its `repair_scope` names nothing else."""
+    scope = finding.get("repair_scope") or []
+    scope = [str(scope)] if isinstance(scope, str) else [str(value) for value in scope]
+    named = {value.split("#", 1)[0] for value in scope}
+    return sorted(named) if named and named <= closed else []
+
+
+def _settle_closed_findings(
+    root: Path, book_id: str, findings: list[dict[str, object]], *, replace: bool
+) -> list[dict[str, object]]:
+    """The findings, each blocking one that names only closed chapters made a warning (M158).
+
+    A design repair reopened the latest closed chapter such a finding named and drafted
+    it again from scratch. The finding was about the book's premise, and the chapter
+    carried the author's corrections and had been kept as written by the author, so the
+    redraft lost both. A closed chapter's prose changes only by the author's hand:
+    `revise` keeps its corrections and its recorded facts. The finding keeps its text,
+    gains `needs_revise`, and is recorded in `books/<book>/needs-revise.json` with the
+    command that would change each chapter. `replace` writes the file from these
+    findings alone, as a fresh audit does; otherwise they are added to it."""
+    closed = _closed_chapter_ids(root, book_id)
+    settled: list[dict[str, object]] = []
+    result: list[dict[str, object]] = []
+    for row in findings:
+        chapters = _closed_only_scope(row, closed) if row.get("severity") == "blocking" else []
+        if chapters:
+            row = {**row, "severity": "warning", "auditor_severity": "blocking", "needs_revise": chapters}
+            settled.append(row)
+        result.append(row)
+    path = root / "books" / book_id / NEEDS_REVISE_FILE
+    if settled or (replace and path.is_file()):
+        kept: list[dict[str, object]] = []
+        if not replace and path.is_file():
+            kept = [row for row in _read_json(path).get("findings", []) if isinstance(row, dict)]
+        ids = {str(row.get("id")) for row in settled}
+        rows = [row for row in kept if str(row.get("id")) not in ids] + [
+            {
+                "id": row.get("id"),
+                "chapters": row["needs_revise"],
+                "issue": row.get("issue"),
+                "commands": [
+                    f'revise --book {book_id} --chapter {chapter} --note "<the change>"' for chapter in row["needs_revise"]
+                ],
+            }
+            for row in settled
+        ]
+        _write_json(path, {"schema": 1, "book": book_id, "findings": rows})
+    for row in settled:
+        chapters = row["needs_revise"]
+        print(
+            f"[canon-auditor] {row.get('id')} names only closed {', '.join(chapters)}, which the design repair leaves "
+            f"as written; if its prose must change: revise --book {book_id} --chapter {chapters[-1]} "
+            f'--note "<the change>" (recorded in books/{book_id}/{NEEDS_REVISE_FILE})',
+            file=sys.stderr,
+        )
+    return result
+
+
+# The book's own fields a repair may rewrite (M158): the chapters have their own repair,
+# and the reader's entry and exit are written by the chapters that close.
+SPINE_REPAIR_FIELDS = ("premise", "arc")
+SPINE_REPAIR_ANSWER = (
+    "one JSON object {\"spine\": {...}} holding only the fields of fields_to_rewrite that you changed, each "
+    "complete: `premise` a string, `arc` a list of at least three causal turns; also list under \"decisions\" "
+    "each choice you made ({finding, choice, rows})"
+)
+
+
+def _spine_repair_scope(book_id: str, findings: list[dict[str, object]]) -> list[str]:
+    """The book's own fields that a round's findings name: `BOOK-…#premise`, or every one for `BOOK-…` (M158)."""
+    fields: set[str] = set()
+    for finding in findings:
+        for value in finding.get("repair_scope") or []:
+            value = str(value)
+            if value == book_id:
+                fields.update(SPINE_REPAIR_FIELDS)
+            elif value.startswith(f"{book_id}#") and value.split("#", 1)[1] in SPINE_REPAIR_FIELDS:
+                fields.add(value.split("#", 1)[1])
+    return [field for field in SPINE_REPAIR_FIELDS if field in fields]
+
+
 # The repair asked for ten chapter contracts in one answer and got an empty file.
 REPAIR_SLICE_SIZE = 4
 # Answers one book repair batch gets, whatever each is refused for, before it is halved (M155).
@@ -10207,34 +10293,17 @@ def _repair_neighbourhood(
     return digest
 
 
-def _repair_targets(
-    findings: list[dict[str, object]],
-    proposal: dict[str, object],
-    closed: set[str],
-    timeline: set[str] | frozenset[str] = frozenset(),
-) -> tuple[list[str], dict[str, str]]:
-    """The chapters a repair round rewrites, and the closed ones it must reopen.
+def _repair_targets(findings: list[dict[str, object]], proposal: dict[str, object], closed: set[str]) -> list[str]:
+    """The open chapters a repair round rewrites.
 
-    A closed chapter's prose is on the page, so a contradiction between it and an
-    open chapter is resolved in the open one. A finding that names closed chapters
-    and a timeline row in `timeline` is resolved in the timeline, which moves to
-    match the prose. A finding that names closed chapters only has nowhere else to
-    go: the latest of them is reopened, keyed to the finding that needs it, and the
-    earlier ones stand as the reader met them."""
-    orders = {str(row.get("id")): int(row.get("order") or 0) for row in proposal.get("chapters", []) if isinstance(row, dict)}
-    targets: set[str] = set()
-    reopen: dict[str, str] = {}
-    for finding in findings:
-        scope = {str(value) for value in finding.get("repair_scope", [])}
-        named = sorted(value for value in scope if value in orders)
-        unwritten = [value for value in named if value not in closed]
-        if unwritten:
-            targets.update(unwritten)
-        elif named and not scope & set(timeline):
-            latest = max(named, key=lambda value: orders[value])
-            targets.add(latest)
-            reopen.setdefault(latest, str(finding.get("id")))
-    return sorted(targets), reopen
+    A closed chapter's prose is on the page and may carry the author's corrections, so
+    no repair rewrites it: a contradiction between it and an open chapter is resolved in
+    the open one, and a finding that names closed chapters only is the author's to
+    answer with `revise` (M158)."""
+    orders = {str(row.get("id")) for row in proposal.get("chapters", []) if isinstance(row, dict)}
+    return sorted(
+        {str(value) for finding in findings for value in finding.get("repair_scope", []) if str(value) in orders} - closed
+    )
 
 
 def _timeline_repair_scope(root: Path, findings: list[dict[str, object]]) -> list[str]:
@@ -10443,6 +10512,85 @@ def _repair_withheld_rows(root, book_id, round_number, round_dir, proposal, find
     raise BookForgeError(f"Design repair of withheld facts {', '.join(scope)} produced no usable answer: {'; '.join(problem)}")
 
 
+def _repair_spine_fields(root, book_id, round_number, round_dir, proposal, findings, fields, base_capsule, imports, runner):
+    """Rewrite the book's own fields a finding names, and nothing else (M158).
+
+    The author moved a date in the book brief. The audit found the premise still
+    carrying the old one, named the first chapter that the date shapes, and the repair
+    redrafted that closed chapter while the premise kept the old date: nothing could
+    rewrite a book's own fields. The designer is asked for the named fields alone,
+    given the brief and the corrections as the decision. Returns the proposal with the
+    fields replaced, the call's telemetry, and the decisions it recorded."""
+    named = [row for row in findings if _spine_repair_scope(book_id, [row])]
+    corrections = _author_corrections(root, book_id, [book_id, *(f"{book_id}#{field}" for field in fields)])
+    repair: dict[str, object] = {
+        "reason": "the book's own fields in fields_to_rewrite contradict the book brief or the author's corrections",
+        "findings": named,
+        "rewrite_only": list(fields),
+        "decide": REPAIR_DECIDES,
+        "answer": SPINE_REPAIR_ANSWER,
+    }
+    brief = _book_brief_for_audit(root, book_id)
+    if brief:
+        repair["book_brief"] = brief
+    if corrections:
+        repair["author_corrections"] = corrections
+        repair["corrections_stand"] = AUTHOR_CORRECTIONS_STAND
+    capsule = {
+        **base_capsule,
+        "chunk": {"category": "repair", "part": "spine"},
+        "spine": {key: value for key, value in proposal.items() if key not in {"chapters", "withheld"}},
+        "written_so_far": _repair_neighbourhood(proposal, [], named),
+        "repair": repair,
+        "fields_to_rewrite": {field: proposal.get(field) for field in fields},
+    }
+    problem: list[str] = []
+    for ask in (1, 2):
+        if problem:
+            capsule["repair"] = {**repair, "correction": {
+                "problem": problem,
+                "rule": "return each field you change complete: premise a string, arc a list of at least three turns",
+            }}
+        envelope = build_envelope(
+            root, role="designer", task_capsule=capsule, imports=imports, state={}, tools=[], max_output_tokens=4096
+        )
+        _write_bytes_atomic(round_dir / f"envelope-repair-spine{'' if ask == 1 else '-2'}.json", envelope["bytes"])
+        try:
+            answer = _ask_past_empty(
+                runner, "designer", envelope, round_dir, *_role_ladder(root, "designer"), asks=2, only_lower=True,
+                fallback=_role_fallback(root, "designer"),
+            )
+        except (ProviderProducedNothing, ProviderOutcomeUnknown) as quiet:
+            problem = [f"no answer: {_quiet_pass(root, None, quiet)}"]
+            print(f"[designer] repair spine: {problem[0]}", file=sys.stderr)
+            continue
+        _write_bytes_atomic(round_dir / f"raw-repair-spine{'' if ask == 1 else '-2'}.txt", str(answer.get("text", "")).encode())
+        try:
+            value = _parse_chunked_contract(str(answer.get("text", "")), max_bytes=4096 * 4)
+        except BookForgeError as exc:
+            problem = [f"the answer could not be read: {exc}"]
+            continue
+        returned = value.get("spine") if isinstance(value.get("spine"), dict) else value
+        changed = {field: returned[field] for field in fields if field in returned}
+        problem = []
+        if not changed:
+            problem.append(f"none of {', '.join(fields)} came back")
+        if "premise" in changed and not (isinstance(changed["premise"], str) and changed["premise"].strip()):
+            problem.append("premise is not a non-empty string")
+        if "arc" in changed and not (
+            isinstance(changed["arc"], list) and len(changed["arc"]) >= 3
+            and all(isinstance(turn, str) and turn.strip() for turn in changed["arc"])
+        ):
+            problem.append("arc is not a list of at least three turns")
+        if problem:
+            print(f"[designer] repair spine {', '.join(fields)} refused: {'; '.join(problem)}", file=sys.stderr)
+            continue
+        decisions = value.get("decisions") if isinstance(value.get("decisions"), list) else []
+        print(f"[designer] repair round {round_number} rewrote {book_id} {', '.join(sorted(changed))}", file=sys.stderr)
+        return {**proposal, **changed}, {"role": "designer", "slice": "spine", **_chorus_telemetry(answer, envelope)}, decisions
+    raise BookForgeError(f"Design repair of {book_id} {', '.join(fields)} produced no usable answer: {'; '.join(problem)}")
+
+
 def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports, runner):
     """Rewrite the chapters a blocking finding names, then audit again.
 
@@ -10469,6 +10617,9 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
     """
     carried: list[dict[str, object]] = []
     refusals: list[str] = []
+    # A stored verdict or a review file can name closed chapters alone; those are the
+    # author's, as a fresh audit's are (M158).
+    audit = {**audit, "findings": _settle_closed_findings(root, book_id, list(audit.get("findings", [])), replace=False)}
     for round_number in range(1, MAX_DESIGN_REPAIR_ROUNDS + 1):
         audited = _blocking(audit)
         findings = [*audited, *(row for row in carried if row not in audited)]
@@ -10478,16 +10629,16 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
         chapters = {str(row["id"]): row for row in proposal.get("chapters", [])}
         timeline_scope = _timeline_repair_scope(root, findings)
         withheld_scope = _withheld_repair_scope(proposal, findings)
-        targets, reopen = _repair_targets(
-            findings, proposal, _closed_chapter_ids(root, book_id), set(timeline_scope) | set(withheld_scope)
-        )
-        if not targets and not timeline_scope and not withheld_scope:
+        spine_scope = _spine_repair_scope(book_id, findings)
+        targets = _repair_targets(findings, proposal, _closed_chapter_ids(root, book_id))
+        if not targets and not timeline_scope and not withheld_scope and not spine_scope:
             return proposal, audit
-        # Written and staying written for this round: never asked for, never taken back.
-        closed = sorted(_closed_chapter_ids(root, book_id) - set(reopen))
+        # Written and staying written: never asked for, never taken back (M158).
+        closed = sorted(_closed_chapter_ids(root, book_id))
         # What the design wrote before this round is its own commit; the round is the next.
         _commit_step_so_far()
-        _log_step(7, 7, f"audit repair {round_number}/{MAX_DESIGN_REPAIR_ROUNDS} on {', '.join([*timeline_scope, *withheld_scope, *targets])}", "→")
+        named = [*timeline_scope, *(f"{book_id}#{field}" for field in spine_scope), *withheld_scope, *targets]
+        _log_step(7, 7, f"audit repair {round_number}/{MAX_DESIGN_REPAIR_ROUNDS} on {', '.join(named)}", "→")
         round_dir = root / ".book-forge" / "repairs" / book_id / f"round-{round_number}"
         round_dir.mkdir(parents=True, exist_ok=True)
         spine = {key: value for key, value in proposal.items() if key != "chapters"}
@@ -10496,6 +10647,14 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
         round_decisions: list[object] = []
         if timeline_scope:
             advisors.append(_repair_timeline_rows(root, book_id, round_number, round_dir, findings, timeline_scope, runner))
+        if spine_scope:
+            # Before the chapters and the withheld facts, which read the premise (M158).
+            proposal, telemetry_row, spine_decisions = _repair_spine_fields(
+                root, book_id, round_number, round_dir, proposal, findings, spine_scope, base_capsule, imports, runner,
+            )
+            advisors.append(telemetry_row)
+            round_decisions.extend(spine_decisions)
+            spine = {key: value for key, value in proposal.items() if key != "chapters"}
         if withheld_scope:
             # Before the chapters, which then read the corrected facts in the spine (M144).
             proposal, telemetry_row, withheld_decisions = _repair_withheld_rows(
@@ -10702,7 +10861,7 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             round_dir / "repair-telemetry.json",
             {"schema": 1, "book": book_id, "round": round_number, "advisors": advisors},
         )
-        if refusals and not rewritten and not timeline_scope and not withheld_scope:
+        if refusals and not rewritten and not timeline_scope and not withheld_scope and not spine_scope:
             raise BookForgeError(
                 f"Design repair round {round_number} could not rewrite any chapter; the design stands as it was: {'; '.join(refusals)}"
             )
@@ -10711,28 +10870,11 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
         blocking_findings = [row for row in validate_book_design(root, book_id, proposal) if row["severity"] == "blocking"]
         if blocking_findings:
             raise BookForgeError(f"Repaired design has blocking findings: {json.dumps(blocking_findings, sort_keys=True)}")
-        if rewritten or eras or withheld_scope:
+        if rewritten or eras or withheld_scope or spine_scope:
             # A round that rewrote only the timeline leaves the book's files as they are,
             # unless a date it moved gives a chapter an era to import.
-            proposal = _write_book_design_outputs(root, book_id, proposal, reopened=set(reopen))
+            proposal = _write_book_design_outputs(root, book_id, proposal)
         _record_decisions(root, f"books/{book_id}/design-decisions.json", round_number, {"decisions": round_decisions}, findings)
-        for chapter_id, finding_id in sorted(reopen.items()):
-            if chapter_id not in rewritten:
-                continue
-            # Its contract now says something its prose does not, so the prose goes and
-            # the chapter is drafted again from the repaired contract.
-            reset_book(root, book_id, scope="prose", chapter=chapter_id, confirm=True)
-            print(
-                f"[designer] repair round {round_number} reopened {chapter_id}: only its prose can answer "
-                f"{finding_id}, so it will be drafted again",
-                file=sys.stderr,
-            )
-        if reopen and not _reader_state_is_live(root, book_id):
-            # The proposal was loaded while a closed chapter made the reader state live,
-            # so it carries placeholders for the entry and exit. The reopen reset the
-            # last closed chapter and the designed ends are back on disk: the rounds
-            # that follow audit and write them, not the placeholders (M149).
-            proposal = _settle_reader_ends(root, book_id, proposal)
         # The proposal changed, so the audit that judged the old one is stale and the
         # task is genuinely due again — and what it was told is stale with it, or the
         # remembered verdict would answer a question the repair has just moved.
@@ -10742,14 +10884,19 @@ def _repair_blocked_design(root, book_id, proposal, audit, base_capsule, imports
             for row in proposal.get("chapters", [])
             if str(row.get("id")) in rewritten
         )
-        if timeline_scope or withheld_scope:
-            # Every pass carries the timeline and the withheld facts, so no remembered
-            # pass was asked today's question.
+        if timeline_scope or withheld_scope or spine_scope:
+            # Every pass carries the timeline, the withheld facts and the premise, so no
+            # remembered pass was asked today's question.
             forgotten = _forget_task_calls(root, f"AUDIT-{book_id}")
             if forgotten:
+                read = [
+                    *(["the timeline"] if timeline_scope else []),
+                    *(["the book's " + " and ".join(spine_scope)] if spine_scope else []),
+                    *(["the withheld facts"] if withheld_scope else []),
+                ]
                 print(
                     f"[designer] repair round {round_number}: forgot {forgotten} audit passes, all of which read "
-                    + ("the timeline" if timeline_scope else "the withheld facts"),
+                    + " and ".join(read),
                     file=sys.stderr,
                 )
         else:
@@ -12528,6 +12675,9 @@ def _drafting_holds(root: Path, book_id: str) -> dict[str, list[str]]:
         return {chapter: [] for chapter in orders}
     first = min(orders.values(), default=0)
     holds: dict[str, list[str]] = {}
+    closed = _closed_chapter_ids(root, book_id)
+    # A finding on written chapters alone is the author's to answer, and holds nothing (M158).
+    findings = [row for row in findings if not _closed_only_scope(row, closed)]
     for finding in findings:
         scope = finding.get("repair_scope") or []
         scope = [str(scope)] if isinstance(scope, str) else [str(value) for value in scope]

@@ -154,9 +154,15 @@ class TheRuleTests(GateProject):
         self.blocked_on(finding("CH-0005"), warning)
         self.assertEqual(self.held(), ["CH-0005", "CH-0006"])
 
-    def test_a_finding_about_a_closed_chapter_holds_every_chapter_after_it(self):
+    def test_a_finding_about_closed_chapters_alone_holds_nothing(self):
+        # M158: the design repair leaves a closed chapter as written, so the finding is the author's.
         self.close("CH-0001", "CH-0002")
         self.blocked_on(finding("CH-0002"))
+        self.assertEqual(self.held(), [])
+
+    def test_a_finding_about_a_closed_and_an_open_chapter_holds_from_the_closed_one(self):
+        self.close("CH-0001", "CH-0002")
+        self.blocked_on(finding("CH-0002", "CH-0004"))
         self.assertEqual(self.held(), ["CH-0002", "CH-0003", "CH-0004", "CH-0005", "CH-0006"])
 
     def test_every_chapter_waits_while_there_is_no_verdict_it_can_be_read_against(self):
@@ -538,7 +544,8 @@ class AdvanceTests(Verdicts, AdvanceFixture):
     def test_the_receipt_names_each_open_chapter_still_held_and_the_findings_that_hold_it(self):
         self.blocked_on(finding("CH-0001", ident="F-0001"), finding("CH-0003", ident="F-0002"), finding("CH-0004", ident="F-0003"))
         receipt = self.bf._advance_receipt(self.root, self.book)
-        self.assertEqual(receipt["held"], {"CH-0002": ["F-0001"], "CH-0003": ["F-0001", "F-0002"], "CH-0004": ["F-0001", "F-0002", "F-0003"]})
+        # F-0001 names only the closed CH-0001, so it holds nothing (M158).
+        self.assertEqual(receipt["held"], {"CH-0003": ["F-0002"], "CH-0004": ["F-0002", "F-0003"]})
 
 
 if __name__ == "__main__":

@@ -422,18 +422,21 @@ class ClosedChaptersTests(Project):
         self.assertEqual(self.contract("CH-0002"), before, "a closed contract is never rewritten, even when returned")
         self.assertTrue((self.project / f"books/{self.book}/manuscript/chapters/CH-0002.md").is_file())
 
-    def test_a_finding_only_a_closed_chapter_can_answer_reopens_it_by_name(self):
+    def test_a_finding_only_closed_chapters_can_answer_reopens_nothing(self):
+        # M158: the author's to answer with `revise`; the design repair leaves it as written.
         self.closed_book("CH-0001", "CH-0002")
+        before = self.contract("CH-0002")
         provider = Provider(self.bf, chapters=6, audits=[[finding("CH-0001", "CH-0002")], []])
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.design(provider)
-        self.assertEqual(provider.repair_capsules[0]["repair"]["rewrite_only"], ["CH-0002"])
-        self.assertIn("reopened CH-0002", err.getvalue())
+        self.assertEqual(provider.repair_capsules, [])
+        self.assertNotIn("reopened", err.getvalue())
+        self.assertIn("names only closed CH-0001, CH-0002", err.getvalue())
         book = self.project / "books" / self.book
-        self.assertFalse((book / "manuscript" / "chapters" / "CH-0002.md").exists())
-        self.assertTrue((book / "manuscript" / "chapters" / "CH-0001.md").is_file())
-        self.assertEqual(json.loads((book / "state.yaml").read_text())["closed_chapters"], ["CH-0001"])
+        self.assertTrue((book / "manuscript" / "chapters" / "CH-0002.md").is_file())
+        self.assertEqual(self.contract("CH-0002"), before)
+        self.assertEqual(json.loads((book / "state.yaml").read_text())["closed_chapters"], ["CH-0001", "CH-0002"])
 
 
 class ClosedContractsSurviveTheWriteBackTests(Project):
@@ -483,20 +486,6 @@ class ClosedContractsSurviveTheWriteBackTests(Project):
             written = self.bf._write_book_design_outputs(self.project, self.book, proposal)
         row = next(row for row in written["chapters"] if row["id"] == "CH-0003")
         self.assertEqual(row["beats"], before["beats"])
-
-    def test_a_chapter_a_repair_round_reopens_is_written_from_the_repair(self):
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.design(Provider(self.bf, chapters=6))
-        self.close("CH-0001", "CH-0002")
-        self.audit_again()
-        provider = Provider(
-            self.bf, chapters=6, audits=[[finding("CH-0001", "CH-0002")], []],
-            repaired={2: {"beats": ["Mara finds the pier rebuilt and says nothing"]}},
-        )
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.design(provider)
-        self.assertEqual(self.contract("CH-0002")["beats"], ["Mara finds the pier rebuilt and says nothing"])
-        self.assertEqual(self.outline_row("CH-0002")["beats"], self.contract("CH-0002")["beats"])
 
     def test_an_open_chapters_disagreement_is_written_from_the_outline_and_printed(self):
         self.with_timeline()

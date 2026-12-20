@@ -1,9 +1,10 @@
-"""M149: a repair round that reopens the book's only closed chapter carries on with the designed reader state.
+"""M149, M158: a repair round beside the book's only closed chapter leaves its live reader state alone.
 
-The design run loaded its proposal while the chapter was closed, so the proposal
-held placeholders for the entry and exit. The round reopened the chapter, the
-reset put the designed reader state back, and the next round wrote the
-placeholders over it.
+The design run loads its proposal while the chapter is closed, so the proposal
+holds placeholders for the entry and exit. A round used to reopen the chapter,
+and the next round wrote the placeholders over the designed reader state. No
+repair reopens a closed chapter now (M158): the round repairs the open chapter
+and the reader state the closed one left stays as it is.
 """
 
 import contextlib
@@ -49,26 +50,18 @@ class ReopenKeepsTheDesignedEndsTests(Project):
             {"path": path, "base_hash": sha(self.designed), "target_hash": sha(live), "staged": "y"},
         ]}))
 
-    def test_the_round_after_the_reopen_writes_and_audits_the_designed_ends(self):
+    def test_a_round_beside_the_closed_chapter_keeps_its_live_reader_state(self):
+        live = (self.book_dir / "reader-state.md").read_bytes()
         provider = Provider(
             self.bf, chapters=6,
-            audits=[[finding("CH-0001")], [finding("CH-0003", ident="F-0002")], []],
+            audits=[[finding("CH-0001"), finding("CH-0003", ident="F-0002")], []],
         )
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.design(provider)
-        self.assertIn("reopened CH-0001", err.getvalue())
-        self.assertGreaterEqual(len(provider.repair_capsules), 2, "a second round wrote the design back")
-        self.assertEqual((self.book_dir / "reader-state.md").read_bytes(), self.designed)
+        self.assertNotIn("reopened", err.getvalue())
+        self.assertEqual([capsule["repair"]["rewrite_only"] for capsule in provider.repair_capsules], [["CH-0003"]])
+        self.assertEqual((self.book_dir / "reader-state.md").read_bytes(), live)
+        self.assertNotIn(b"kept", (self.book_dir / "reader-state.md").read_bytes())
         state = json.loads((self.book_dir / "state.yaml").read_text())
-        self.assertEqual((state["closed_chapters"], state.get("consequences", [])), ([], []))
-        # The first audit ran while the chapter was closed and read placeholders; every
-        # pass after the reopen reads the designed ends.
-        ends = [
-            (scope["proposal"].get("entry_state"), scope["proposal"].get("exit_boundary"))
-            for scope in provider.audit_scopes if "entry_state" in scope.get("proposal", {})
-        ]
-        placeholder_at = [index for index, pair in enumerate(ends) if PLACEHOLDER in pair]
-        self.assertTrue(placeholder_at, "the first audit read the proposal loaded while the chapter was closed")
-        self.assertEqual(placeholder_at, list(range(len(placeholder_at))), "only passes before the reopen")
-        self.assertGreater(len(ends), len(placeholder_at), "passes after the reopen read the ends")
+        self.assertEqual(state["closed_chapters"], ["CH-0001"])

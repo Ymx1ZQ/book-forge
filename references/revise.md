@@ -71,8 +71,9 @@ writer, each pivotal variant and a bake-off candidate. The contract half of the
 technical review reports prose that contradicts one as blocking, and the
 chapter reviser keeps them. The design audits read them as they read every
 correction, so the design is audited again before the next chapter is drafted.
-A finding of that audit that names only closed chapters reopens the latest of
-them, as with `design book --findings`. Delete a row from the file to withdraw
+A finding of that audit that names only closed chapters changes no prose: it
+is listed in `books/BOOK-ID/needs-revise.json` with the `revise` command that
+would change each chapter, and it holds nothing. Delete a row from the file to withdraw
 a correction.
 
 A correction that renames quotes the old name and the new: `change 'Ada Marsh'
