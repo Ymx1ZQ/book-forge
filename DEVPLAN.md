@@ -7417,3 +7417,20 @@ Seen 2026-12-20. Comments in the engine, test fixtures and this devplan named th
 - [x] `git grep -niE` for the two names finds nothing; the full suite passes.
 
 Result: the projects are now "a pilot project", "another", or "a third/fourth pilot project" where passages compare them; every number, model name and message stays. Test fixtures that used a project name as a book title use "Harbor". Paths read `<project>`. A `git grep` for the names and paths finds only the repo's own public name. Suite 1794: OK.
+
+### M159 — Prose roles run on a writing system prompt, and no operator instruction file reaches a role call 🔄
+
+Asked 2026-12-19. Each role is an opencode agent in `.opencode/agents/<role>.md`. The body of that file is the agent's `prompt`, and opencode uses it in place of its own coding-agent prompt. Today the body is two lines naming the role. The writing instructions travel in the user message, inside the envelope, and so are sent again in full on every call.
+
+opencode also adds text of its own to the system prompt:
+- the environment block, which holds the model, the folder and the date;
+- the instruction files it finds: the global `AGENTS.md` in its config folder, `~/.claude/CLAUDE.md`, and an `AGENTS.md` or `CLAUDE.md` above the working folder;
+- tool descriptions, which are already removed because roles deny every tool;
+- possibly a separate title-generation call.
+
+An operator who keeps coding rules in a global `AGENTS.md` therefore sends them to every writer call. book-forge runs `opencode run --pure`, so a plugin cannot rewrite the system prompt.
+
+- [~] Measure first. Use a local OpenAI-compatible server that records requests, with no paid model, and a temporary project. Record which parts of the system text come from book-forge, from opencode and from the operator's files, and whether `opencode run` makes a second call for a title. Write the findings into this entry.
+- [~] Test first: no operator instruction file reaches a role call, and `opencode run` makes no title call. This covers the global `AGENTS.md`, `~/.claude/CLAUDE.md`, and any `AGENTS.md` or `CLAUDE.md` above the project. The operator's provider, model pin and permissions still pass through, as the MCP removal already does for servers.
+- [~] Test first: the roles that write or revise prose run on a writing system prompt kept in `assets/prompts/system/`, used as their agent prompt. The craft rules their role prompts repeat in every envelope move there. The call cache and the request hash cover that prompt, so a changed prompt is never answered from a cached call. A project made before this change gets the new agent files through the engine's existing refresh path.
+- [~] Tests; docs.
