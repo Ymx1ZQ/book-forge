@@ -7363,3 +7363,21 @@ A finding that names only closed chapters reopened the latest of them: `_repair_
 - [x] Tests; docs.
 
 Result: `_settle_closed_findings` makes a blocking finding on closed chapters alone a warning with `needs_revise`. It applies to a fresh audit record, a stored verdict and a review file. It writes `books/<book>/needs-revise.json` with a `revise` command per chapter and prints it; `_drafting_holds` reads past such a finding. `_repair_targets` returns open chapters only. The reopen, the `reset_book` call and `_settle_reader_ends` are gone. `_repair_spine_fields` rewrites `premise` or `arc` for a finding naming `BOOK-…#premise`, `#arc` or the bare book id. It runs before the withheld facts and the chapters, and every remembered audit pass is forgotten. A `--findings` file may name `BOOK-…#premise`, so the premise can follow a changed brief without a hand edit. The book audit is told to name the book's own fields and that a closed contract records the reader's prose; `designer.md` describes the spine repair. Two chapter-gate tests that held chapters after a closed-only finding now expect no hold. Suite 1769: OK (1768 in the full run, then the chapter-gate module rerun after its two tests were updated).
+
+### M160 — A closed chapter can be restored to an earlier commit, and closing a chapter again replaces its facts 🔄
+
+Seen 2026-12-19, after the reopen M158 removes. Three closed chapters had been drafted again and closed again. The author wanted two of them back as they were at an earlier commit, in the source language and in the translation. The engine had no way to do it:
+- `adopt` refuses a translation whose registry row the reset dropped, and touches neither `state.yaml` nor the locale state.
+- The second close had appended the new drafts' facts to `state.yaml` beside the old ones, eight beside seven for one chapter, so the writer read both versions.
+- `closed_chapters` kept the order of the closes, not the book's, and the final export refuses a list out of order.
+- A close also writes the tail and the reader state the next chapter is drafted from, even when the chapter it closes is not the latest in the book.
+
+- [~] Test first: closing a chapter replaces the `state.yaml` rows tagged with that chapter instead of appending beside them; `closed_chapters` is kept in outline order; the tail and `reader-state.md` move only when the chapter is the latest closed in outline order.
+- [~] Test first: `restore --book B --chapter CH --from <commit> --yes` puts back the chapter as it stood at that commit:
+  - its prose, its translations, its facts file, `reviews/CH/`, `work/CH/` and `coldread-state/CH.md`;
+  - its `state.yaml` rows and its locale state entries;
+  - its registry rows, the translation rows included, pinned to the restored files;
+  - its ledger flags and `checked` mark, cleared so the next ledger run checks it again.
+
+  Nothing else in the book changes. It refuses a commit where the chapter is not closed, and runs without `--yes` as a dry run that lists what would change. One commit records it.
+- [~] Tests; docs.
