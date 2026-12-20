@@ -25,6 +25,15 @@ sentence, `—no, that was`) is refused with each such sentence quoted, and the
 writer's one repair is told which; the same words in dialogue pass. The
 reviser's prose and the sequence check's edits are held to the same rule.
 
+A chapter that closes takes its place in `closed_chapters` in `state.yaml` by
+the book's order, so a chapter written again after later ones closed is listed
+before them. The consequence rows it closes with each name the chapter, and they
+replace the rows that already name it, so a chapter reset and written again
+closes with its new facts only, placed before the facts of the chapters after
+it. The tail the next chapter is drafted from and `reader-state.md` move only
+when the chapter is the latest closed in the book; a chapter closed again below
+a later one leaves both as the later chapter wrote them.
+
 ## Sequence check
 
 The reviser's chapter is read once more before it is promoted, by the

@@ -50,6 +50,7 @@ Run every command as `python3 <skill>/scripts/book_forge.py --project <dir> <com
 | `pause` | Drains accepted work safely; `--emergency` stops immediately and leaves accepted unfinished calls as `outcome_unknown`. |
 | `resume` | Resumes a paused run after each unknown task is settled with `--resolve-unknown TASK:retry\|abandon`. |
 | `reset` | Returns a book to its pre-writing state; it is destructive and requires `--book` and `--yes`. |
+| `restore` | `restore --book BOOK-NNNN --chapter CH-XXXX --from COMMIT` puts a closed chapter back as it stood at that commit, in every language, with its facts, locale state and registry rows; without `--yes` it lists what would change and writes nothing. |
 | `audit` | Derives and runs bounded canon-auditor jobs over a book, relation, or continuity, and schedules repairs. `audit --book BOOK-NNNN --kind engagement` checks, without a model, that every contract carries the fields and that beats, openings and turns do not repeat. |
 | `translate` | `translate add\|next\|run\|status BOOK LOCALE` creates an isolated locale workspace and advances its translation. |
 | `export` | `export BOOK --lang TAG --format epub\|pdf\|all` writes a validated edition to `dist/` with no model calls. |

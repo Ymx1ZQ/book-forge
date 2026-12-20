@@ -1361,3 +1361,47 @@ class AProviderRefusalIsAskedAgainInTheRunTests(SettlementHelpers, unittest.Test
         with self.assertRaises(self.bf.ProviderOutcomeUnknown):
             self.bf.run_next(self.project, book_id=self.book, provider=provider)
         self.assertEqual(len(self.contract_attempts()), 1)
+
+
+from test_advance import AdvanceFixture, TaggedProvider  # noqa: E402
+
+
+class CloseAgainTests(AdvanceFixture):
+    """M160: a chapter closed a second time replaces the facts it closed with and
+    takes its place in the book, not the place of the close.
+
+    The second close of a reset chapter appended its facts beside the first close's,
+    so the next writer read both versions; it put the chapter after the ones closed
+    before it, which the final export refuses; and it handed the next chapter its own
+    tail and reader state although a later chapter was already closed."""
+
+    def setUp(self):
+        super().setUp()
+        self.bf.advance_book(self.project, self.book, until="chapters", provider=TaggedProvider(self.bf, "amber"))
+        self.dir = self.project / f"books/{self.book}"
+        self.before = self.state()
+        self.reader = (self.dir / "reader-state.md").read_bytes()
+        self.bf.reset_book(self.project, self.book, confirm=True, chapter="CH-0001")
+        self.assertEqual(len(self.rows(self.state(), "CH-0001")), 1, "a reset below the last chapter keeps its rows")
+        self.bf.advance_book(self.project, self.book, until="chapters", provider=TaggedProvider(self.bf, "cobalt"))
+
+    def state(self):
+        return json.loads((self.dir / "state.yaml").read_text())
+
+    @staticmethod
+    def rows(state, chapter):
+        return [row for row in state.get("consequences", []) if isinstance(row, dict) and row.get("chapter") == chapter]
+
+    def test_the_second_close_replaces_the_chapter_rows_and_keeps_the_book_order(self):
+        state = self.state()
+        self.assertEqual([row["fact"] for row in self.rows(state, "CH-0001")], ["Mara keeps the cobalt log."])
+        self.assertEqual(self.rows(state, "CH-0002"), self.rows(self.before, "CH-0002"))
+        self.assertEqual([row["chapter"] for row in state["consequences"]], ["CH-0001", "CH-0002"])
+        self.assertEqual(state["closed_chapters"], ["CH-0001", "CH-0002"])
+        self.assertEqual(self.bf._in_book_order(self.project, self.book, ["CH-0002", "CH-0001", "CH-0002"]), ["CH-0001", "CH-0002"])
+
+    def test_a_chapter_closed_below_the_latest_leaves_the_tail_and_the_reader_state(self):
+        self.assertIn("cobalt", (self.dir / "manuscript/chapters/CH-0001.md").read_text())
+        self.assertEqual(self.state()["previous_chapter_tail"], self.before["previous_chapter_tail"])
+        self.assertEqual((self.dir / "reader-state.md").read_bytes(), self.reader)
+        self.assertIn(b"amber", self.reader)

@@ -29,7 +29,7 @@ reference before acting:
 | `design` | `references/design.md` |
 | `brief` | `references/brief.md` |
 | `run`, `advance` | `references/run.md` |
-| `pause`, `resume`, `status`, `reset`, `adopt` | `references/lifecycle.md` |
+| `pause`, `resume`, `status`, `reset`, `restore`, `adopt` | `references/lifecycle.md` |
 | `audit` | `references/audit.md` |
 | `translate` | `references/translate.md` |
 | `chorus` | `references/chorus.md` |
@@ -92,6 +92,7 @@ book-forge resume [--run <id>] [--resolve-unknown <task>:<retry|abandon>] [--res
 book-forge status [--book <id>|--run <id>|--locale <tag>] [--repair-view]
 book-forge artifacts backfill [--book <id>] [--locale <tag>]
 book-forge reset --book <id> [--scope <prose|design>] --yes
+book-forge restore --book <id> --chapter <ch> --from <commit> [--yes]  # put a closed chapter back as it stood at that commit, in every language; without --yes it lists what would change
 book-forge audit [--book <id>|--relation <id>|--continuity <id>] [--max-jobs <n>]
 book-forge translate <add|next|run|status> <book> <locale> [--accept-flags]  # run|next refuse a chapter with open continuity flags on it or an earlier one
 book-forge export <book> --lang <tag> --format <epub|pdf|all>

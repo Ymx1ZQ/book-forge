@@ -126,6 +126,39 @@ class ScriptedProvider:
         raise AssertionError(role)
 
 
+# One word per version of a chapter, in each language: no digit, so the translation
+# checks that compare numbers read both versions alike.
+TAGS = {"amber": "ambra", "cobalt": "cobalto"}
+
+
+class TaggedProvider(ScriptedProvider):
+    """ScriptedProvider whose closes and translations carry a tag.
+
+    A chapter written twice, once under each tag, differs in its prose, its facts,
+    its reader state, its translation and its boundary, so a test can tell which
+    version a file holds. The tag is a paragraph of its own in both languages, and
+    the paragraphs still pair."""
+
+    def __init__(self, bf, tag, **kwargs):
+        super().__init__(bf, **kwargs)
+        self.tag = tag
+
+    def __call__(self, role, envelope, attempt_dir, *args, **kwargs):
+        result = super().__call__(role, envelope, attempt_dir, *args, **kwargs)
+        if role == "reviser":
+            value = json.loads(result["text"])
+            value["prose_markdown"] = value["prose_markdown"].rstrip() + f"\n\nThe {self.tag} lamp stayed lit.\n"
+            value["reader_state"] = f"Mara holds the {self.tag} lamp."
+            value["consequences"] = [{"fact": f"Mara keeps the {self.tag} log.", "entities": [], "scope": "book"}]
+            result["text"] = json.dumps(value)
+        if role == "translator":
+            value = json.loads(result["text"])
+            value["translated_markdown"] = value["translated_markdown"].rstrip() + f"\n\nLa lampada {TAGS[self.tag]} restò accesa.\n"
+            value["boundary"] = f"Mara tiene la lampada {TAGS[self.tag]}."
+            result["text"] = json.dumps(value)
+        return result
+
+
 class AdvanceFixture(unittest.TestCase):
     def setUp(self):
         self.bf = load_module()

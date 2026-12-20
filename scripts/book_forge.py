@@ -12640,6 +12640,37 @@ def _chapter_orders(root: Path, book_id: str) -> dict[str, int]:
     return orders
 
 
+def _in_book_order(root: Path, book_id: str, chapters: list[str]) -> list[str]:
+    """`chapters` once each, in the order the book reads them (M160).
+
+    A chapter written again after the book moved on closes last, so the order of
+    the closes is not the book's. The final export refuses that order, and the last
+    chapter closed is not the one whose tail the next chapter is drafted from. The
+    id breaks a tie, as in `_previous_translated_chapter`."""
+    orders = _chapter_orders(root, book_id)
+    return sorted({str(chapter) for chapter in chapters}, key=lambda chapter: (orders.get(chapter, 0), chapter))
+
+
+def _with_chapter_rows(root: Path, book_id: str, rows: list[object], chapter: str, new_rows: list[object]) -> list[object]:
+    """`rows` with the rows tagged `chapter` replaced by `new_rows` (M160).
+
+    Each consequence row a close writes names its chapter (M149). The new rows go
+    before the first row of a later chapter, so the facts read in the book's order;
+    untagged rows stay where they are."""
+    orders = _chapter_orders(root, book_id)
+    here = (orders.get(chapter, 0), chapter)
+    kept = [row for row in rows if not (isinstance(row, dict) and row.get("chapter") == chapter)]
+    at = next(
+        (
+            index for index, row in enumerate(kept)
+            if isinstance(row, dict) and row.get("chapter")
+            and (orders.get(str(row["chapter"]), 0), str(row["chapter"])) > here
+        ),
+        len(kept),
+    )
+    return [*kept[:at], *new_rows, *kept[at:]]
+
+
 TIMELINE_ROW_PREFIXES = ("ERA-", "EVT-")
 
 
@@ -15768,13 +15799,27 @@ def review_and_close_chapter(
     state = _read_json(state_path)
     if chapter_id in state.get("closed_chapters", []):
         raise BookForgeError("Chapter is already closed")
-    state.setdefault("closed_chapters", []).append(chapter_id)
+    # In the book's order, not the order of the closes (M160). The whole list is
+    # sorted, so a book closed out of order before this is put right by its next close.
+    state["closed_chapters"] = _in_book_order(root, book_id, [*state.get("closed_chapters", []), chapter_id])
+    latest = state["closed_chapters"][-1] == chapter_id
     # Each row names the chapter that closed with it, so a reset can take back that
-    # chapter's rows when no copy of the state before its close is left (M149).
-    state.setdefault("consequences", []).extend(
-        {**row, "chapter": chapter_id} if isinstance(row, dict) else row for row in value["consequences"]
+    # chapter's rows when no copy of the state before its close is left (M149). A
+    # chapter closed again replaces its rows: a reset below the last chapter keeps
+    # them, and the second close used to add the new draft's facts beside the old
+    # draft's, so the next writer read both versions (M160).
+    state["consequences"] = _with_chapter_rows(
+        root, book_id, list(state.get("consequences") or []), chapter_id,
+        [{**row, "chapter": chapter_id} if isinstance(row, dict) else row for row in value["consequences"]],
     )
-    state["previous_chapter_tail"] = str(validated["prose_markdown"])[-2000:]
+    # The tail and the reader state are what the next chapter is drafted from, so
+    # they belong to the latest chapter closed. A chapter closed below it leaves both.
+    reader_state: str | bytes = f"# Reader State\n\n{value['reader_state'].strip()}\n"
+    reader_path = root / "books" / book_id / "reader-state.md"
+    if latest:
+        state["previous_chapter_tail"] = str(validated["prose_markdown"])[-2000:]
+    elif reader_path.is_file():
+        reader_state = reader_path.read_bytes()
     stored_dispositions = []
     for disposition in value["dispositions"]:
         row = dict(disposition)
@@ -15788,7 +15833,7 @@ def review_and_close_chapter(
     outputs = {
         f"books/{book_id}/manuscript/chapters/{chapter_id}.md": _with_contract_heading(str(validated["prose_markdown"]), contract).rstrip() + "\n",
         f"books/{book_id}/state.yaml": _json_bytes(state),
-        f"books/{book_id}/reader-state.md": f"# Reader State\n\n{value['reader_state'].strip()}\n",
+        f"books/{book_id}/reader-state.md": reader_state,
         f"books/{book_id}/reviews/{chapter_id}/dispositions.json": _json_bytes({"schema": 1, "chapter": chapter_id, "dispositions": stored_dispositions}),
         f"books/{book_id}/reviews/{chapter_id}/previous-synthetic.md": synthetic_content,
         f"books/{book_id}/coldread-state/{chapter_id}.md": synthetic_content,
@@ -20482,8 +20527,10 @@ def _before_chapter_closed(root: Path, book_id: str, chapter: str, path: str) ->
     return None
 
 
-def _forget_chapter_in_ledger(root: Path, book_id: str, chapter: str) -> list[str]:
-    """Drop the flags that quote `chapter` and its checked hash; return the dropped ids (M133)."""
+def _forget_chapter_in_ledger(root: Path, book_id: str, chapter: str, *, write: bool = True) -> list[str]:
+    """Drop the flags that quote `chapter` and its checked hash; return the dropped ids (M133).
+
+    With `write` false nothing is written: the ids are what a dry run reports."""
     path = _flags_path(root, book_id)
     if not path.is_file():
         return []
@@ -20496,8 +20543,45 @@ def _forget_chapter_in_ledger(root: Path, book_id: str, chapter: str) -> list[st
     dropped = [str(flag.get("id")) for flag in ledger["flags"] if isinstance(flag, dict) and names(flag)]
     ledger["flags"] = [flag for flag in ledger["flags"] if not (isinstance(flag, dict) and names(flag))]
     ledger["checked"] = {key: value for key, value in dict(ledger["checked"]).items() if key != chapter}
-    _write_json(path, ledger)
+    if write:
+        _write_json(path, ledger)
     return dropped
+
+
+def _drop_book_artifacts(root: Path, book_id: str, also: set[str] | None = None) -> list[str]:
+    """Drop the book's artifact rows whose files are gone, and the rows in `also`; return the dropped ids."""
+    registry = _artifact_registry(root)
+    artifacts = registry.get("artifacts", {})
+    surviving = {}
+    dropped_artifacts = []
+    for artifact_id, artifact in artifacts.items():
+        path = str(artifact.get("path", ""))
+        owned = path.startswith(f"books/{book_id}/") or path.startswith(f"dist/{book_id}/")
+        if (owned and not (root / path).exists()) or str(artifact_id) in (also or set()):
+            dropped_artifacts.append(str(artifact_id))
+            continue
+        surviving[str(artifact_id)] = artifact
+    for artifact in surviving.values():
+        # The same requirement the plan's `deps` carry, on the registry. Chapter
+        # two's translation depends on chapter one's — the "previous chapter" chain
+        # again — so dropping one artifact left the other pointing at nothing, and
+        # the next translation was written to disk and then refused registration.
+        # Canon block ids live in this list too and are not artifacts: only an id
+        # this drop actually dropped comes out.
+        deps = artifact.get("dependencies")
+        if isinstance(deps, list):
+            artifact["dependencies"] = [dep for dep in deps if str(dep) not in set(dropped_artifacts)]
+    registry["artifacts"] = surviving
+    registry["edges"] = [
+        edge for edge in registry.get("edges", [])
+        if str(edge.get("to")) in surviving and str(edge.get("from")) not in set(dropped_artifacts)
+    ]
+    _write_json(root / ".book-forge" / "artifact-deps.json", registry)
+    currentness = _read_json(root / ".book-forge" / "currentness.json")
+    currentness["artifacts"] = {key: value for key, value in currentness.get("artifacts", {}).items() if key in surviving}
+    _write_json(root / ".book-forge" / "currentness.json", currentness)
+    _write_derived_dependency_views(root)
+    return sorted(dropped_artifacts)
 
 
 @_step(lambda arguments: " ".join(str(value) for value in ("reset", arguments["book_id"], arguments["scope"], arguments["chapter"], arguments["locale"]) if value))
@@ -20586,7 +20670,9 @@ def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confi
     elif chapter:
         state_path = book / "state.yaml"
         state = _read_json(state_path)
-        closed = [str(item) for item in state.get("closed_chapters", [])]
+        # The latest chapter in the book's order, which a book closed out of order
+        # before M160 does not list last; the list is written back in that order.
+        closed = _in_book_order(root, book_id, [str(item) for item in state.get("closed_chapters", [])])
         was_last = bool(closed) and closed[-1] == chapter
         dropped_flags = _forget_chapter_in_ledger(root, book_id, chapter)
         if was_last:
@@ -20669,37 +20755,7 @@ def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confi
         _note_written(book / "design.md")
         _note_written(book / "reader-state.md")
 
-    registry = _artifact_registry(root)
-    artifacts = registry.get("artifacts", {})
-    surviving = {}
-    dropped_artifacts = []
-    for artifact_id, artifact in artifacts.items():
-        path = str(artifact.get("path", ""))
-        owned = path.startswith(f"books/{book_id}/") or path.startswith(f"dist/{book_id}/")
-        if owned and not (root / path).exists():
-            dropped_artifacts.append(str(artifact_id))
-            continue
-        surviving[str(artifact_id)] = artifact
-    for artifact in surviving.values():
-        # The same requirement the plan's `deps` carry, on the registry. Chapter
-        # two's translation depends on chapter one's — the "previous chapter" chain
-        # again — so dropping one artifact left the other pointing at nothing, and
-        # the next translation was written to disk and then refused registration.
-        # Canon block ids live in this list too and are not artifacts: only an id
-        # this reset actually dropped comes out.
-        deps = artifact.get("dependencies")
-        if isinstance(deps, list):
-            artifact["dependencies"] = [dep for dep in deps if str(dep) not in set(dropped_artifacts)]
-    registry["artifacts"] = surviving
-    registry["edges"] = [
-        edge for edge in registry.get("edges", [])
-        if str(edge.get("to")) in surviving and str(edge.get("from")) not in set(dropped_artifacts)
-    ]
-    _write_json(root / ".book-forge" / "artifact-deps.json", registry)
-    currentness = _read_json(root / ".book-forge" / "currentness.json")
-    currentness["artifacts"] = {key: value for key, value in currentness.get("artifacts", {}).items() if key in surviving}
-    _write_json(root / ".book-forge" / "currentness.json", currentness)
-    _write_derived_dependency_views(root)
+    dropped_artifacts = _drop_book_artifacts(root, book_id)
     render_plan(root)
 
     return {
@@ -20715,6 +20771,412 @@ def reset_book(project: Path | str, book_id: str, *, scope: str = "prose", confi
         "not_restored": not_restored,
         "dropped_flags": dropped_flags,
     }
+
+
+# A closed chapter put back as it stood at an earlier commit (M160). Three closed
+# chapters had been drafted again and closed again, and the author wanted two of
+# them back as they were, in the source language and in the translation. `adopt`
+# refuses a translation whose registry row the reset dropped, and touches neither
+# `state.yaml` nor the locale state, so the files alone could not be copied back.
+
+
+def _git_blob(root: Path, commit: str, relative: str) -> bytes | None:
+    """The bytes `relative`, a path under the project, held at `commit`; None when it held no file there."""
+    result = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "blob", f"{commit}:./{relative}"],
+        capture_output=True, check=False,
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def _git_files(root: Path, commit: str, relative: str) -> list[str]:
+    """The files under `relative` at `commit`, as paths under the project."""
+    result = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "-z", "--name-only", commit, "--", relative],
+        capture_output=True, text=True, check=False,
+    )
+    return [name for name in result.stdout.split("\0") if name] if result.returncode == 0 else []
+
+
+def _resolve_commit(root: Path, commit: str) -> str:
+    if not _inside_git_repo(root):
+        raise BookForgeError("restore reads the chapter from git, and this project is not in a git repository")
+    result = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", "--end-of-options", f"{commit}^{{commit}}"],
+        capture_output=True, text=True, check=False,
+    )
+    if commit.startswith("-") or result.returncode != 0 or not result.stdout.strip():
+        raise BookForgeError(f"{commit} is not a commit in this project's repository")
+    return result.stdout.strip()
+
+
+def _workspace_files(root: Path, book_id: str, chapter: str) -> list[str]:
+    """The files of the chapter's `reviews/`, `work/` and `coldread-state/` entries now, as paths under the project."""
+    book = root / "books" / book_id
+    found: list[str] = []
+    for directory in ("reviews", "work", "coldread-state"):
+        for entry in _chapter_workspace(book, directory, chapter):
+            items = [entry] if entry.is_file() else sorted(path for path in entry.rglob("*") if path.is_file())
+            found.extend(path.relative_to(root).as_posix() for path in items)
+    return found
+
+
+def _workspace_files_at(root: Path, commit: str, book_id: str, chapter: str) -> list[str]:
+    """The same files as they stood at `commit`."""
+    found: list[str] = []
+    for directory in ("reviews", "work", "coldread-state"):
+        base = f"books/{book_id}/{directory}"
+        for name in _git_files(root, commit, base):
+            first = name[len(base) + 1:].split("/", 1)[0]
+            if first == chapter or first.startswith(f"{chapter}."):
+                found.append(name)
+    return found
+
+
+def _locale_entries_restored(
+    root: Path, book_id: str, chapter: str, state: dict[str, object], then: dict[str, object], sources: list[str],
+) -> dict[str, object]:
+    """A locale state whose entries for `chapter` are the ones `then` held, every other chapter's left as they are."""
+    state = copy.deepcopy(state)
+    before = [str(item) for item in state.get("completed_chapters", [])]
+    then_completed = [str(item) for item in then.get("completed_chapters", [])]
+    completed = [item for item in before if item != chapter]
+    if chapter in then_completed:
+        orders = _chapter_orders(root, book_id)
+        here = (orders.get(chapter, 0), chapter)
+        at = next((index for index, item in enumerate(completed) if (orders.get(item, 0), item) > here), len(completed))
+        completed.insert(at, chapter)
+    state["completed_chapters"] = completed
+    for key in ("boundaries", "boundary_hashes", "stale_causes"):
+        mine = {key_: value for key_, value in dict(state.get(key) or {}).items() if key_ != chapter}
+        theirs = then.get(key)
+        if isinstance(theirs, dict) and chapter in theirs:
+            mine[chapter] = theirs[chapter]
+        if key in state or mine:
+            state[key] = mine
+    then_hashes = then.get("input_hashes") if isinstance(then.get("input_hashes"), dict) else {}
+    if isinstance(state.get("input_hashes"), dict) or then_hashes:
+        hashes = state.setdefault("input_hashes", {"source": {}, "canon": {}, "global": {}})
+        for section in ("source", "canon"):
+            recorded = hashes.setdefault(section, {})
+            recorded.pop(chapter, None)
+            theirs = then_hashes.get(section)
+            if isinstance(theirs, dict) and chapter in theirs:
+                recorded[chapter] = theirs[chapter]
+    if "stale_prose" in state or chapter in (then.get("stale_prose") or []):
+        stale = [str(item) for item in state.get("stale_prose") or [] if str(item) != chapter]
+        state["stale_prose"] = stale + ([chapter] if chapter in (then.get("stale_prose") or []) else [])
+    # `boundary` is the end of the last chapter translated, which the next one is
+    # translated against; it moves only when this chapter was or becomes the last.
+    boundaries = state.get("boundaries") if isinstance(state.get("boundaries"), dict) else {}
+    if completed and completed[-1] == chapter:
+        held = then.get("boundary", "") if then_completed and then_completed[-1] == chapter else state.get("boundary", "")
+        state["boundary"] = boundaries.get(chapter, held)
+    elif before and before[-1] == chapter:
+        state["boundary"] = boundaries.get(completed[-1], "") if completed else ""
+    state["status"] = ("current" if completed == sources else "in_progress") if completed else "empty"
+    state["current"] = True
+    return state
+
+
+def _restore_changes(root: Path, book_id: str, chapter: str, commit: str) -> dict[str, object]:
+    """Everything a restore of `chapter` from `commit` would write, computed without writing."""
+    book = root / "books" / book_id
+    prefix = f"books/{book_id}"
+    short = commit[:12]
+    then_state = json.loads(_git_blob(root, commit, f"{prefix}/state.yaml") or b"{}")
+    prose = _git_blob(root, commit, f"{prefix}/manuscript/chapters/{chapter}.md") or b""
+    files: dict[str, bytes | None] = {
+        f"{prefix}/manuscript/chapters/{chapter}.md": prose,
+        f"{prefix}/work/continuity/facts/{chapter}.json": _git_blob(root, commit, f"{prefix}/work/continuity/facts/{chapter}.json"),
+    }
+    locales = sorted(path.parent.name for path in book.glob("translations/*/locale.yaml"))
+    then_locales = sorted({
+        name.split("/")[-2] for name in _git_files(root, commit, f"{prefix}/translations") if name.endswith("/locale.yaml")
+    })
+    for locale in locales:
+        files[f"{prefix}/translations/{locale}/chapters/{chapter}.md"] = _git_blob(
+            root, commit, f"{prefix}/translations/{locale}/chapters/{chapter}.md"
+        )
+    for name in _workspace_files(root, book_id, chapter):
+        files[name] = None
+    for name in _workspace_files_at(root, commit, book_id, chapter):
+        files[name] = _git_blob(root, commit, name)
+
+    state = _read_json(book / "state.yaml")
+    then_rows = [row for row in then_state.get("consequences") or [] if isinstance(row, dict) and row.get("chapter") == chapter]
+    now_rows = [row for row in state.get("consequences") or [] if isinstance(row, dict) and row.get("chapter") == chapter]
+    restored = dict(state)
+    restored["consequences"] = _with_chapter_rows(root, book_id, list(state.get("consequences") or []), chapter, then_rows)
+    restored["closed_chapters"] = _in_book_order(root, book_id, [*state.get("closed_chapters", []), chapter])
+    latest = restored["closed_chapters"][-1] == chapter
+    latest_then = _in_book_order(root, book_id, list(then_state.get("closed_chapters") or []))[-1:] == [chapter]
+    notes: list[str] = []
+    if not latest:
+        later = restored["closed_chapters"][-1]
+        notes.append(f"reader-state.md and the tail are left as they are: {later} is closed and comes after {chapter} in the book")
+    else:
+        # The tail the next chapter is drafted from, as the commit held it when this
+        # chapter was its latest, or else the restored prose's end, as a reset takes it.
+        restored["previous_chapter_tail"] = (
+            str(then_state.get("previous_chapter_tail") or "") if latest_then else prose.decode("utf-8")[-2000:]
+        )
+        reader = _git_blob(root, commit, f"{prefix}/reader-state.md") if latest_then else None
+        if reader is not None:
+            files[f"{prefix}/reader-state.md"] = reader
+        else:
+            notes.append(
+                f"reader-state.md is left as it is: {chapter} was not the latest closed chapter at {short}, "
+                "so that commit holds no reader state written after it"
+                if not latest_then else f"reader-state.md is left as it is: {short} holds none"
+            )
+
+    sources = sorted({*(path.stem for path in (book / "manuscript" / "chapters").glob("CH-*.md")), chapter})
+    locale_states: dict[str, dict[str, object]] = {}
+    for locale in locales:
+        path = book / "translations" / locale / "state.yaml"
+        if not path.is_file():
+            continue
+        then = json.loads(_git_blob(root, commit, f"{prefix}/translations/{locale}/state.yaml") or b"{}")
+        now = _read_json(path)
+        changed = _locale_entries_restored(root, book_id, chapter, now, then, sources)
+        if changed != now:
+            locale_states[f"{prefix}/translations/{locale}/state.yaml"] = changed
+
+    def current(name: str) -> bytes | None:
+        path = root / name
+        return path.read_bytes() if path.is_file() else None
+
+    written = sorted(name for name, data in files.items() if data is not None and current(name) != data)
+    removed = sorted(name for name, data in files.items() if data is None and current(name) is not None)
+    if restored != state:
+        written.append(f"{prefix}/state.yaml")
+    written.extend(sorted(locale_states))
+    editions = sorted(path.relative_to(root).as_posix() for path in (root / "dist" / book_id).glob("*"))
+
+    plan = _load_plan(root)
+    tasks = {str(task["id"]): task for task in plan["tasks"]}
+    translated = [locale for locale in locales if files[f"{prefix}/translations/{locale}/chapters/{chapter}.md"] is not None]
+    # The chapter's tasks that did not finish are dropped, with their attempts, so
+    # none is left waiting to redo what the restore put back; a task that succeeded
+    # stays. A locale with no translation of the chapter at the commit loses its
+    # translate task, so the next `translate run` writes the chapter.
+    dropped = sorted(
+        task_id for task_id, task in tasks.items()
+        if book_id in task_id and _task_names_chapter(task_id, chapter)
+        and not task_id.startswith(("DESIGN-", "AUDIT-"))
+        and (task.get("state") != "succeeded" or (
+            task_id.startswith("TRANSLATE-") and task_id.rsplit("-", 1)[-1] not in translated
+        ))
+    )
+    added = sorted(
+        f"TRANSLATE-{book_id}-{chapter}-{locale}" for locale in translated
+        if f"TRANSLATE-{book_id}-{chapter}-{locale}" not in tasks or f"TRANSLATE-{book_id}-{chapter}-{locale}" in dropped
+    )
+    return {
+        "files": files,
+        "state": restored,
+        "locale_states": locale_states,
+        "locales": locales,
+        "translated": translated,
+        "skipped_locales": [locale for locale in then_locales if locale not in locales],
+        "written": written,
+        "removed": removed,
+        "editions": editions,
+        "rows": {"now": len(now_rows), "restored": len(then_rows)},
+        "latest": latest,
+        "notes": notes,
+        "dropped_tasks": dropped,
+        "added_tasks": added,
+        "flags": _forget_chapter_in_ledger(root, book_id, chapter, write=False),
+        "artifacts": [f"SOURCE-{book_id}-{chapter}", *(f"TRANSLATION-{book_id}-{chapter}-{locale}" for locale in translated)],
+    }
+
+
+def restore_chapter(project: Path | str, book_id: str, chapter: str, commit: str, *, confirm: bool = False) -> dict[str, object]:
+    """Put a closed chapter back as it stood at `commit`, in every language (M160).
+
+    The prose, each translation the book still has a workspace for, the ledger's
+    facts, the chapter's reviews, work and cold-read state; its rows in
+    `state.yaml` and its entries in each locale state; its registry rows, pinned to
+    the restored files. Its ledger flags and checked mark are cleared, so the next
+    ledger run reads it again, and reuses facts read from the same text. Nothing
+    else in the book changes. Without `confirm` it lists what would change and
+    writes nothing.
+    """
+    root = _project_root(project)
+    book = root / "books" / book_id
+    if not (book / "book.yaml").is_file():
+        raise BookForgeError(f"Unknown book: {book_id}")
+    known = [str(row.get("id")) for row in _read_json(book / "outline.yaml").get("chapters", [])]
+    if chapter not in known:
+        raise BookForgeError(f"Unknown chapter: {chapter}. This book has: {', '.join(known) or 'none'}")
+    sha = _resolve_commit(root, commit)
+    prefix = f"books/{book_id}"
+    then_state = _git_blob(root, sha, f"{prefix}/state.yaml")
+    try:
+        then_closed = json.loads(then_state).get("closed_chapters") or [] if then_state else []
+    except ValueError as exc:
+        raise BookForgeError(f"{prefix}/state.yaml at {sha[:12]} is not readable: {exc}") from exc
+    if chapter not in [str(item) for item in then_closed]:
+        raise BookForgeError(f"{chapter} is not closed at {sha[:12]}; restore takes a commit where it is")
+    if _git_blob(root, sha, f"{prefix}/manuscript/chapters/{chapter}.md") is None:
+        raise BookForgeError(f"{chapter} is closed at {sha[:12]} but its manuscript is not in that commit")
+    with _advance_lock(root, book_id):
+        changes = _restore_changes(root, book_id, chapter, sha)
+        if not confirm:
+            result = _restore_report(book_id, chapter, sha, changes, dry_run=True)
+            print(
+                f"[restore] dry run: {len(result['written'])} file(s) would be written and "
+                f"{len(result['removed'])} removed; nothing was written. Pass --yes to restore.",
+                file=sys.stderr,
+            )
+            return result
+        return _apply_restore(root, book_id, chapter, sha, changes)
+
+
+def _restore_report(book_id: str, chapter: str, sha: str, changes: dict[str, object], *, dry_run: bool) -> dict[str, object]:
+    return {
+        "book": book_id,
+        "chapter": chapter,
+        "from": sha,
+        "dry_run": dry_run,
+        "written": changes["written"],
+        "removed": changes["removed"],
+        "editions_removed": changes["editions"],
+        "closed_chapters": changes["state"]["closed_chapters"],
+        "rows": changes["rows"],
+        "locales": changes["locales"],
+        "skipped_locales": changes["skipped_locales"],
+        "artifacts": changes["artifacts"],
+        "dropped_flags": changes["flags"],
+        "dropped_tasks": changes["dropped_tasks"],
+        "added_tasks": changes["added_tasks"],
+        "notes": changes["notes"],
+        "next": f"book-forge continuity ledger {book_id}",
+    }
+
+
+@_step(lambda arguments: f"restore {arguments['book_id']} {arguments['chapter']} from {str(arguments['commit'])[:12]}")
+def _apply_restore(project: Path, book_id: str, chapter: str, commit: str, changes: dict[str, object]) -> dict[str, object]:
+    root = project
+    book = root / "books" / book_id
+    short = commit[:12]
+    # A registry that fails its own check before anything moves would fail after
+    # it too, with the files already written: refuse while nothing has changed.
+    try:
+        reconcile_artifacts(root)
+    except BookForgeError as exc:
+        raise BookForgeError(f"restore refused, nothing was written: the artifact registry fails its check first: {exc}") from exc
+
+    for name, data in sorted(changes["files"].items()):  # type: ignore[union-attr]
+        path = root / name
+        if data is not None:
+            if not path.is_file() or path.read_bytes() != data:
+                _write_bytes_atomic(path, data)
+        elif path.is_file():
+            path.unlink()
+            _note_written(path)
+    for directory in ("reviews", "work", "coldread-state"):
+        for entry in _chapter_workspace(book, directory, chapter):
+            if entry.is_dir():
+                for folder, _, _ in sorted(os.walk(entry), reverse=True):
+                    if not os.listdir(folder):
+                        os.rmdir(folder)
+    # Each edition holds this chapter as it was, as after a reset.
+    for path in sorted((root / "dist" / book_id).glob("*")):
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+        _note_written(path)
+
+    _write_json(book / "state.yaml", changes["state"])
+    for name, value in sorted(changes["locale_states"].items()):  # type: ignore[union-attr]
+        _write_json(root / name, value)
+    _forget_chapter_in_ledger(root, book_id, chapter)
+
+    plan = _load_plan(root)
+    gone = set(changes["dropped_tasks"])  # type: ignore[arg-type]
+    plan["tasks"] = [task for task in plan["tasks"] if str(task["id"]) not in gone]
+    plan["attempts"] = [row for row in plan.get("attempts", []) if str(row.get("task")) not in gone]
+    for task in plan["tasks"]:
+        task["deps"] = [dep for dep in task.get("deps", []) if str(dep) not in gone]
+    known = {str(task["id"]) for task in plan["tasks"]}
+    contract_path = book / "chapters" / f"{chapter}.json"
+    order = int(_read_json(contract_path).get("order", 0)) if contract_path.is_file() else 0
+    for task_id in changes["added_tasks"]:  # type: ignore[union-attr]
+        # The translate task `_translate_one` would have left, already done: the next
+        # chapter's translate task depends on it, and adding that one refuses a
+        # dependency the plan does not have.
+        locale = str(task_id).rsplit("-", 1)[-1]
+        completed = list(_read_json(book / "translations" / locale / "state.yaml").get("completed_chapters", []))
+        previous = _previous_translated_chapter(root, book_id, chapter, completed)
+        previous_task = f"TRANSLATE-{book_id}-{previous}-{locale}" if previous else None
+        plan["tasks"].append({
+            "id": task_id, "role": "translator",
+            "deps": [previous_task] if previous_task in known else [],
+            "priority": 80, "book_order": 0, "chapter_order": order, "inputs": [],
+            "outputs": [
+                f"books/{book_id}/translations/{locale}/chapters/{chapter}.md",
+                f"books/{book_id}/translations/{locale}/state.yaml",
+                f"books/{book_id}/translations/{locale}/glossary.md",
+            ],
+            "state": "succeeded", "restored_from": commit,
+        })
+        known.add(str(task_id))
+    _save_plan(root, plan)
+    _return_blocked_run_to_running(root, plan)
+
+    # The registry: the translation rows go and are registered again in the book's
+    # order, as `artifacts backfill` registers them, pinned to the restored files;
+    # the source row is adopted at the restored text, which the adoption journal records.
+    dropped = _drop_book_artifacts(root, book_id, {
+        f"TRANSLATION-{book_id}-{chapter}-{locale}" for locale in changes["locales"]  # type: ignore[union-attr]
+    })
+    source_id, spec = _source_chapter_artifact(root, book_id, chapter)
+    if source_id in _artifact_registry(root)["artifacts"]:
+        adopt_artifact(root, source_id, reason=f"restore {chapter} from {short}")
+    else:
+        _ensure_artifact(root, source_id, spec)
+    # The restored text was written against the canon its commit pinned, not the
+    # canon the redraft was pinned to. A row changed since then must be a cause on
+    # it, as on the chapters beside it that were never written again.
+    then_registry = _git_blob(root, commit, ".book-forge/artifact-deps.json")
+    then_row = (json.loads(then_registry).get("artifacts", {}).get(source_id) if then_registry else None) or {}
+    if isinstance(then_row.get("dependency_hashes"), dict):
+        registry = _artifact_registry(root)
+        row = registry["artifacts"][source_id]
+        row["dependency_hashes"] = {
+            str(dependency): then_row["dependency_hashes"][dependency]
+            for dependency in row.get("dependencies", []) if dependency in then_row["dependency_hashes"]
+        }
+        _write_json(root / ".book-forge" / "artifact-deps.json", registry)
+    chapters = [path.stem for path in sorted((book / "manuscript" / "chapters").glob("CH-*.md"))]
+    for locale in changes["locales"]:  # type: ignore[union-attr]
+        state_path = book / "translations" / locale / "state.yaml"
+        if state_path.is_file():
+            completed = {str(item) for item in _read_json(state_path).get("completed_chapters", [])}
+            _ensure_translation_artifacts(root, book_id, str(locale), [item for item in chapters if item in completed])
+    stale = reconcile_artifacts(root)
+    _write_derived_dependency_views(root)
+    render_plan(root)
+
+    result = _restore_report(book_id, chapter, commit, changes, dry_run=False)
+    result["dropped_artifacts"] = [name for name in dropped if not name.startswith(f"TRANSLATION-{book_id}-{chapter}-")]
+    result["stale"] = stale
+    print(
+        f"[restore] {chapter} is back as it stood at {short}: {len(result['written'])} file(s) written, "
+        f"{len(result['removed'])} removed, {changes['rows']['restored']} fact row(s) in state.yaml, "  # type: ignore[index]
+        f"locales {', '.join(changes['locales']) or 'none'}",  # type: ignore[arg-type]
+        file=sys.stderr,
+    )
+    for note in changes["notes"]:  # type: ignore[union-attr]
+        print(f"[restore] {note}", file=sys.stderr)
+    for locale in changes["skipped_locales"]:  # type: ignore[union-attr]
+        print(f"[restore] {locale} is not restored: the book has no {locale} workspace now", file=sys.stderr)
+    print(f"[restore] next: {result['next']}", file=sys.stderr)
+    return result
 
 
 def render_plan(project: Path | str) -> str:
@@ -21442,7 +21904,7 @@ def revise_passages(
     # writer of the next chapter reads the recorded fact.
     state_path = root / "books" / book_id / "state.yaml"
     state = _read_json(state_path) if state_path.is_file() else {}
-    closed = [str(item) for item in state.get("closed_chapters", [])]
+    closed = _in_book_order(root, book_id, [str(item) for item in state.get("closed_chapters", [])])
     last = bool(closed) and closed[-1] == chapter_id
     fact_rows = [
         index for index, row in enumerate(state.get("consequences") or [])
@@ -22304,6 +22766,11 @@ def build_parser() -> argparse.ArgumentParser:
     reset.add_argument("--locale", help="Required with --scope translation: the locale to redo")
     reset.add_argument("--chapter", help="Narrow prose or translation to one chapter, e.g. CH-0001")
     reset.add_argument("--yes", action="store_true", help="Required: reset removes written work")
+    restore = commands.add_parser("restore", help="Put a closed chapter back as it stood at an earlier commit, in every language")
+    restore.add_argument("--book", required=True)
+    restore.add_argument("--chapter", required=True, help="The chapter to restore, e.g. CH-0001")
+    restore.add_argument("--from", dest="commit", required=True, help="A commit where the chapter is closed")
+    restore.add_argument("--yes", action="store_true", help="Write the restore; without it, list what would change and write nothing")
     revise = commands.add_parser("revise", help="Rewrite only the passages a note points at, in a promoted chapter")
     revise.add_argument("--book", required=True)
     revise.add_argument("--chapter", required=True)
@@ -22497,6 +22964,8 @@ def _run_command(args: argparse.Namespace) -> int:
             print(json.dumps(resolve_continuity_flag(args.project, args.flag_id, args.reason), sort_keys=True))
         elif args.command == "reset":
             print(json.dumps(reset_book(args.project, args.book, scope=args.scope, confirm=args.yes, locale=args.locale, chapter=args.chapter), sort_keys=True))
+        elif args.command == "restore":
+            print(json.dumps(restore_chapter(args.project, args.book, args.chapter, args.commit, confirm=args.yes), sort_keys=True))
         elif args.command == "revise" and args.sequence:
             if args.note or args.notes or args.anchor or args.correction:
                 raise BookForgeError("revise --sequence takes no --note, --notes, --anchor or --correction")

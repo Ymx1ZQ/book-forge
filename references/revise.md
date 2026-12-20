@@ -45,7 +45,7 @@ as soon as one note changed the chapter, so read `not_applied` before taking
 every note as done.
 
 The reviser is also given the facts the chapter recorded in `state.yaml`, and,
-for the last closed chapter, `reader-state.md`. The next chapter's writer reads
+for the latest closed chapter in the book's order, `reader-state.md`. The next chapter's writer reads
 them as the story so far. The reviser rewrites each one its change makes untrue
 and names the paragraphs that made it untrue. A rewrite is taken only when every
 paragraph it names was kept. A taken rewrite changes:
