@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, as_completed, wait
 import html
 import hashlib
 import io
@@ -7682,6 +7682,16 @@ def _fill_missing_pov_voices(
     return written
 
 
+# How many book audit passes are asked at once (M163). A pilot project's premise
+# repair asked 74 passes one after another in 8h37m, and its 50 window passes took
+# 5.85h of that at 7.2 minutes each. A window reads its own chapters and the outline
+# around them, and nothing another pass answers, so any window may take a slot. The
+# schedule passes take one slot between them, in book order, because each carries
+# forward the promises the ones before it left open. A slot runs one opencode
+# process at a time, so this is also the most an audit runs at once.
+AUDIT_WINDOW_WORKERS = 3
+
+
 def _run_book_audit_chunked(
     root: Path,
     task_id: str,
@@ -7700,38 +7710,101 @@ def _run_book_audit_chunked(
     so the engine asks it in pieces — and no piece is sized by the book: the window
     passes read a neighbourhood rather than the whole digest, and the schedule pass
     walks the book carrying its open promises forward.
+
+    The passes share AUDIT_WINDOW_WORKERS slots (M163). Only the provider calls run
+    in the pool; the envelopes, the call cache, the plan and the parse stay on this
+    thread, as everywhere else the engine asks in parallel, so every envelope is the
+    one the pass was sent when the passes ran one at a time. Each pass keeps what it
+    found under its place in that order, and the passes are merged in it, so the
+    verdict and its ids do not depend on which answer came back first.
     """
     proposal = scope.get("proposal") if isinstance(scope.get("proposal"), dict) else {}
     chapters = [row for row in proposal.get("chapters", []) if isinstance(row, dict)]
     request_hash = _sha256_bytes(_json_bytes({"task": task_id, "audit_passes": len(chapters)}))
     claim = claim_task(root, task_id, request_hash=request_hash)
     attempt_dir = Path(claim["capsule"]).parent
-    results: list[dict[str, object]] = []
-    findings: list[dict[str, object]] = []
-    unverifiable: list[dict[str, object]] = []
-    envelope: dict[str, object] = {}
+    attempt = str(claim["attempt"])
     open_promises: list[dict[str, object]] = []
     # The chapters this book actually has, so a promise falling due outside them
     # is set aside rather than reasoned with.
     chapter_ids = {str(row.get("id")).strip() for row in chapters if str(row.get("id") or "").strip()}
-    pending = list(_book_audit_chunks(len(chapters)))
-    while pending:
-        chunk = pending.pop(0)
-        slug = _chunk_slug(chunk)
+    # Every pass, keyed by its place in the order the passes were asked one at a
+    # time: its index among the opening chunks, then 0 or 1 for each halving.
+    # Sorted, the keys are that order, with the halves right after the pass they
+    # were cut from.
+    passes: list[dict[str, object]] = []
+    queues: dict[str, list[dict[str, object]]] = {"window": [], "schedule": []}
+    in_flight: dict[Future, dict[str, object]] = {}
+    # The first failure is raised once the calls already out have come back. A
+    # reason beside it fails the attempt first, as a refused answer always did.
+    failures: list[tuple[Exception, str | None]] = []
+
+    def new_pass(key: tuple[int, ...], chunk: dict[str, object]) -> dict[str, object]:
+        lane = "schedule" if chunk.get("category") == "schedule" else "window"
+        item: dict[str, object] = {
+            "key": key, "chunk": chunk, "slug": _chunk_slug(chunk), "lane": lane, "stage": "new",
+            "envelope": {}, "results": [], "findings": [], "unverifiable": [],
+        }
+        passes.append(item)
+        return item
+
+    for index, chunk in enumerate(_book_audit_chunks(len(chapters))):
+        item = new_pass((index,), chunk)
+        queues[str(item["lane"])].append(item)
+
+    def directory(item: dict[str, object]) -> Path:
+        """Where the runner keeps one call's files.
+
+        The runner writes the envelope it sends, its wire parts, the provider's events
+        and the session export into the directory it is given, so two windows asked
+        at once from the attempt's directory could send each other's envelope and
+        read each other's receipt. A window has a directory of its own; the schedule
+        passes run one at a time and keep the attempt's.
+        """
+        if item["lane"] == "schedule":
+            return attempt_dir
+        path = attempt_dir / "windows" / str(item["slug"])
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def call(item: dict[str, object]):
+        """The provider call for the pass's current envelope, to run in the pool."""
+        envelope, where, slug = item["envelope"], directory(item), str(item["slug"])
+        if item["stage"] == "alone" and item["alone"] == 2:
+            silence = item["silence"]
+
+            def again() -> dict[str, object]:
+                _wait_before_retry("canon-auditor", slug, 1, silence, runner)
+                return runner("canon-auditor", envelope, where)
+
+            return again
+        return lambda: runner("canon-auditor", envelope, where)
+
+    def prepare(item: dict[str, object]):
+        """Build a pass's envelope, and answer it from the cache or return its call."""
+        chunk, slug = item["chunk"], str(item["slug"])
         required: dict[str, object] = {"findings": []}
-        if chunk.get("category") == "schedule":
+        if item["lane"] == "schedule":
             required["paid"] = []
             required["added"] = []
-        sliced_scope = _audit_chunk_scope(scope, chunk, open_promises)
+        # A window reads nothing the walk carries. Its evidence is bound against the
+        # promises carried so far, and when the passes ran one at a time that was
+        # none for every window: each one, halves included, came before the first
+        # schedule pass.
+        item["carried"] = open_promises if item["lane"] == "schedule" else []
+        item["required"] = required
+        item["scope"] = _audit_chunk_scope(scope, chunk, item["carried"])
         envelope = build_envelope(
             root,
             role="canon-auditor",
-            task_capsule={"design_scope": sliced_scope, "required_output": required},
+            task_capsule={"design_scope": item["scope"], "required_output": required},
             imports=imports,
             state={},
             tools=[],
             max_output_tokens=max_output_tokens,
         )
+        item["envelope"] = envelope
+        item["stage"] = "ask"
         _write_bytes_atomic(attempt_dir / f"envelope-{slug}.json", envelope["bytes"])
         # Remembered, because five audits of this book died five different ways and
         # every retry re-ran all of it: roughly eight hours of provider time for a
@@ -7741,123 +7814,151 @@ def _run_book_audit_chunked(
         # `_forget_task_calls` — since a repair is the one moment the question moves
         # while the auditor's view of it does not.
         result = _cached_call(root, task_id, envelope)
-        silent: BookForgeError | None = None
         if result is not None:
             print(f"[canon-auditor] {slug} answered from a call this project already paid for", file=sys.stderr)
-        else:
-            try:
-                result = runner("canon-auditor", envelope, attempt_dir)
-            except (ProviderProducedNothing, ProviderOutcomeUnknown) as timeout:
-                # A pass that gave no answer, which the rescue below already knows how
-                # to handle. It used to end the run: one re-audit died here with six
-                # windows already answered, another with five after the provider had
-                # opened a session (M142).
-                print(f"[canon-auditor] {slug}: {_quiet_pass(root, str(claim['attempt']), timeout)}", file=sys.stderr)
-                silent = timeout
-        if silent is None:
-            results.append(result)
-            mark_provider_accepted(root, str(claim["attempt"]), str(result["session_id"]))
-            _write_bytes_atomic(attempt_dir / f"raw-{slug}.txt", str(result.get("text", "")).encode())
+            answered(item, result)
+            return None
+        return call(item)
+
+    def settle(item: dict[str, object], future: Future) -> None:
+        """Take one call's outcome, on this thread."""
+        if item["stage"] == "alone":
+            settle_alone(item, future)
+            return
         try:
-            if silent is not None:
-                raise silent
+            result = future.result()
+        except (ProviderProducedNothing, ProviderOutcomeUnknown) as timeout:
+            # A pass that gave no answer, which the rescue below already knows how
+            # to handle. It used to end the run: one re-audit died here with six
+            # windows already answered, another with five after the provider had
+            # opened a session (M142).
+            print(f"[canon-auditor] {item['slug']}: {_quiet_pass(root, attempt, timeout)}", file=sys.stderr)
+            unanswered(item)
+            return
+        answered(item, result)
+
+    def answered(item: dict[str, object], result: dict[str, object]) -> None:
+        item["results"].append(result)
+        mark_provider_accepted(root, attempt, str(result["session_id"]))
+        _write_bytes_atomic(attempt_dir / f"raw-{item['slug']}.txt", str(result.get("text", "")).encode())
+        try:
             value = _parse_contract_json(str(result["text"]))
-        except BookForgeError as exc:
-            halves = _halve_chunk(chunk)
-            if halves:
-                print(
-                    f"[canon-auditor] {slug} returned no answer; splitting into "
-                    f"{', '.join(_chunk_slug(half) for half in halves)}",
-                    file=sys.stderr,
-                )
-                pending = halves + pending
-                continue
-            # A window of one chapter cannot be halved, and an audit that gives up
-            # there ends the design and burns one of three attempts — a pilot project's
-            # first audit died exactly that way on window-11-11. So it is asked once
-            # more about the chapter alone, without the neighbourhood it was being
-            # read against and without the canon blocks: a narrower question than
-            # the one that went unanswered, which is the only thing that has ever
-            # worked at this ceiling.
+        except BookForgeError:
+            unanswered(item)
+            return
+        finish(item, value, result)
+
+    def unanswered(item: dict[str, object]) -> None:
+        """Ask a pass that gave nothing readable for half as much, or about its chapter alone."""
+        slug = str(item["slug"])
+        if failures:
+            print(f"[canon-auditor] {slug} returned no answer; not asked again, since the audit is stopping", file=sys.stderr)
+            return
+        halves = _halve_chunk(item["chunk"])
+        if halves:
             print(
-                f"[canon-auditor] {slug} cannot be split further; asking once more about it alone",
+                f"[canon-auditor] {slug} returned no answer; splitting into "
+                f"{', '.join(_chunk_slug(half) for half in halves)}",
                 file=sys.stderr,
             )
-            reduced = {
-                "design_scope": {
-                    key: value_
-                    for key, value_ in sliced_scope.items()
-                    if key not in {"neighbourhood_digest", "book_digest", "open_promises"}
-                },
-                "required_output": required,
-            }
-            envelope = build_envelope(
-                root,
-                role="canon-auditor",
-                task_capsule=reduced,
-                imports=[],
-                state={},
-                tools=[],
-                max_output_tokens=max_output_tokens,
-            )
-            _write_bytes_atomic(attempt_dir / f"envelope-{slug}-alone.json", envelope["bytes"])
-            alone_exc = None
-            value = None
-            # The last resort keeps having no next resort for an answer that will not
-            # parse: this model's common failure is a whole budget spent on reasoning,
-            # and asking the identical question again buys the identical nothing.
-            # Silence is the other failure and it is a window, so it is waited out
-            # once — the same distinction every other retry here now makes.
-            for alone_attempt in (1, 2):
-                try:
-                    result = runner("canon-auditor", envelope, attempt_dir)
-                    results.append(result)
-                    mark_provider_accepted(root, str(claim["attempt"]), str(result["session_id"]))
-                    _write_bytes_atomic(attempt_dir / f"raw-{slug}-alone.txt", str(result.get("text", "")).encode())
-                    value = _parse_contract_json(str(result["text"]))
-                    alone_exc = None
-                    break
-                except BookForgeError as caught:
-                    alone_exc = caught
-                    if alone_attempt == 2 or not _is_silence(caught):
-                        break
-                    _wait_before_retry("canon-auditor", slug, alone_attempt, caught, runner)
-            if alone_exc is not None:
-                # The last resort has no next resort. Whatever comes back from it —
-                # nothing, or something that will not parse — the window is recorded
-                # as unread and the audit moves on. Ending here puts every pass that
-                # did answer on the floor and asks a person, which is the thing this
-                # whole line of work removes. The rescue used to cover only a silent
-                # provider, and this model's common failure is the other one: an
-                # answer that arrives with its whole budget spent on reasoning.
-                silent_provider = _is_silence(alone_exc)
-                print(
-                    f"[canon-auditor] {slug} was asked again and "
-                    + ("answered neither time" if silent_provider else "its second answer could not be read")
-                    + "; the window is set aside unread",
-                    file=sys.stderr,
-                )
-                unverifiable.append({
-                    "id": f"A-{slug}-unread",
-                    "pass": slug,
-                    "severity": "note",
-                    "issue": (
-                        f"This pass was asked twice and produced no answer: {alone_exc}"
-                        if silent_provider
-                        else f"This pass was asked twice and its second answer could not be read: {alone_exc}"
-                    ),
-                    "unresolved": [slug],
-                })
-                continue
+            queues[str(item["lane"])][:0] = [new_pass((*item["key"], number), half) for number, half in enumerate(halves)]
+            return
+        # A window of one chapter cannot be halved, and an audit that gives up
+        # there ends the design and burns one of three attempts — a pilot project's
+        # first audit died exactly that way on window-11-11. So it is asked once
+        # more about the chapter alone, without the neighbourhood it was being
+        # read against and without the canon blocks: a narrower question than
+        # the one that went unanswered, which is the only thing that has ever
+        # worked at this ceiling.
+        print(
+            f"[canon-auditor] {slug} cannot be split further; asking once more about it alone",
+            file=sys.stderr,
+        )
+        reduced = {
+            "design_scope": {
+                key: value_
+                for key, value_ in item["scope"].items()
+                if key not in {"neighbourhood_digest", "book_digest", "open_promises"}
+            },
+            "required_output": item["required"],
+        }
+        envelope = build_envelope(
+            root,
+            role="canon-auditor",
+            task_capsule=reduced,
+            imports=[],
+            state={},
+            tools=[],
+            max_output_tokens=max_output_tokens,
+        )
+        item["envelope"] = envelope
+        _write_bytes_atomic(attempt_dir / f"envelope-{slug}-alone.json", envelope["bytes"])
+        item["stage"], item["alone"] = "alone", 1
+        queues[str(item["lane"])].insert(0, item)
+
+    def settle_alone(item: dict[str, object], future: Future) -> None:
+        slug = str(item["slug"])
+        # The last resort keeps having no next resort for an answer that will not
+        # parse: this model's common failure is a whole budget spent on reasoning,
+        # and asking the identical question again buys the identical nothing.
+        # Silence is the other failure and it is a window, so it is waited out
+        # once — the same distinction every other retry here now makes.
         try:
-            bound = _bind_audit_evidence(root, scope, value, _promise_chapters(open_promises, value.get("open_promises")))
+            result = future.result()
+            item["results"].append(result)
+            mark_provider_accepted(root, attempt, str(result["session_id"]))
+            _write_bytes_atomic(attempt_dir / f"raw-{slug}-alone.txt", str(result.get("text", "")).encode())
+            value = _parse_contract_json(str(result["text"]))
+        except (ContextOverflowError, RunPaused, ProviderLimitReached):
+            # A pause, a limit or an overflow stops the audit here as it does on a
+            # pass's first ask. Set aside unread, the window was missing from a
+            # verdict that could still finish on the calls already out.
+            raise
+        except BookForgeError as caught:
+            if item["alone"] == 1 and _is_silence(caught):
+                item["alone"], item["silence"] = 2, caught
+                queues[str(item["lane"])].insert(0, item)
+                return
+            # The last resort has no next resort. Whatever comes back from it —
+            # nothing, or something that will not parse — the window is recorded
+            # as unread and the audit moves on. Ending here puts every pass that
+            # did answer on the floor and asks a person, which is the thing this
+            # whole line of work removes. The rescue used to cover only a silent
+            # provider, and this model's common failure is the other one: an
+            # answer that arrives with its whole budget spent on reasoning.
+            silent_provider = _is_silence(caught)
+            print(
+                f"[canon-auditor] {slug} was asked again and "
+                + ("answered neither time" if silent_provider else "its second answer could not be read")
+                + "; the window is set aside unread",
+                file=sys.stderr,
+            )
+            item["unverifiable"].append({
+                "id": f"A-{slug}-unread",
+                "pass": slug,
+                "severity": "note",
+                "issue": (
+                    f"This pass was asked twice and produced no answer: {caught}"
+                    if silent_provider
+                    else f"This pass was asked twice and its second answer could not be read: {caught}"
+                ),
+                "unresolved": [slug],
+            })
+            return
+        finish(item, value, result)
+
+    def finish(item: dict[str, object], value: dict[str, object], result: dict[str, object]) -> None:
+        nonlocal open_promises
+        slug = str(item["slug"])
+        try:
+            bound = _bind_audit_evidence(root, scope, value, _promise_chapters(item["carried"], value.get("open_promises")))
             rows = _validate_audit_output(bound)
-            if chunk.get("category") == "schedule":
+            if item["lane"] == "schedule":
                 open_promises = _carry_open_promises(open_promises, value, slug, chapter_ids)
         except BookForgeError as exc:
-            _set_attempt_failure(root, str(claim["attempt"]), block=True, reason=f"{slug}: {exc}")
-            raise
-        _remember_call(root, task_id, envelope, result, chunk)
+            failures.append((exc, f"{slug}: {exc}"))
+            return
+        _remember_call(root, task_id, item["envelope"], result, item["chunk"])
         for row in bound.get("unverifiable", []):
             row["id"] = f"A-{slug}-{row.get('id', '000')}"
             row["pass"] = slug
@@ -7866,14 +7967,57 @@ def _run_book_audit_chunked(
                 f"it cites {', '.join(row.get('unresolved', []))}, which cannot be looked up",
                 file=sys.stderr,
             )
-        unverifiable.extend(bound.get("unverifiable", []))
+        item["unverifiable"].extend(bound.get("unverifiable", []))
         for row in rows:
             # Five passes each numbering its findings from 001 would hand the repair
             # five different requests answering to one identifier; four style
             # reviewers already cost a chapter's worth of dispositions that way.
             row["id"] = f"A-{slug}-{row.get('id', '000')}"
             row["pass"] = slug
-        findings.extend(rows)
+        item["findings"].extend(rows)
+
+    def next_pass() -> dict[str, object] | None:
+        """The walk's next pass while none of it is out, else the next window's."""
+        if queues["schedule"] and all(item["lane"] != "schedule" for item in in_flight.values()):
+            return queues["schedule"].pop(0)
+        return queues["window"].pop(0) if queues["window"] else None
+
+    with ThreadPoolExecutor(max_workers=AUDIT_WINDOW_WORKERS) as pool:
+        while True:
+            while not failures and len(in_flight) < AUDIT_WINDOW_WORKERS:
+                item = next_pass()
+                if item is None:
+                    break
+                try:
+                    work = prepare(item) if item["stage"] == "new" else call(item)
+                except Exception as exc:  # noqa: BLE001 - raised below, once the calls out have come back
+                    failures.append((exc, None))
+                    break
+                if work is not None:
+                    in_flight[pool.submit(work)] = item
+            if not in_flight:
+                break
+            done, _ = wait(list(in_flight), return_when=FIRST_COMPLETED)
+            for future in sorted(done, key=lambda row: in_flight[row]["key"]):
+                item = in_flight.pop(future)
+                try:
+                    settle(item, future)
+                except Exception as exc:  # noqa: BLE001 - raised below, once the calls out have come back
+                    failures.append((exc, None))
+    if failures:
+        # Every pass already asked has come back, and those that answered are
+        # remembered, so a retry replays them from the cache and asks only the rest.
+        failure, reason = failures[0]
+        if reason is not None:
+            _set_attempt_failure(root, attempt, block=True, reason=reason)
+        raise failure
+    passes.sort(key=lambda item: item["key"])
+    findings = [row for item in passes for row in item["findings"]]
+    results = [row for item in passes for row in item["results"]]
+    unverifiable = [row for item in passes for row in item["unverifiable"]]
+    # The last envelope in that order, which is what the loop returned when it
+    # asked one pass at a time.
+    envelope = passes[-1]["envelope"] if passes else {}
     return claim, findings, results, envelope, unverifiable
 
 

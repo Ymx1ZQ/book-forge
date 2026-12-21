@@ -118,6 +118,10 @@ Use this route only for `design`.
   round that rewrote nothing ends the run with the reasons, and so does a
   finding still unrepaired after the last round. Running the same command
   again resumes: corrections already recorded are not recorded twice.
+- A book audit asks its window passes, two chapters each read against the
+  chapters around them, three at a time. Its schedule passes, which walk the
+  book four chapters at a time carrying the promises still open, are asked one
+  at a time in book order, each in one of those three places.
 - Every book audit pass reads the book brief's premise, plot and reader
   knowledge, and the author's corrections. What they state outranks the canon
   rows, the timeline, the book's withheld facts and the promises its chapters

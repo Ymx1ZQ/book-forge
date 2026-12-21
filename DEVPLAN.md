@@ -7452,11 +7452,21 @@ Result:
 - **Suite 1813: OK.**
 
 
-### M163 — A book audit asks its window passes three at a time 🔄
+### M163 — A book audit asks its window passes three at a time ✅
 
 Measured on a pilot project's premise repair: two audit rounds, 74 passes, 8h37m, every pass asked after the one before it ended (shortest gap between two answers 173s). The 50 window passes took 5.85h at 7.2 min each and the 24 schedule passes 2.77h. A window pass reads a neighbourhood of the design and nothing another pass answers. A schedule pass carries the open promises of the passes before it, so the schedule walk stays in order.
 
-- [~] The window passes of `_run_book_audit_chunked` run on a pool of `AUDIT_WINDOW_WORKERS = 3`, and the schedule passes run in book order as before. Every pass's envelope is byte-identical to the sequential run's, so request hashes and the call cache are unchanged. Findings, results, unread rows and telemetry are merged in chunk order, whatever order the answers arrive in.
-- [~] A window that is split or asked alone (empty answer, unparseable answer, a window of one) goes back into the same pool. A pause, a provider limit or a context overflow in one window lets the windows already asked finish and be remembered, starts no new one, and is raised as before.
-- [~] Tests: windows overlap and schedules never do; findings and envelopes equal the sequential run's; a split window is re-asked in the pool; a limit in one window keeps the others' answers in the call cache.
-- [~] `references/design.md` says the windows are asked three at a time.
+- [x] The window passes of `_run_book_audit_chunked` run on a pool of `AUDIT_WINDOW_WORKERS = 3`, and the schedule passes run in book order as before. Every pass's envelope is byte-identical to the sequential run's, so request hashes and the call cache are unchanged. Findings, results, unread rows and telemetry are merged in chunk order, whatever order the answers arrive in.
+- [x] A window that is split or asked alone (empty answer, unparseable answer, a window of one) goes back into the same pool. A pause, a provider limit or a context overflow in one window lets the windows already asked finish and be remembered, starts no new one, and is raised as before.
+- [x] Tests: windows overlap and schedules never do; findings and envelopes equal the sequential run's; a split window is re-asked in the pool; a limit in one window keeps the others' answers in the call cache.
+- [x] `references/design.md` says the windows are asked three at a time.
+- [x] A pause, a provider limit or a context overflow on a window's last-resort ask (the chapter asked alone) stops the audit as it does on a first ask. It used to set the window aside unread, so a verdict could finish without it on the calls still out.
+
+Result:
+- **Pool.** `AUDIT_WINDOW_WORKERS = 3` slots. The schedule walk takes one slot at a time, in book order, and the windows fill the rest, so an audit never runs more than three opencode processes.
+- **Main thread.** Only the provider calls run in worker threads. Envelopes, the call cache, the plan and the parse stay on the main thread.
+- **Window directories.** Each window gives the runner a directory of its own (`<attempt>/windows/<slug>/`), because the runner writes its wire files, events and session export where it is told. `envelope-*.json` and `raw-*.txt` stay in the attempt.
+- **Order.** Passes are merged in the order the sequential loop asked them, halves in their parent's place. A window's evidence is bound against no carried promise, as before, when every window came before the walk.
+- **Estimate.** On the measured repair, the audit should fall from about 8.6h to about 2.9h. This is an estimate, not a measurement.
+- **Suite 1820: OK.**
+
