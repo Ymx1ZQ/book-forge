@@ -7451,3 +7451,12 @@ Result:
 - **Existing projects.** A role call whose agent file carries an older body runs `runtime sync` first. `verify_runtime` reads `debug config` from a file, because the longer bodies pushed its output past opencode's 64 KB pipe cut.
 - **Suite 1813: OK.**
 
+
+### M163 — A book audit asks its window passes three at a time 🔄
+
+Measured on a pilot project's premise repair: two audit rounds, 74 passes, 8h37m, every pass asked after the one before it ended (shortest gap between two answers 173s). The 50 window passes took 5.85h at 7.2 min each and the 24 schedule passes 2.77h. A window pass reads a neighbourhood of the design and nothing another pass answers. A schedule pass carries the open promises of the passes before it, so the schedule walk stays in order.
+
+- [~] The window passes of `_audit_book_passes` run on a pool of `AUDIT_WINDOW_WORKERS = 3`, and the schedule passes run in book order as before. Every pass's envelope is byte-identical to the sequential run's, so request hashes and the call cache are unchanged. Findings, results, unread rows and telemetry are merged in chunk order, whatever order the answers arrive in.
+- [~] A window that is split or asked alone (empty answer, unparseable answer, a window of one) goes back into the same pool. A pause, a provider limit or a context overflow in one window lets the windows already asked finish and be remembered, starts no new one, and is raised as before.
+- [~] Tests: windows overlap and schedules never do; findings and envelopes equal the sequential run's; a split window is re-asked in the pool; a limit in one window keeps the others' answers in the call cache.
+- [~] `references/design.md` says the windows are asked three at a time.
