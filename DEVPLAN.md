@@ -7603,10 +7603,16 @@ Result:
 - **Seen on the way.** Reasoning and answer share the writer's cap of 64,000 + 6,000 tokens. One ordinary draft of the same project used 69,098 of it.
 - **Suite 1867: OK.**
 
-### M169 — A translation carried by hand reads current in `status` as it does in `translate` 🔄
+### M169 — A translation carried by hand reads current in `status` as it does in `translate` ✅
 
 A pilot project's continuity repair edited one sentence in two closed, translated source chapters and adopted each source. The operator wrote both edits into the Italian and adopted the two translations. `translate`, `run` and publication called them current from then on, because `_stale_translations` counts a source edit adopted and then written into the translation as carried by hand (M152). `status` and `currentness.json` kept both stale, with `moved: [SOURCE-…]`, and six later chapters stale through the chain. They cleared only when the sources were adopted again with `--keep-translations`. The registry never applied the rule: `adopt_artifact` re-pins every dependency of a translation except its source. `references/translate.md` promises the outcome the operator expected, and `references/lifecycle.md` describes the code.
 
-- [~] Adopting a translation whose text changed moves its source pin when that source was adopted at its present text. Unchanged text, or a source the engine changed without an adopt, leaves the pin where it was. The moved pin is listed in `repinned`.
-- [~] Tests: carried by hand after an engine-adopted source edit, current in both views; a sweep of two chapters in book order leaves the chain current; a translation adopted unchanged keeps its source pin moved.
-- [~] `references/lifecycle.md` says when the source pin moves.
+- [x] Adopting a translation whose text changed moves its source pin when that source was adopted at its present text. Unchanged text, or a source the engine changed without an adopt, leaves the pin where it was. The moved pin is listed in `repinned`.
+- [x] Tests: carried by hand after an engine-adopted source edit, current in both views; a sweep of two chapters in book order leaves the chain current; a translation adopted unchanged keeps its source pin moved.
+- [x] `references/lifecycle.md` says when the source pin moves.
+
+Result:
+- **The fix.** `adopt_artifact` moves a translation's source pin when the adoption changed the translation's text and `adopted.jsonl` holds an adoption of that source at its present hash. That is the rule `_stale_translations` applies, so `status`, `currentness.json`, `translate` and publication agree. The moved pin is listed in `repinned`.
+- **What stays stale.** A translation adopted unchanged keeps its source pin moved. So does a source the engine changed without an adopt, such as a `revise` edit.
+- **Before the fix.** The pilot project needed a second source adopt with `--keep-translations` to clear the rows. It needs nothing now.
+- **Suite 1867: OK.**

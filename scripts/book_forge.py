@@ -4528,6 +4528,19 @@ def confirm_carried(project: Path | str, book_id: str, locale: str, *, chapter_i
 ADOPTABLE_KINDS = ("source-chapter", "translation-chapter")
 
 
+def _adopted_at(root: Path, artifact_id: str, file_hash: str) -> bool:
+    """Whether `adopted.jsonl` holds an adoption of this artifact at this hash."""
+    journal = root / ".book-forge" / "adopted.jsonl"
+    for line in journal.read_text(encoding="utf-8").splitlines() if journal.is_file() else []:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("artifact") == artifact_id and row.get("new_hash") == file_hash:
+            return True
+    return False
+
+
 def adopt_artifact(
     project: Path | str, artifact_id: str, reason: str = "", keep_dependents: bool = False, *, accept_canon: bool = False
 ) -> dict[str, object]:
@@ -4546,7 +4559,9 @@ def adopt_artifact(
     and metadata, and to the present text of the previous chapter's translation:
     the person adopting it accepts it as it reads under them and after that chapter
     (M166). A sweep that adopts each changed translation in book order leaves none
-    stale. Its source pin is left alone; a source change is carried by its own rules.
+    stale. Its source pin moves only when the adoption changed its text and the
+    source was adopted at its present text: a source change carried by hand (M152),
+    as `_stale_translations` counts it, so the registry agrees with `state.yaml`.
 
     With `accept_canon` a source chapter is pinned in the same way to the canon it
     imports as that canon stands now (M165). A closed chapter is never rewritten by
@@ -4585,11 +4600,15 @@ def adopt_artifact(
         index = rebuild_indexes(root)
         pins = artifact.setdefault("dependency_hashes", {})
         for dependency in artifact.get("dependencies", []):
-            if is_source or not str(dependency).startswith("SOURCE-"):
-                present = _dependency_hash(root, dependency, registry, index)
-                if pins.get(dependency) != present:
-                    pins[dependency] = present
-                    repinned.append(str(dependency))
+            own_source = not is_source and str(dependency).startswith("SOURCE-")
+            if own_source and new_hash == old_hash:
+                continue
+            present = _dependency_hash(root, dependency, registry, index)
+            if own_source and not _adopted_at(root, str(dependency), present):
+                continue
+            if pins.get(dependency) != present:
+                pins[dependency] = present
+                repinned.append(str(dependency))
     if new_hash != old_hash or moved or repinned:
         _write_json(root / ".book-forge" / "artifact-deps.json", registry)
         row = {"at": time.time(), "artifact": artifact_id, "path": str(artifact["path"]), "old_hash": old_hash, "new_hash": new_hash, "reason": reason}
