@@ -13480,6 +13480,8 @@ def _run_next_step(
             draft_path = root / "books" / str(book["id"]) / "work" / str(contract["id"]) / "draft.md"
             final_path = root / "books" / str(book["id"]) / "manuscript" / "chapters" / f"{contract['id']}.md"
             if final_path.exists():
+                if _reads_due(root, str(book["id"]), str(contract["id"])).get("source"):
+                    return _read_due_source(root, str(book["id"]), str(contract["id"]), provider or run_opencode_role)
                 if _closed_style_pending(root, str(book["id"]), str(contract["id"])):
                     return recheck_style_closed_chapter(root, str(book["id"]), str(contract["id"]), contract, provider or run_opencode_role)
                 continue
@@ -13494,6 +13496,21 @@ def _run_next_step(
             if not draft_path.exists():
                 return draft_chapter(root, str(book["id"]), str(contract["id"]), provider=provider)
     raise BookForgeError("No ordinary chapter draft is ready; design a book or use the pivotal workflow")
+
+
+def _read_due_source(root: Path, book_id: str, chapter_id: str, runner) -> dict[str, object]:
+    """The line check a restore or a failed re-read left due on a closed chapter (M164).
+
+    The sequence check's re-reads, on the paragraphs recorded and one neighbour on
+    each side, or on the whole chapter when its text changed since; the edits are
+    adopted as `revise --sequence` adopts them.
+    """
+    path = root / "books" / book_id / "manuscript" / "chapters" / f"{chapter_id}.md"
+    row = _reads_due(root, book_id, chapter_id).get("source") or {}
+    paragraphs = _due_paragraphs(row, path.read_text(encoding="utf-8"))  # type: ignore[arg-type]
+    print(f"[sequence-checker] {chapter_id}: reading the paragraphs left due ({row.get('why')})", file=sys.stderr)
+    report = _sequence_check_closed(root, book_id, chapter_id, runner, paragraphs=paragraphs)
+    return {"state": "read", "read": "source", **report}
 
 
 def _closed_style_pending(root: Path, book_id: str, chapter_id: str) -> bool:
@@ -14252,6 +14269,136 @@ def _paragraph_slices(text: str, size: int = LOCALE_SLICE_PARAGRAPHS) -> list[tu
         (start + 1, min(start + size, len(paragraphs)), "\n\n".join(paragraphs[start:start + size]))
         for start in range(0, len(paragraphs), size)
     ]
+
+
+# --- re-reading what changed after the checks (M164) -------------------------
+#
+# A text changed after the read that checked it used to be promoted unread: the
+# sequence check's own last-round edits, a passage revision, a passage carried
+# into a translation, the repair a translation critic asked for, and a restored
+# chapter. Each is now read again on the paragraphs it changed, with one neighbour
+# on each side, and no re-read loops more than this many rounds.
+REREAD_ROUNDS = 2
+
+
+def _changed_paragraphs(before: str, after: str) -> list[int]:
+    """The paragraphs of `after`, numbered from 1, that differ from `before`.
+
+    By position when the two have as many paragraphs. When an edit added or merged
+    paragraphs, the run between the longest common head and the longest common
+    tail, so a change is never missed for having moved the paragraphs after it.
+    """
+    old, new = _split_paragraphs(before), _split_paragraphs(after)
+    if len(old) == len(new):
+        return [number for number, (was, now) in enumerate(zip(old, new), start=1) if was.strip() != now.strip()]
+    head = 0
+    while head < min(len(old), len(new)) and old[head].strip() == new[head].strip():
+        head += 1
+    tail = 0
+    while tail < min(len(old), len(new)) - head and old[-1 - tail].strip() == new[-1 - tail].strip():
+        tail += 1
+    return list(range(head + 1, len(new) - tail + 1)) or [min(head + 1, len(new))]
+
+
+def _reread_runs(changed: list[int], count: int, size: int | None = None) -> list[tuple[int, int]]:
+    """Each changed paragraph with one neighbour on each side, as runs (first, last).
+
+    Runs that touch are joined; `size` caps a run's length, for a reader whose
+    attention is measured in paragraphs.
+    """
+    wanted = sorted({m for n in changed for m in (n - 1, n, n + 1) if 1 <= m <= count})
+    runs: list[tuple[int, int]] = []
+    for number in wanted:
+        if runs and number == runs[-1][1] + 1 and (size is None or number - runs[-1][0] < size):
+            runs[-1] = (runs[-1][0], number)
+        else:
+            runs.append((number, number))
+    return runs
+
+
+# On a re-read of the sequence check, the paragraph that stands for the ones left out.
+REREAD_GAP = "[…]"
+
+
+def _reread_passage(text: str, runs: list[tuple[int, int]]) -> tuple[str, str | None]:
+    """The paragraphs of `runs` as one text for a re-read, and the sentence that says where they are.
+
+    Runs apart from each other are joined by a paragraph holding only REREAD_GAP.
+    Runs that cover the whole text give the text itself, and no sentence.
+    """
+    parts = _split_paragraphs(text)
+    if runs == [(1, len(parts))]:
+        return text, None
+    named = " and ".join(f"{first} to {last}" if first != last else str(first) for first, last in runs)
+    where = (
+        f"Paragraphs {named} of {len(parts)}: the paragraphs a change touched, with one on each side. "
+        f"A paragraph holding only {REREAD_GAP} stands for paragraphs left out. Report only what is in "
+        "these paragraphs, checking each passage under `edited` first."
+    )
+    return f"\n\n{REREAD_GAP}\n\n".join("\n\n".join(parts[first - 1:last]) for first, last in runs), where
+
+
+# A read that could not run when its text changed is left due, and the next `run`
+# (the source) or `translate next` (each locale) performs it before it moves past
+# the chapter. Kept per book and chapter in `.book-forge/reads-due.json`, under
+# `source` or a locale, with the paragraphs to read and the hash of the text they
+# number; a text that changed since is read whole.
+
+
+def _reads_due_path(root: Path) -> Path:
+    return root / ".book-forge" / "reads-due.json"
+
+
+def _reads_due(root: Path, book_id: str, chapter_id: str | None = None) -> dict[str, object]:
+    """The reads due in a book, by chapter and then by `source` or locale; with `chapter_id`, that chapter's."""
+    path = _reads_due_path(root)
+    value = _read_json(path) if path.is_file() else {}
+    book = (value.get("books") or {}).get(book_id) or {}
+    return book if chapter_id is None else (book.get(chapter_id) or {})
+
+
+def _mark_read_due(
+    root: Path, book_id: str, chapter_id: str, language: str, text: str, paragraphs: list[int], why: str,
+) -> None:
+    """Leave a read of `paragraphs` of `text` due, for `source` or a locale."""
+    path = _reads_due_path(root)
+    value = _read_json(path) if path.is_file() else {"schema": 1, "books": {}}
+    rows = value.setdefault("books", {}).setdefault(book_id, {}).setdefault(chapter_id, {})
+    digest = _sha256_bytes(text.encode("utf-8"))
+    previous = rows.get(language) if isinstance(rows.get(language), dict) else {}
+    wanted = set(paragraphs)
+    if previous.get("sha256") == digest:
+        wanted |= {int(number) for number in previous.get("paragraphs") or []}
+    rows[language] = {"sha256": digest, "paragraphs": sorted(wanted), "why": why}
+    _write_json(path, value)
+
+
+def _clear_read_due(root: Path, book_id: str, chapter_id: str, language: str) -> None:
+    path = _reads_due_path(root)
+    if not path.is_file():
+        return
+    value = _read_json(path)
+    books = value.get("books") or {}
+    rows = (books.get(book_id) or {}).get(chapter_id) or {}
+    if language not in rows:
+        return
+    rows.pop(language)
+    if not rows:
+        books[book_id].pop(chapter_id)
+    if not books.get(book_id):
+        books.pop(book_id, None)
+    if books:
+        _write_json(path, value)
+    else:
+        path.unlink()
+        _note_written(path)
+
+
+def _due_paragraphs(row: dict[str, object], text: str) -> list[int]:
+    """The paragraphs a due read covers: the recorded ones, or every one when the text changed since."""
+    if row.get("sha256") == _sha256_bytes(text.encode("utf-8")) and row.get("paragraphs"):
+        return [int(number) for number in row["paragraphs"]]  # type: ignore[union-attr]
+    return list(range(1, len(_split_paragraphs(text)) + 1))
 
 
 def _locale_reader_capsule(  # noqa: PLR0913 - a slice needs to know which one it is
@@ -15369,6 +15516,7 @@ def _prose_gate_problem(contract: dict[str, object], prose: str) -> str | None:
 
 def _sequence_round(
     root: Path, book_id: str, chapter_id: str, number: int, capsule: dict[str, object], runner, *, check: str,
+    reread: int = 0,
 ) -> list[tuple[str, str, str, dict[str, object], list[dict[str, object]], list[dict[str, object]]]]:
     """One round: every read of the same prose, two at a time, each through the plan.
 
@@ -15376,15 +15524,19 @@ def _sequence_round(
     and no outputs (the record is the reviser's output), so the call is billed to
     the chapter like the reviews, under `check` for its budget; a failure fails its
     attempt without blocking. An answer that is not contract JSON is asked again
-    once on a fresh claim. Returns, in read order, (label, prompt, task id, result,
-    findings, set aside).
+    once on a fresh claim. A re-read of changed paragraphs (`reread`, from 1) is one
+    read through the single prompt, on a task of its own. Returns, in read order,
+    (label, prompt, task id, result, findings, set aside).
     """
     role = "sequence-checker"
-    reads = _sequence_reads(number)
+    reads = SEQUENCE_LATER_READS if reread else _sequence_reads(number)
     labels = [label for label, _, _ in reads]
     prompts = {label: prompt for label, prompt, _ in reads}
     bounds = {label: bound for label, _, bound in reads}
-    task_ids = {label: _sequence_task_id(book_id, chapter_id, number, label) for label in labels}
+    task_ids = {
+        label: f"SEQ-{book_id}-{chapter_id}-reread-{reread}" if reread else _sequence_task_id(book_id, chapter_id, number, label)
+        for label in labels
+    }
     ladder = _role_ladder(root, role)
     fallback = _role_fallback(root, role)
     envelopes: dict[str, dict[str, object]] = {}
@@ -15513,6 +15665,8 @@ def _sequence_check(
     settled: list[dict[str, object]] | None = None,
     check: str | None = None,
     on_round=None,
+    paragraphs: list[int] | None = None,
+    edited: list[dict[str, object]] | None = None,
 ) -> tuple[str, dict[str, object]]:
     """Read `prose` for what cannot happen as written, apply the edits, and read again.
 
@@ -15534,7 +15688,17 @@ def _sequence_check(
     handed `edited`, the edits the round before applied with the text each replaced,
     and checks them first: an edit can invent a fact, leave its defect in place or
     remove what a later sentence needs, and a finding on it takes the same path as
-    any other. A superseded finding goes with its consumer's entry, under `also`. What is left unresolved after the last round is `open`. `on_round(round_record, text)` is called after each
+    any other. A superseded finding goes with its consumer's entry, under `also`.
+
+    The edits of the last full round used to be promoted unread (M164). When it
+    applied any, the paragraphs they changed and one neighbour on each side are read
+    again through the single prompt, for at most REREAD_ROUNDS rounds; the last of
+    them applies no edit, since no read would check it, and leaves its findings
+    unresolved. With `paragraphs` the check is only those re-reads, of the paragraphs
+    named, handed `edited`: what a change made after the chapter's checks replaced.
+    Re-reads are budgeted apart from the full rounds, under `<check>:reread`.
+
+    What is left unresolved after the last round is `open`. `on_round(round_record, text)` is called after each
     round. Returns the edited prose and the record written to
     `reviews/<ch>/sequence.json`.
     """
@@ -15558,22 +15722,34 @@ def _sequence_check(
     rounds: list[dict[str, object]] = []
     unresolved: list[dict[str, object]] = []
     # The edits the round before applied, which the next round checks first.
-    edited: list[dict[str, object]] = []
+    edited = list(edited or [])
     # The findings that go to the passage reviser, with the paragraph each was read in.
     noted: list[dict[str, object]] = []
-    for number in range(1, SEQUENCE_ROUNDS + 1):
-        several = len(_sequence_reads(number)) > 1
+    # The full rounds, then the re-reads of what the last of them changed (M164).
+    full = 0 if paragraphs is not None else SEQUENCE_ROUNDS
+    window = sorted(set(paragraphs or []))
+    for number in range(1, full + REREAD_ROUNDS + 1):
+        reread = number - full if number > full else 0
+        if reread and not window:
+            break
+        # The text the round's readers are given: the chapter, or on a re-read the
+        # paragraphs changed with their neighbours (`_reread_passage`).
+        runs = _reread_runs(window, len(_split_paragraphs(working))) if reread else []
+        read, where = _reread_passage(working, runs) if reread else (working, None)
+        several = not reread and len(_sequence_reads(number)) > 1
         capsule: dict[str, object] = {
             "chapter": chapter_id,
             "contract": told,
-            "prose": working,
-            "repetition_candidates": _repetition_candidates(working),
+            "prose": read,
+            **({} if reread else {"repetition_candidates": _repetition_candidates(working)}),
             "edited": edited,
         }
-        spelling = _spelling_candidates(working) if american else []
+        if where:
+            capsule["passage"] = where
+        spelling = _spelling_candidates(read) if american else []
         if spelling:
             capsule["spelling_candidates"] = spelling
-        dashes, allowance = _dash_candidates(working)
+        dashes, allowance = _dash_candidates(working) if not reread else ([], 0)
         if dashes:
             capsule["dash_candidates"] = dashes
             capsule["dash_allowance"] = allowance
@@ -15581,7 +15757,10 @@ def _sequence_check(
             capsule["settled"] = settled_rows
         if number > 1:
             capsule["unresolved"] = unresolved
-        reads = _sequence_round(root, book_id, chapter_id, number, capsule, runner, check=check)
+        reads = _sequence_round(
+            root, book_id, chapter_id, number, capsule, runner,
+            check=f"{check}:reread" if reread else check, reread=reread,
+        )
         findings: list[dict[str, object]] = []
         set_aside: list[dict[str, object]] = []
         calls: list[dict[str, object]] = []
@@ -15594,7 +15773,11 @@ def _sequence_check(
                 findings.append(row)
             set_aside.extend({**row, "read": label} if several else row for row in read_set_aside)
             calls.append({"read": label, "prompt": prompt, "task": task_id, "model": result.get("model"), "variant": result.get("variant"), "cost": result.get("cost")})
-        start = working
+        # `start` is the text the round read and `whole` the chapter it was read in:
+        # the same text but on a re-read.
+        start, whole = read, working
+        # No read follows the last re-read, so its edits are not applied.
+        unchecked = reread == REREAD_ROUNDS
         applied: list[str] = []
         changed: list[dict[str, object]] = []
         superseded: list[dict[str, str]] = []
@@ -15607,7 +15790,7 @@ def _sequence_check(
         written: list[tuple[str, int, int]] = []
         for finding in findings:
             if finding["kind"] in SEQUENCE_NOTE_KINDS:
-                paragraph = _note_paragraph(start, str(finding["evidence"]))
+                paragraph = _note_paragraph(whole, str(finding["evidence"]))
                 if paragraph is None:
                     set_aside.append({"id": finding["id"], "why": "its quote is not in one paragraph of the chapter as read", "finding": finding})
                 else:
@@ -15627,6 +15810,9 @@ def _sequence_check(
                         {"id": str(finding["id"]), "finding": str(finding["issue"]), "edit": {"find": find, "replace": replace}}
                     )
                     continue
+            if unchecked:
+                still.append({**finding, "why": "no read is left to check an edit made here"})
+                continue
             why = _sequence_edit_refusal(working, edit, start=start)  # type: ignore[arg-type]
             if why is not None:
                 still.append({**finding, "why": why})
@@ -15659,6 +15845,7 @@ def _sequence_check(
         costs = [float(call["cost"]) for call in calls if isinstance(call.get("cost"), (int, float))]
         rounds.append({
             "round": number,
+            **({"reread": reread, "paragraphs": [list(run) for run in runs]} if reread else {}),
             "findings": findings,
             "applied": applied,
             "edited": changed,
@@ -15674,8 +15861,10 @@ def _sequence_check(
         })
         unresolved = still
         edited = changed
+        # The next re-read reads what this round changed, and only that.
+        window = _changed_paragraphs(whole, working) if applied else []
         print(
-            f"[sequence-checker] {chapter_id} round {number}: {len(findings)} finding(s), "
+            f"[sequence-checker] {chapter_id} {f're-read {reread}' if reread else f'round {number}'}: {len(findings)} finding(s), "
             f"{len(applied)} applied, {len(still)} unresolved"
             + (f", {len(superseded)} superseded" if superseded else "")
             + (f", {len(noted_ids)} for the reviser" if noted_ids else "")
@@ -17910,6 +18099,221 @@ def _rewrites_that_did_not_land(named: list[dict[str, object]], text: str) -> li
     return standing
 
 
+def _reader_failing(findings: list[dict[str, object]]) -> list[dict[str, object]]:
+    """The reader's findings the locale reviser is asked to write again.
+
+    A sentence that does not read as the language. A name the text never explains
+    is not one: no writer without the source can supply what the translation never
+    said, so it goes to the repair that has the source (`_bilingual_repair_findings`).
+    """
+    return [
+        row for row in findings
+        if str(row.get("severity")) in {"blocking", "warning"} and str(row.get("kind")) != "unidentified"
+    ]
+
+
+def _reader_open(findings: list[dict[str, object]]) -> list[dict[str, str]]:
+    """The reader's warnings still open after the repair rounds, as the review and the export list them."""
+    return [
+        {
+            "id": str(row.get("id") or ""),
+            "severity": str(row.get("severity") or ""),
+            "sentence": str(row.get("translated") or ""),
+            "issue": str(row.get("issue") or ""),
+        }
+        for row in _reader_failing(findings)
+    ]
+
+
+def _locale_reread(  # noqa: PLR0913 - one read over the paragraphs a change touched
+    root: Path, book_id: str, locale: str, chapter_id: str, text: str, changed: list[int],
+    style: str, glossary: str, runner, unread: list[str],
+) -> tuple[list[dict[str, object]], set[int]]:
+    """The paragraphs `changed` names, each with one neighbour on each side, read again by the locale reader.
+
+    Returns the reader's findings and the paragraphs it read. Runs that cover the
+    whole chapter are the ordinary read, which also asks about names. A reader shown
+    part of a chapter is not asked about names, because the chapter may explain a
+    name in a paragraph it was not given.
+    """
+    parts = _split_paragraphs(text)
+    runs = _reread_runs(changed, len(parts), LOCALE_SLICE_PARAGRAPHS)
+    window = {number for first, last in runs for number in range(first, last + 1)}
+    if window == set(range(1, len(parts) + 1)):
+        found = _ask_locale_reader(root, book_id, locale, chapter_id, text, style, runner, unread)
+        return _mark_author_questions(found, glossary), window
+    found = []
+    for first, last in runs:
+        found.extend(_read_one_slice(
+            root, book_id, locale, chapter_id, text, style, runner, unread,
+            passage="\n\n".join(parts[first - 1:last]), first=first, last=last, of=len(parts), whole="",
+        ))
+    return found, window
+
+
+def _merge_reread(
+    previous: list[dict[str, object]], fresh: list[dict[str, object]], window: set[int], before: str, after: str,
+) -> list[dict[str, object]]:
+    """The reader's findings once the paragraphs `window` of `after` were read again.
+
+    The fresh findings answer for the paragraphs read. An earlier finding stays when
+    its sentence lies, in the text it was raised on, in a paragraph that was not read
+    again and still stands in `after`; one whose sentence cannot be placed stays too,
+    because nothing says it was answered. Names stay as they were unless the whole
+    chapter was read. The rows are numbered again across the chapter, as one read
+    numbers them.
+    """
+    if window == set(range(1, len(_split_paragraphs(after)) + 1)):
+        merged = list(fresh)
+    else:
+        old_parts = [_quoted(part) for part in _split_paragraphs(before)]
+        flat = _quoted(after)
+        merged = []
+        for row in previous:
+            quote = _quoted(row.get("translated"))
+            if str(row.get("kind")) != "unidentified" and quote:
+                was = [number for number, part in enumerate(old_parts, start=1) if quote in part]
+                if was and (any(number in window for number in was) or quote not in flat):
+                    continue
+            merged.append(row)
+        merged.extend(fresh)
+    for number, row in enumerate(merged, start=1):
+        row["id"] = f"R-{number:02d}"
+    return merged
+
+
+def _reader_repair_rounds(  # noqa: PLR0913 - a loop over the chapter, its rules and the read
+    root: Path, book_id: str, locale: str, chapter_id: str, contract: dict[str, object], source: str,
+    value: dict[str, object], findings: list[dict[str, object]], owed: list[dict[str, object]],
+    *, style: str, glossary: str, runner, unread: list[str],
+) -> tuple[dict[str, object], list[dict[str, object]], list[str]]:
+    """The reader's open warnings to the locale reviser, and the paragraphs it changed read again (M164).
+
+    At most REREAD_ROUNDS rounds. Each sends `owed` with what the reader said, as
+    evidence the pass failed; the first round owes every warning of the last read,
+    and each later one only what the re-read of the changed paragraphs found. A
+    rewrite that changed nothing ends the loop, and so does a re-read that failed,
+    which leaves open the sentences that still stand. What is open after the last
+    round is recorded in the review and listed by the export. Returns the value, the
+    reader's findings and the named sentences a rewrite left word for word.
+    """
+    not_landed: list[str] = []
+    for _round in range(REREAD_ROUNDS):
+        if not owed:
+            break
+        print(
+            f"[locale-reader] {chapter_id}: {len(owed)} passage-level defect(s) survived the rewrite; "
+            "writing those passages again",
+            file=sys.stderr,
+        )
+        again = _rewrite_in_locale(root, book_id, locale, chapter_id, contract, source, value, runner=runner, evidence=owed)
+        if again is None:
+            break
+        before, after = str(value["translated_markdown"]), str(again["translated_markdown"])
+        value = again
+        # Only when the rewrite came back and was kept, which is the same condition
+        # the repair's not-landed is counted under: a pass that refused is already
+        # reported as a refusal, and counting it twice would say the writer claimed
+        # something it never claimed.
+        standing = _rewrites_that_did_not_land(owed, after)
+        if standing:
+            print(
+                f"[locale-reviser] {chapter_id}: {len(standing)} of {len(owed)} sentence(s) the "
+                f"reader named came back unchanged — {standing[0][:100]}",
+                file=sys.stderr,
+            )
+        not_landed.extend(sentence for sentence in standing if sentence not in not_landed)
+        changed = _changed_paragraphs(before, after)
+        if not changed:
+            break
+        unread.clear()
+        fresh, window = _locale_reread(root, book_id, locale, chapter_id, after, changed, style, glossary, runner, unread)
+        if unread:
+            flat = _quoted(after)
+            findings = [
+                row for row in findings
+                if str(row.get("kind")) == "unidentified" or _quoted(row.get("translated")) in flat
+            ]
+            break
+        findings = _merge_reread(findings, fresh, window, before, after)
+        owed = _reader_failing(fresh)
+    return value, findings, not_landed
+
+
+def _reread_after_change(  # noqa: PLR0913 - a read over what a later step changed
+    root: Path, book_id: str, locale: str, chapter_id: str, contract: dict[str, object], source: str,
+    before: str, value: dict[str, object], reader: list[dict[str, object]], *, runner,
+) -> tuple[dict[str, object], list[dict[str, object]]]:
+    """The paragraphs a step after the last locale read changed, read again by the locale reader (M164).
+
+    The repair the critic asks for and a passage carried from a revised source both
+    land after the locale read, and used to be promoted unread. The changed
+    paragraphs and one neighbour on each side are read, and the warnings found there
+    take the repair rounds a read's own warnings take (`_reader_repair_rounds`).
+    `reader` is what was open before the change. Returns the value and the reader's
+    findings after it; a re-read that failed keeps the earlier findings that still stand.
+    """
+    locale_root = root / "books" / book_id / "translations" / locale
+    style = (locale_root / "style.md").read_text(encoding="utf-8") if (locale_root / "style.md").is_file() else ""
+    glossary = (locale_root / "glossary.md").read_text(encoding="utf-8") if (locale_root / "glossary.md").is_file() else ""
+    after = str(value["translated_markdown"])
+    changed = _changed_paragraphs(before, after)
+    if not changed:
+        return value, reader
+    unread: list[str] = []
+    fresh, window = _locale_reread(root, book_id, locale, chapter_id, after, changed, style, glossary, runner, unread)
+    if unread:
+        flat = _quoted(after)
+        return value, [row for row in reader if _quoted(row.get("translated")) in flat]
+    findings = _merge_reread(reader, fresh, window, before, after)
+    value, findings, _standing = _reader_repair_rounds(
+        root, book_id, locale, chapter_id, contract, source, value, findings, _reader_failing(fresh),
+        style=style, glossary=glossary, runner=runner, unread=unread,
+    )
+    return value, findings
+
+
+def _review_path(book_id: str, locale: str, chapter_id: str) -> str:
+    return f"books/{book_id}/translations/{locale}/reviews/{chapter_id}.json"
+
+
+def _reader_open_before(root: Path, book_id: str, locale: str, chapter_id: str) -> list[dict[str, object]]:
+    """The reader's warnings the chapter's review records as open, as reader findings."""
+    path = root / _review_path(book_id, locale, chapter_id)
+    review = _read_json(path) if path.is_file() else {}
+    return [
+        {
+            "id": str(row.get("id") or ""), "severity": str(row.get("severity") or "warning"),
+            "kind": "readability", "origin": "reader", "source": "",
+            "translated": str(row.get("sentence") or ""), "issue": str(row.get("issue") or ""), "fix": "",
+        }
+        for row in review.get("reader_open") or [] if isinstance(row, dict)
+    ]
+
+
+def _record_reader_open(
+    root: Path, book_id: str, locale: str, chapter_id: str, findings: list[dict[str, object]], *, order: int = 0,
+) -> None:
+    """Write into the chapter's review the reader's warnings a later read left open (M164).
+
+    The review is the critic's promoted output, so the change is promoted under a
+    task of its own, as an applied revision is, and the critic's task keeps its
+    declaration. A chapter with no review has nowhere to record them.
+    """
+    relative = _review_path(book_id, locale, chapter_id)
+    path = root / relative
+    if not path.is_file():
+        return
+    review = _read_json(path)
+    rows = _reader_open(findings)
+    if review.get("reader_open") == rows:
+        return
+    review["reader_open"] = rows
+    task_id = f"LOCREADOPEN-{book_id}-{chapter_id}-{locale}"
+    _ensure_open_task(root, task_id, "locale-reader", priority=80, chapter_order=order)
+    _execute_materialized_task(root, task_id, {relative: _json_bytes(review)})
+
+
 def _read_revise_and_review(  # noqa: PLR0913 - three stages over one chapter
     root: Path,
     book_id: str,
@@ -17928,8 +18332,9 @@ def _read_revise_and_review(  # noqa: PLR0913 - three stages over one chapter
     CH-0001 it named fifteen sentences, the rewriter did five, and the book's opening
     sentence was in neither set. Now the rewrite is unconditional and the reader is the
     acceptance test — a much easier question than finding everything, and one it
-    answers well. A passage it still calls unnatural is written again, once, with what
-    it said as evidence that the pass failed rather than as a list to work.
+    answers well. A passage it still calls unnatural is written again with what it said
+    as evidence that the pass failed rather than as a list to work, and the paragraphs
+    that changed are read again, for at most two rounds (M164).
 
     Bilingual last, because the critic's competence is meaning and it reads a calque as
     legible whenever the source explains it.
@@ -17945,37 +18350,12 @@ def _read_revise_and_review(  # noqa: PLR0913 - three stages over one chapter
     language = _mark_author_questions(_ask_locale_reader(
         root, book_id, locale, chapter_id, str(carried["translated_markdown"]), style, runner, unread
     ), glossary)
-    failing = [
-        row for row in language
-        if str(row.get("severity")) in {"blocking", "warning"} and str(row.get("kind")) != "unidentified"
-    ]
-    not_landed: list[str] = []
-    if failing:
-        print(
-            f"[locale-reader] {chapter_id}: {len(failing)} passage-level defect(s) survived the rewrite; "
-            "writing those passages again",
-            file=sys.stderr,
-        )
-        again = _rewrite_in_locale(
-            root, book_id, locale, chapter_id, contract, source, carried, runner=runner, evidence=failing
-        )
-        if again is not None:
-            carried = again
-            # Only when the rewrite came back and was kept, which is the same
-            # condition the repair's not-landed is counted under: a pass that
-            # refused is already reported as a refusal, and counting it twice
-            # would say the writer claimed something it never claimed.
-            not_landed = _rewrites_that_did_not_land(failing, str(carried["translated_markdown"]))
-            if not_landed:
-                print(
-                    f"[locale-reviser] {chapter_id}: {len(not_landed)} of {len(failing)} sentence(s) the "
-                    f"reader named came back unchanged — {not_landed[0][:100]}",
-                    file=sys.stderr,
-                )
-            unread = []
-            language = _mark_author_questions(_ask_locale_reader(
-                root, book_id, locale, chapter_id, str(carried["translated_markdown"]), style, runner, unread
-            ), glossary)
+    # The warnings that survived the rewrite are written again with what the reader
+    # said, and the paragraphs that changed read again, for at most two rounds (M164).
+    carried, language, not_landed = _reader_repair_rounds(
+        root, book_id, locale, chapter_id, contract, source, carried, language, _reader_failing(language),
+        style=style, glossary=glossary, runner=runner, unread=unread,
+    )
     asked = [row for row in language if row.get("author_question")]
     if asked:
         print(
@@ -17989,6 +18369,10 @@ def _read_revise_and_review(  # noqa: PLR0913 - three stages over one chapter
         runner=runner, language_findings=language, reader_unread=unread[0] if unread else "",
         rewrites_not_landed=not_landed,
     )
+    # What a later read starts from: the critic's findings carry the reader's only
+    # when the critic answered.
+    review["reader"] = language
+    review["reader_unread"] = unread[0] if unread else ""
     return carried, review
 
 
@@ -18736,6 +19120,9 @@ def _review_translation(  # noqa: PLR0913 - the bilingual pass takes what the mo
                     # word for word. Recorded rather than counted as revised, the
                     # way a repair that claimed a finding and did not apply it is.
                     "rewrites_not_landed": list(rewrites_not_landed or []),
+                    # The reader's warnings the repair rounds left open (M164). They do
+                    # not block the export, which lists them by chapter.
+                    "reader_open": _reader_open(list(language_findings or [])),
                     # Not a finding and not repairable: two rows of the glossary
                     # disagree and a person has to decide which one is the book's.
                     "glossary_contradictions": contradictions,
@@ -19094,10 +19481,13 @@ def _translate_one(
             previous_output = value
             _release_claim(root, claim["attempt"], note="pivotal-review-requested", result=result, envelope=envelope)
             continue
+        reviewed = False
+        reader_after_repair: list[dict[str, object]] | None = None
         if _translation_review_enabled(_read_json(root / "book-forge.yaml")):
             value, review = _read_revise_and_review(
                 root, book_id, locale, chapter_id, contract, source, value, runner=runner
             )
+            reviewed = not review.get("reader_unread")
             actionable = _bilingual_repair_findings(review["findings"])
             if actionable:
                 repaired = _repair_translation(
@@ -19105,7 +19495,12 @@ def _translate_one(
                 )
                 if repaired is not None:
                     calls += 1
-                    value = repaired
+                    # The repair lands after the last locale read: what it changed is
+                    # read again before the chapter is promoted (M164).
+                    value, reader_after_repair = _reread_after_change(
+                        root, book_id, locale, chapter_id, contract, source,
+                        str(value["translated_markdown"]), repaired, list(review.get("reader") or []), runner=runner,
+                    )
                 else:
                     _record_unapplied(root, book_id, locale, chapter_id, actionable)
             calls += 1
@@ -19153,6 +19548,11 @@ def _translate_one(
             telemetry=_provider_telemetry(result, envelope, attempt_number),
         )
         promote_task(root, claim["attempt"], claim["fence"])
+        if reader_after_repair is not None:
+            _record_reader_open(root, book_id, locale, chapter_id, reader_after_repair, order=int(contract.get("order", 0)))
+        if reviewed:
+            # The whole chapter was read: a read a restore left due is done.
+            _clear_read_due(root, book_id, chapter_id, locale)
         _register_then_reconcile(root, book_id, locale, completed, glossary_before=glossary_before)
         if again:
             _mark_translation_current(root, book_id, chapter_id, locale, whole=True)
@@ -19304,12 +19704,29 @@ def translate_next(
                 raise
         if not run_all:
             break
+    # The locale reads a restore left due, on chapters now current (M164). One whose
+    # source read is still due waits for it: that read may change the source.
+    stale_now = _stale_translations(root, book_id, canonical)
+    set_aside = {str(row["chapter"]) for row in refused}
+    for due_chapter, rows in sorted(_reads_due(root, book_id).items()):
+        if canonical not in rows or due_chapter in stale_now or due_chapter in set_aside:
+            continue
+        if "source" in rows:
+            print(f"[locale-reader] {due_chapter}: the read left due waits for the source's (`run`)", file=sys.stderr)
+            continue
+        done = _read_due_locale(root, book_id, canonical, due_chapter, provider or run_opencode_role)
+        if done is not None:
+            results.append(done)
     # Every run rewrites it, including the one that refused nothing: a chapter that
     # landed since the last refusal has to leave the list, and the run that does
     # that is usually the run with nothing to report.
     standing = _record_refusals(locale_root, canonical, refused)
+    waiting = sorted(chapter for chapter, rows in _reads_due(root, book_id).items() if canonical in rows)
     if not results and not refused:
-        return {"state": "current", "book": book_id, "locale": canonical, "calls": 0, "chapters": [], "refused": standing}
+        return {
+            "state": "current", "book": book_id, "locale": canonical, "calls": 0, "chapters": [], "refused": standing,
+            **({"reads_due": waiting} if waiting else {}),
+        }
     if refused:
         print(
             f"[translator] {len(refused)} chapter(s) the locale would not accept: "
@@ -19321,13 +19738,72 @@ def translate_next(
         "book": book_id,
         "locale": canonical,
         "calls": sum(int(result["calls"]) for result in results),
-        "chapters": [result["chapter"] for result in results],
+        "chapters": [result["chapter"] for result in results if not result.get("read")],
         **({"translated_again": [result["chapter"] for result in results if result.get("again")]}
            if any(result.get("again") for result in results) else {}),
         **({"carried": {str(result["chapter"]): result["carried"] for result in results if "carried" in result}}
            if any("carried" in result for result in results) else {}),
+        **({"reread": [str(result["chapter"]) for result in results if result.get("read")]}
+           if any(result.get("read") for result in results) else {}),
+        **({"reads_due": waiting} if waiting else {}),
         "refused": standing,
     }
+
+
+def _read_due_locale(root: Path, book_id: str, locale: str, chapter_id: str, runner) -> dict[str, object] | None:
+    """The locale read a restore left due on a current translation (M164).
+
+    The paragraphs recorded and one neighbour on each side, or the whole chapter
+    when its text changed since; the warnings found take the reviser's repair
+    rounds, a revision that landed is applied, and what stays open is recorded in
+    the review. A read that did not run stays due. With the translation review off
+    no locale read runs, and the read is dropped.
+    """
+    if not _translation_review_enabled(_read_json(root / "book-forge.yaml")):
+        _clear_read_due(root, book_id, chapter_id, locale)
+        print(f"[locale-reader] {chapter_id}: the translation review is off, so the read left due is dropped", file=sys.stderr)
+        return None
+    locale_root = root / "books" / book_id / "translations" / locale
+    target_rel = f"books/{book_id}/translations/{locale}/chapters/{chapter_id}.md"
+    source_path = root / "books" / book_id / "manuscript" / "chapters" / f"{chapter_id}.md"
+    if not (root / target_rel).is_file() or not source_path.is_file():
+        _clear_read_due(root, book_id, chapter_id, locale)
+        return None
+    text = (root / target_rel).read_text(encoding="utf-8")
+    row = _reads_due(root, book_id, chapter_id).get(locale) or {}
+    paragraphs = _due_paragraphs(row, text)  # type: ignore[arg-type]
+    contract = _read_json(root / "books" / book_id / "chapters" / f"{chapter_id}.json")
+    style = (locale_root / "style.md").read_text(encoding="utf-8") if (locale_root / "style.md").is_file() else ""
+    glossary = (locale_root / "glossary.md").read_text(encoding="utf-8") if (locale_root / "glossary.md").is_file() else ""
+    print(f"[locale-reader] {chapter_id}: reading the paragraphs left due ({row.get('why')})", file=sys.stderr)
+    seen = len(_load_plan(root)["attempts"])
+
+    def calls() -> int:
+        return sum(
+            1 for attempt in _load_plan(root)["attempts"][seen:]
+            if not str(attempt.get("task") or "").startswith(("LOCREVAPPLY-", "LOCREADOPEN-"))
+        )
+
+    unread: list[str] = []
+    fresh, window = _locale_reread(root, book_id, locale, chapter_id, text, paragraphs, style, glossary, runner, unread)
+    if unread:
+        print(f"[locale-reader] {chapter_id}: the read left due did not run and stays due: {unread[0][:160]}", file=sys.stderr)
+        return {"chapter": chapter_id, "locale": locale, "calls": calls(), "read": "unread"}
+    findings = _merge_reread(_reader_open_before(root, book_id, locale, chapter_id), fresh, window, text, text)
+    value, findings, _standing = _reader_repair_rounds(
+        root, book_id, locale, chapter_id, contract, source_path.read_text(encoding="utf-8"),
+        {"translated_markdown": text, "glossary_updates": [], "boundary": "-"}, findings, _reader_failing(fresh),
+        style=style, glossary=glossary, runner=runner, unread=unread,
+    )
+    order = int(contract.get("order", 0))
+    revised = str(value["translated_markdown"])
+    if revised.strip() != text.strip():
+        apply_id = f"LOCREVAPPLY-{book_id}-{chapter_id}-{locale}"
+        _ensure_open_task(root, apply_id, "locale-reviser", priority=83, chapter_order=order)
+        _execute_materialized_task(root, apply_id, {target_rel: revised.rstrip() + "\n"})
+    _record_reader_open(root, book_id, locale, chapter_id, findings, order=order)
+    _clear_read_due(root, book_id, chapter_id, locale)
+    return {"chapter": chapter_id, "locale": locale, "calls": calls(), "read": "due", "revised": revised.strip() != text.strip()}
 
 
 # A passage translation asks for 600 output tokens and 500 more per paragraph,
@@ -19507,14 +19983,23 @@ def review_translation(
             if repaired is None and actionable:
                 _record_unapplied(root, book_id, canonical, chapter, actionable)
             if repaired is not None:
+                # Read again where the repair changed it, before it is applied (M164).
+                repaired, reader_after = _reread_after_change(
+                    root, book_id, canonical, chapter, contract, source, translated, repaired,
+                    list(review.get("reader") or []), runner=runner,
+                )
                 _execute_materialized_task(
                     root,
                     f"TRANSFIX-{book_id}-{chapter}-{canonical}",
                     {f"books/{book_id}/translations/{canonical}/chapters/{chapter}.md": str(repaired["translated_markdown"]).rstrip() + "\n"},
                 )
+                _record_reader_open(root, book_id, canonical, chapter, reader_after, order=int(contract.get("order", 0)))
             _record_pass_state(
                 root, book_id, canonical, chapter, review["convergence"], repaired is not None or revision_landed, translated
             )
+            if not review.get("reader_unread"):
+                # The whole chapter was read: a read a restore left due is done.
+                _clear_read_due(root, book_id, chapter, canonical)
             inconsistent_seen = inconsistent_seen or bool(review["convergence"]["verdict_inconsistent"])
             not_landed_seen = max(not_landed_seen, len(review["convergence"]["not_landed"] or []))
             rewrites_not_landed_seen = max(
@@ -20460,6 +20945,10 @@ def export_epub(project: Path | str, book_id: str, language: str, draft: bool = 
     output_path = output_dir / f"{_edition_stem(assembly)}{suffix}.epub"
     _write_bytes_atomic(output_path, epub_bytes)
     validation = validate_epub(output_path, expected_chapters=len(assembly["chapters"]))
+    # Listed, not blocking (M164): what the locale reader still stumbles on after the repair rounds.
+    reader_open = _open_reader_warnings(root, book_id, str(assembly["language"]))
+    _print_reader_open(str(assembly["language"]), reader_open)
+    listed = {"reader_open": reader_open} if reader_open else {}
     manifest = {
         "schema": 1,
         "format": "epub",
@@ -20474,12 +20963,13 @@ def export_epub(project: Path | str, book_id: str, language: str, draft: bool = 
         "output_sha256": validation["sha256"],
         "draft": draft,
         "partial": draft,
+        **listed,
     }
     manifest_path = output_dir / f"{_edition_stem(assembly)}{suffix}.epub.manifest.json"
     _write_json(manifest_path, manifest)
     if draft:
         # Draft exports are for review only, not registered as final edition artifacts
-        return {"path": str(output_path), "manifest": str(manifest_path), "sha256": validation["sha256"], "chapters": len(assembly["chapters"]), "model_calls": 0, "draft": True}
+        return {"path": str(output_path), "manifest": str(manifest_path), "sha256": validation["sha256"], "chapters": len(assembly["chapters"]), "model_calls": 0, "draft": True, **listed}
     dependencies = _edition_dependencies(root, assembly)
     registry = _artifact_registry(root)
     edition_id = f"EDITION-{book_id}-{assembly['language']}-EPUB"
@@ -20489,7 +20979,7 @@ def export_epub(project: Path | str, book_id: str, language: str, draft: bool = 
     manifest_id = f"{edition_id}-MANIFEST"
     if manifest_id not in registry["artifacts"]:
         register_artifact(root, manifest_id, "publication-manifest", path=manifest_path, dependencies=[edition_id])
-    return {"path": str(output_path), "manifest": str(manifest_path), "sha256": validation["sha256"], "chapters": len(assembly["chapters"]), "model_calls": 0}
+    return {"path": str(output_path), "manifest": str(manifest_path), "sha256": validation["sha256"], "chapters": len(assembly["chapters"]), "model_calls": 0, **listed}
 
 
 # The italic faces set `*emphasis*` (M107), the bold one where a heading holds it.
@@ -20508,6 +20998,45 @@ PDF_FONT_PATHS = {
     "bold-italic": Path("/usr/share/fonts/truetype/noto/NotoSerif-BoldItalic.ttf"),
 }
 
+
+def _open_reader_warnings(root: Path, book_id: str, language: str) -> dict[str, list[dict[str, object]]]:
+    """The locale reader's warnings still open in each chapter of a translation (M164).
+
+    As each chapter's review records them under `reader_open`; a review written
+    before that record existed gives its reader warnings. A row is listed while its
+    sentence still stands in the chapter. The source language has no reviews here.
+    """
+    locale_root = root / "books" / book_id / "translations" / language
+    listed: dict[str, list[dict[str, object]]] = {}
+    for path in sorted((locale_root / "reviews").glob("CH-*.json")):
+        if not re.fullmatch(r"CH-\d+", path.stem):
+            continue
+        text_path = locale_root / "chapters" / f"{path.stem}.md"
+        if not text_path.is_file():
+            continue
+        review = _read_json(path)
+        rows = review.get("reader_open")
+        if not isinstance(rows, list):
+            rows = _reader_open([
+                row for row in review.get("findings") or [] if isinstance(row, dict) and row.get("origin") == "reader"
+            ])
+        flat = _quoted(text_path.read_text(encoding="utf-8"))
+        standing = [
+            row for row in rows
+            if isinstance(row, dict) and _quoted(row.get("sentence")) and _quoted(row.get("sentence")) in flat
+        ]
+        if standing:
+            listed[path.stem] = standing
+    return listed
+
+
+def _print_reader_open(language: str, listed: dict[str, list[dict[str, object]]]) -> None:
+    for chapter, rows in listed.items():
+        print(
+            f"[export] {language} {chapter}: {len(rows)} sentence(s) the locale reader still stumbles on: "
+            + "; ".join(f"\"{_quoted(row.get('sentence'))[:80]}\"" for row in rows[:3]),
+            file=sys.stderr,
+        )
 
 def _verify_pdf_fonts(font_paths: dict[str, Path]) -> dict[str, str]:
     observed = {}
@@ -20652,6 +21181,10 @@ def export_pdf(
         "css": _file_hash(css_path),
         "fonts": font_hashes,
     }
+    # Listed, not blocking (M164): what the locale reader still stumbles on after the repair rounds.
+    reader_open = _open_reader_warnings(root, book_id, str(assembly["language"]))
+    _print_reader_open(str(assembly["language"]), reader_open)
+    listed = {"reader_open": reader_open} if reader_open else {}
     manifest = {
         "schema": 1,
         "format": "pdf",
@@ -20666,11 +21199,12 @@ def export_pdf(
         "output_sha256": validation["sha256"],
         "draft": draft,
         "partial": draft,
+        **listed,
     }
     manifest_path = output_dir / f"{_edition_stem(assembly)}{suffix}.pdf.manifest.json"
     _write_json(manifest_path, manifest)
     if draft:
-        return {"path": str(output_path), "manifest": str(manifest_path), "sha256": validation["sha256"], "chapters": len(assembly["chapters"]), "model_calls": 0, "draft": True}
+        return {"path": str(output_path), "manifest": str(manifest_path), "sha256": validation["sha256"], "chapters": len(assembly["chapters"]), "model_calls": 0, "draft": True, **listed}
     dependencies = _edition_dependencies(root, assembly)
     registry = _artifact_registry(root)
     edition_id = f"EDITION-{book_id}-{assembly['language']}-PDF"
@@ -20680,7 +21214,7 @@ def export_pdf(
     manifest_id = f"{edition_id}-MANIFEST"
     if manifest_id not in registry["artifacts"]:
         register_artifact(root, manifest_id, "publication-manifest", path=manifest_path, dependencies=[edition_id])
-    return {"path": str(output_path), "manifest": str(manifest_path), "sha256": validation["sha256"], "chapters": len(assembly["chapters"]), "model_calls": 0}
+    return {"path": str(output_path), "manifest": str(manifest_path), "sha256": validation["sha256"], "chapters": len(assembly["chapters"]), "model_calls": 0, **listed}
 
 
 RESET_KEPT = (
@@ -21383,6 +21917,12 @@ def _apply_restore(project: Path, book_id: str, chapter: str, commit: str, chang
     except BookForgeError as exc:
         raise BookForgeError(f"restore refused, nothing was written: the artifact registry fails its check first: {exc}") from exc
 
+    # The prose and each translation as they stand, to tell which paragraphs the
+    # restore changes: those are read again by the next run (M164).
+    texts = [f"books/{book_id}/manuscript/chapters/{chapter}.md"] + [
+        f"books/{book_id}/translations/{locale}/chapters/{chapter}.md" for locale in changes["locales"]  # type: ignore[union-attr]
+    ]
+    before = {name: (root / name).read_text(encoding="utf-8") if (root / name).is_file() else None for name in texts}
     for name, data in sorted(changes["files"].items()):  # type: ignore[union-attr]
         path = root / name
         if data is not None:
@@ -21397,6 +21937,7 @@ def _apply_restore(project: Path, book_id: str, chapter: str, commit: str, chang
                 for folder, _, _ in sorted(os.walk(entry), reverse=True):
                     if not os.listdir(folder):
                         os.rmdir(folder)
+    due = _mark_reads_after_restore(root, book_id, chapter, commit, before)
     # Each edition holds this chapter as it was, as after a reset.
     for path in sorted((root / "dist" / book_id).glob("*")):
         if path.is_dir():
@@ -21479,6 +22020,7 @@ def _apply_restore(project: Path, book_id: str, chapter: str, commit: str, chang
     result = _restore_report(book_id, chapter, commit, changes, dry_run=False)
     result["dropped_artifacts"] = [name for name in dropped if not name.startswith(f"TRANSLATION-{book_id}-{chapter}-")]
     result["stale"] = stale
+    result["reads_due"] = due
     print(
         f"[restore] {chapter} is back as it stood at {short}: {len(result['written'])} file(s) written, "
         f"{len(result['removed'])} removed, {changes['rows']['restored']} fact row(s) in state.yaml, "  # type: ignore[index]
@@ -21489,8 +22031,38 @@ def _apply_restore(project: Path, book_id: str, chapter: str, commit: str, chang
         print(f"[restore] {note}", file=sys.stderr)
     for locale in changes["skipped_locales"]:  # type: ignore[union-attr]
         print(f"[restore] {locale} is not restored: the book has no {locale} workspace now", file=sys.stderr)
+    if due:
+        print(
+            f"[restore] reads due on the paragraphs restored: {', '.join(due)}; `run` performs the source's "
+            "and `translate next` each language's before moving past the chapter",
+            file=sys.stderr,
+        )
     print(f"[restore] next: {result['next']}", file=sys.stderr)
     return result
+
+
+def _mark_reads_after_restore(
+    root: Path, book_id: str, chapter_id: str, commit: str, before: dict[str, str | None],
+) -> list[str]:
+    """Leave due the reads of the paragraphs a restore changed, in the source and each translation (M164).
+
+    The restored text was checked against the book as it stood at its commit, and
+    the chapters around it may have changed since. A text the restore left as it
+    was needs no read. Returns `source` and the locales whose read is due.
+    """
+    due: list[str] = []
+    for name, was in before.items():
+        path = root / name
+        if not path.is_file():
+            continue
+        now = path.read_text(encoding="utf-8")
+        if was is not None and was.strip() == now.strip():
+            continue
+        changed = _changed_paragraphs(was, now) if was is not None else list(range(1, len(_split_paragraphs(now)) + 1))
+        language = "source" if "/manuscript/" in name else name.split("/translations/", 1)[1].split("/", 1)[0]
+        _mark_read_due(root, book_id, chapter_id, language, now, changed, f"restored from {commit[:12]}")
+        due.append(language)
+    return due
 
 
 def render_plan(project: Path | str) -> str:
@@ -22019,8 +22591,11 @@ def _retranslate_passages(
 
     The new paragraphs are checked against the new source by the translation
     critic, and a paragraph it finds wrong is translated once more with its note.
-    The chapter is then promoted as current against the new source: the locale
-    state and the artifact registry both record the source hash it was made from.
+    With the translation review on, the paragraphs carried and one neighbour on
+    each side are then read by the locale reader, and its warnings take the
+    reviser's repair rounds (M164). The chapter is then promoted as current against
+    the new source: the locale state and the artifact registry both record the
+    source hash it was made from.
     """
     locale_root = root / "books" / book_id / "translations" / locale
     target_rel = f"books/{book_id}/translations/{locale}/chapters/{chapter_id}.md"
@@ -22089,6 +22664,18 @@ def _retranslate_passages(
     new_parts = list(target_parts)
     for number, text in answers.items():
         new_parts[number - 1] = _replace_paragraph(target_parts[number - 1], text)
+    reader: list[dict[str, object]] | None = None
+    if answers and _translation_review_enabled(_read_json(root / "book-forge.yaml")):
+        # The paragraphs carried are read in their language before they are promoted,
+        # with one neighbour on each side, and the warnings found there go to the
+        # locale reviser (M164).
+        carried, reader = _reread_after_change(
+            root, book_id, locale, chapter_id, contract, source_text, translated,
+            {"translated_markdown": "\n\n".join(new_parts), "glossary_updates": [], "boundary": "-"},
+            _reader_open_before(root, book_id, locale, chapter_id), runner=runner,
+        )
+        if _paragraph_count(str(carried["translated_markdown"])) == len(new_parts):
+            new_parts = _split_paragraphs(str(carried["translated_markdown"]))
     state = _read_json(root / state_rel) if (root / state_rel).is_file() else {"schema": 1}
     source_hash = _file_hash(root / "books" / book_id / "manuscript" / "chapters" / f"{chapter_id}.md")
     if not missing:
@@ -22096,6 +22683,8 @@ def _retranslate_passages(
     apply_id = f"PASSAGE-APPLY-{book_id}-{chapter_id}-{locale}"
     _ensure_open_task(root, apply_id, "translator", priority=85, chapter_order=order)
     _execute_materialized_task(root, apply_id, {target_rel: "\n\n".join(new_parts), state_rel: _json_bytes(state)})
+    if reader is not None:
+        _record_reader_open(root, book_id, locale, chapter_id, reader, order=order)
     _keep_next_translation_current(root, f"TRANSLATION-{book_id}-{chapter_id}-{locale}")
     if not missing:
         _mark_translation_current(root, book_id, chapter_id, locale)
@@ -22158,6 +22747,73 @@ def _mark_translation_current(root: Path, book_id: str, chapter_id: str, locale:
     ]
     _scoped_git_commit(root, paths, f"current-{chapter_id}-{locale}",
                        message=f"book-forge: {locale} {chapter_id} current against its revised source")
+
+
+def _reread_revised_passages(  # noqa: PLR0913 - a read over a revision before its promotion
+    root: Path, book_id: str, chapter_id: str, contract: dict[str, object], before_text: str,
+    new_parts: list[str], kept: list[dict[str, object]], notes: list[dict[str, object]], runner, task_id: str,
+) -> dict[str, object]:
+    """The paragraphs a passage revision changed, read by the sequence check before promotion (M164).
+
+    The re-reads of `_sequence_check` on those paragraphs and one neighbour on each
+    side, each handed what the paragraph said before and the note it answered, so a
+    rewrite that contradicts the sentences around it is caught where a whole-chapter
+    read never runs. Its edits pass the reviser's prose gate as the check's always
+    do; an edit that adds or merges paragraphs is not kept, because the revision and
+    its translations pair paragraphs by position. A read that fails leaves the
+    revision as the technical editor passed it and the read due: the next `run`
+    performs it. Returns the parts to promote, the paragraphs the check's edits
+    changed (`changed`), its rounds, what it left `open`, its `notes` for the
+    passage reviser and the calls it made.
+    """
+    text = "\n\n".join(new_parts)
+    parts = _split_paragraphs(before_text)
+    changed = sorted(int(change["n"]) for change in kept)
+    asked = {
+        int(number): str(row.get("note") or "")
+        for row in notes for number in (row.get("paragraphs") or [])
+    }
+    edited = [
+        {
+            "id": f"P-{number:02d}",
+            "finding": asked.get(number) or "the passage reviser rewrote this paragraph",
+            "before": parts[number - 1].strip(),
+            "after": new_parts[number - 1].strip(),
+        }
+        for number in changed
+    ]
+    check = f"{task_id}@{time.time_ns()}"
+    try:
+        checked, record = _sequence_check(
+            root, book_id, chapter_id, contract, text, runner, parent_task=task_id,
+            gate_contract=_revision_measure(contract, before_text),
+            settled=_sequence_settled_before(root, book_id, chapter_id),
+            check=check, paragraphs=changed, edited=edited,
+        )
+    except Exception as failed:  # noqa: BLE001 - the revision was already passed; the read is left due
+        why = f"the re-read after a passage revision did not run: {str(failed)[:160]}"
+        _mark_read_due(root, book_id, chapter_id, "source", text, changed, why)
+        print(f"[sequence-checker] {chapter_id}: {why}; the next run reads it", file=sys.stderr)
+        return {"parts": new_parts, "unread": str(failed)[:300], "changed": [], "rounds": [], "open": [], "calls": 0}
+    calls = sum(len(row.get("calls") or []) for row in record["rounds"])  # type: ignore[union-attr]
+    if _paragraph_count(checked) != _paragraph_count(text):
+        print(
+            f"[sequence-checker] {chapter_id}: the re-read's edits are not kept, they change the number of paragraphs",
+            file=sys.stderr,
+        )
+        return {"parts": new_parts, "changed": [], "rounds": record["rounds"], "open": record["open"],
+                "not_kept": "the edits change the number of paragraphs", "calls": calls}
+    for row in record["open"]:  # type: ignore[union-attr]
+        print(f"[sequence-checker] {chapter_id}: {row['id']} stays open ({row.get('why')}): {row.get('issue')}", file=sys.stderr)
+    return {
+        "parts": _split_paragraphs(checked),
+        "changed": _changed_paragraphs(text, checked) if checked != text else [],
+        "check": check,
+        "rounds": record["rounds"],
+        "open": record["open"],
+        **({"notes": record["notes"]} if record.get("notes") else {}),
+        "calls": calls,
+    }
 
 
 def revise_passages(
@@ -22306,8 +22962,19 @@ def revise_passages(
     new_parts = list(parts)
     for change in kept:
         new_parts[int(change["n"]) - 1] = _replace_paragraph(parts[int(change["n"]) - 1], str(change["after"]))
+    # The paragraphs the revision changed are read by the sequence check before they
+    # are promoted, and the edits it applies may reach a neighbour (M164).
+    sequence = _reread_revised_passages(
+        root, book_id, chapter_id, contract, before_text, new_parts, kept, rows, runner, task_id,
+    ) if kept else None
+    if sequence is not None:
+        new_parts = sequence.pop("parts")
+    # What the reviser rewrote answers the notes and its fact rewrites; what the
+    # re-read's edits changed as well is promoted and translated again with it.
+    revised_numbers = {int(change["n"]) for change in kept}
+    changed_numbers = revised_numbers | set((sequence or {}).get("changed") or [])
     refreshed = _refreshed_records(
-        root, book_id, chapter_id, answer, {int(change["n"]) for change in kept}, fact_rows, reader_state,
+        root, book_id, chapter_id, answer, revised_numbers, fact_rows, reader_state,
         "\n\n".join(new_parts) if kept and last else None,
     )
     record_rel = f"books/{book_id}/reviews/{chapter_id}/passages.json"
@@ -22318,6 +22985,7 @@ def revise_passages(
         "changes": changes, "refused": refused, "dispositions": dispositions,
         **({"dashes": dashes} if dashes else {}),
         **({"keep": held} if held else {}),
+        **({"sequence": sequence} if sequence is not None else {}),
     })
     # The notes themselves, kept per chapter so that a later pass can read what
     # the author asked and what became of it. `revised` is the text of each changed
@@ -22325,13 +22993,12 @@ def revise_passages(
     # line-read note on a paragraph an author's note wrote is set aside (M120).
     feedback_rel = f"books/{book_id}/feedback/{chapter_id}.json"
     feedback = _read_json(root / feedback_rel) if (root / feedback_rel).is_file() else {"schema": 1, "chapter": chapter_id, "notes": []}
-    changed_numbers = {int(change["n"]) for change in kept}
     # A note that changed nothing is named in the answer with its reason (M122):
     # "revised" alone read as every note applied when the reviser had declined one.
     reasons = {str(row.get("note")): str(row.get("why") or "") for row in dispositions}
     not_applied: list[dict[str, str]] = []
     for row in rows:
-        touched = sorted(changed_numbers & set(row["paragraphs"])) if row["paragraphs"] else sorted(changed_numbers)
+        touched = sorted(revised_numbers & set(row["paragraphs"])) if row["paragraphs"] else sorted(revised_numbers)
         feedback["notes"].append({
             **row, "origin": origin, "scope": "chapter", "attempt": claim["attempt"],
             "status": "applied" if touched else "not applied", "changed": touched,
@@ -22371,18 +23038,26 @@ def revise_passages(
                     ))
                 except BookForgeError as exc:
                     locales.append({"locale": locale_root.name, "state": "failed", "why": str(exc)[:300]})
+    # The re-read's `exposition` and `argument` findings take the path a sequence
+    # check's notes take, once: the revision they start is re-read, and its own
+    # notes are recorded without a further revision.
+    passages = _revise_sequence_notes(root, book_id, chapter_id, sequence, runner) if (
+        sequence and sequence.get("notes") and origin != "sequence"
+    ) else None
     return {
         "state": "revised" if kept else "unchanged",
         "book": book_id,
         "chapter": chapter_id,
-        # The reviser, its one repair and the technical editor; translations report their own.
-        "calls": 1 + int(dashes is not None or held is not None) + int(bool(changes)),
+        # The reviser, its one repair, the technical editor and the re-read; translations report their own.
+        "calls": 1 + int(dashes is not None or held is not None) + int(bool(changes)) + int((sequence or {}).get("calls") or 0),
         "changed": sorted(changed_numbers),
         "reverted": [{"n": change["n"], "why": change["why"]} for change in changes if not change["ok"]],
         "refused": refused,
         "not_applied": not_applied,
         "locales": locales,
         "receipt": receipt["attempt"],
+        **({"sequence_open": sequence["open"]} if sequence and sequence.get("open") else {}),
+        **({"passages": passages} if passages is not None else {}),
         **({"corrections": corrections} if corrections else {}),
         **({"facts": refreshed["facts"]} if refreshed["facts"] else {}),
         **({"reader_state": "refreshed"} if refreshed["reader_state"] else {}),
@@ -22867,8 +23542,15 @@ def repair_continuity(project: Path | str, book_id: str, *, provider=None) -> di
         return _repair_continuity(root, book_id, provider or run_opencode_role)
 
 
-def sequence_check_chapter(project: Path | str, book_id: str, chapter_id: str, *, provider=None) -> dict[str, object]:
+def sequence_check_chapter(
+    project: Path | str, book_id: str, chapter_id: str, *, provider=None, paragraphs: list[int] | None = None,
+) -> dict[str, object]:
     """Run the sequence check on a promoted chapter and adopt its edits (`revise --sequence`).
+
+    With `paragraphs` it is the re-read a restore left due (M164): those paragraphs
+    and one neighbour on each side, through the check's re-reads. Either way a read
+    of the source left due is done when it returns. `run` performs that re-read
+    through `_sequence_check_closed`, under the lock its caller holds.
 
     The rounds are the ones a chapter runs before promotion, and an edit passes the
     same prose gate, measured against the chapter as it stands. The result is
@@ -22882,9 +23564,16 @@ def sequence_check_chapter(project: Path | str, book_id: str, chapter_id: str, *
     round is reported by name and the chapter keeps the edits made so far.
     """
     root = _project_root(project)
-    runner = provider or run_opencode_role
     if book_id not in {str(book["id"]) for book in list_books(root)}:
         raise BookForgeError(f"Unknown book: {book_id}")
+    with _advance_lock(root, book_id):
+        return _sequence_check_closed(root, book_id, chapter_id, provider or run_opencode_role, paragraphs=paragraphs)
+
+
+def _sequence_check_closed(
+    root: Path, book_id: str, chapter_id: str, runner, *, paragraphs: list[int] | None = None,
+) -> dict[str, object]:
+    """`sequence_check_chapter` with the book's driver lock already held."""
     path = root / "books" / book_id / "manuscript" / "chapters" / f"{chapter_id}.md"
     if not path.is_file():
         raise BookForgeError(f"{chapter_id} has no promoted prose to check")
@@ -22914,26 +23603,26 @@ def sequence_check_chapter(project: Path | str, book_id: str, chapter_id: str, *
             )
         _append_journal(journal, rows)
 
-    with _advance_lock(root, book_id):
-        before = path.read_text(encoding="utf-8")
-        try:
-            _checked, record = _sequence_check(
-                root, book_id, chapter_id, contract, before, runner, parent_task=artifact_id,
-                gate_contract=_revision_measure(contract, before),
-                settled=_sequence_settled_before(root, book_id, chapter_id),
-                check=f"{artifact_id}@{time.time_ns()}", on_round=keep,
-            )
-        finally:
-            if applied:
-                try:
-                    outcome = adopt_artifact(root, artifact_id, reason="sequence check")
-                    stale = sorted(str(item) for item in outcome.get("stale", []))
-                except BookForgeError as failed:
-                    print(f"[sequence-checker] {chapter_id} edited, not adopted: {str(failed)[:160]}", file=sys.stderr)
-        if not record["open"]:
-            # What a failed revision left open is answered by this check.
-            _sequence_passed(root, book_id, chapter_id, list(record.get("settled") or []))  # type: ignore[arg-type]
-        passages = _revise_sequence_notes(root, book_id, chapter_id, record, runner)
+    before = path.read_text(encoding="utf-8")
+    try:
+        _checked, record = _sequence_check(
+            root, book_id, chapter_id, contract, before, runner, parent_task=artifact_id,
+            gate_contract=_revision_measure(contract, before),
+            settled=_sequence_settled_before(root, book_id, chapter_id),
+            check=f"{artifact_id}@{time.time_ns()}", on_round=keep, paragraphs=paragraphs,
+        )
+    finally:
+        if applied:
+            try:
+                outcome = adopt_artifact(root, artifact_id, reason="sequence check")
+                stale = sorted(str(item) for item in outcome.get("stale", []))
+            except BookForgeError as failed:
+                print(f"[sequence-checker] {chapter_id} edited, not adopted: {str(failed)[:160]}", file=sys.stderr)
+    if not record["open"] and paragraphs is None:
+        # What a failed revision left open is answered by this check.
+        _sequence_passed(root, book_id, chapter_id, list(record.get("settled") or []))  # type: ignore[arg-type]
+    _clear_read_due(root, book_id, chapter_id, "source")
+    passages = _revise_sequence_notes(root, book_id, chapter_id, record, runner)
     open_findings = [
         {key: row.get(key) for key in ("id", "kind", "evidence", "issue", "why")}
         for row in record["open"]  # type: ignore[union-attr]

@@ -315,7 +315,8 @@ class WhatTheCriticIsForTests(TranslationReviewFixture):
             critic=self.critic([self.calque_finding()]),
         )
         self.translate(provider)
-        self.assertEqual(provider.calls, ["translator", "locale-reviser", "locale-reader", "translation-critic", "translator"])
+        # The repair lands after the last locale read, so what it changed is read again (M164).
+        self.assertEqual(provider.calls, ["translator", "locale-reviser", "locale-reader", "translation-critic", "translator", "locale-reader"])
         self.assertIn("gesso di marea", (self.locale_root / "chapters" / "CH-0001.md").read_text())
 
     def test_a_finding_that_quotes_nothing_is_set_aside_and_drives_no_repair(self):
@@ -362,7 +363,8 @@ class WhatTheCriticIsForTests(TranslationReviewFixture):
             critic=self.critic([self.calque_finding()]),
         )
         self.translate(provider)
-        last = captured[-1]
+        # The last repair ask; the locale reader reads what it changed after it (M164).
+        last = [task for task in captured if "repair" in task][-1]
         self.assertIn("refused", last["repair"])
         self.assertIn("olle", last["repair"]["refused"]["why_the_last_repair_was_rejected"].lower())
 
@@ -513,7 +515,7 @@ class WhatTheCriticIsForTests(TranslationReviewFixture):
             critic=self.critic(findings),
         )
         self.translate(provider)
-        self.assertEqual(provider.calls, ["translator", "locale-reviser", "locale-reader", "translation-critic", "translator"])
+        self.assertEqual(provider.calls, ["translator", "locale-reviser", "locale-reader", "translation-critic", "translator", "locale-reader"])
         review = json.loads((self.locale_root / "reviews" / "CH-0001.json").read_text())
         self.assertEqual(len(review["findings"]), 12 + 2, "twelve cited findings plus the two the glossary found")
         self.assertEqual(review["set_aside"], [])
@@ -561,7 +563,7 @@ class TheChecksAreScoredByTheReaderTheyFeedTests(TranslationReviewFixture):
 
     def test_a_finding_the_critic_upholds_still_drives_the_repair(self):
         report, provider = self.review([{"id": "G-01", "verdict": "holds", "why": "manca davvero"}])
-        self.assertEqual(provider.calls, ["locale-reviser", "locale-reader", "translation-critic", "translator"])
+        self.assertEqual(provider.calls, ["locale-reviser", "locale-reader", "translation-critic", "translator", "locale-reader"])
         self.assertTrue(report["reviewed"][0]["repaired"])
 
     def test_silence_on_a_finding_is_not_a_refutation(self):
@@ -2473,7 +2475,9 @@ class ARewriteThatLeftTheNamedSentenceStandingTests(TranslationReviewFixture):
 
     def test_a_sentence_the_reader_named_that_came_back_word_for_word_is_recorded(self):
         review, provider = self.pass_over(self.left_standing())
-        self.assertEqual(provider.asks, 2, "the reader's stumble must have bought a second rewrite")
+        # A stumble still standing after the second rewrite buys a second round (M164),
+        # and that rewrite, with nothing left to change, ends the rounds.
+        self.assertEqual(provider.asks, 3, "the reader's stumble must have bought a second rewrite")
         self.assertEqual(review["rewrites_not_landed"], [NAMED_SENTENCE])
 
     def test_a_sentence_the_second_pass_actually_rewrote_is_not(self):

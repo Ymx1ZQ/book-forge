@@ -78,8 +78,18 @@ does not keep the chapter open; the next round is handed it beside that edit and
 reports it again if the current text does not resolve it. Each round is recorded in
 `books/<book>/reviews/<ch>/sequence.json`, and the promoted manuscript, and the
 tail the next chapter is drafted from, carry the edited text. A clean chapter
-costs two calls, and a check at most four. The same check runs when a style re-revision of a closed chapter
+costs two calls. The same check runs when a style re-revision of a closed chapter
 is promoted.
+
+No full round follows the third, so the paragraphs its edits changed are read
+again before promotion, each with one paragraph on each side, by the same
+checker. The re-read is handed only those paragraphs, joined by a paragraph
+holding `[…]` where paragraphs are left out, a `passage` field saying which they
+are, and the third round's edits to check first. Its edits are applied as a
+round's are, and what they changed is read once more. An edit the second re-read
+asks for is not applied: it stays open, as a finding still open after the third
+round does. A check therefore costs at most six calls. The re-reads are recorded
+in `sequence.json` as rounds with `reread` and the paragraph runs they read.
 
 An `exposition` or `argument` finding carries no edit, because no span edit
 gives a scene one piece of a past or the other side its point, and it never
@@ -106,6 +116,14 @@ A finding the reviser does not accept is settled: later checks of the chapter
 drop it while the text it quotes is unchanged, also after a check that passes
 when the revision is then refused by the verifier. The file is removed when the
 chapter is promoted.
+
+A read left due on a closed chapter is done by the next `run` before it moves
+past that chapter. A `restore` leaves one, and so does a passage revision whose
+re-read did not run. They are kept in `.book-forge/reads-due.json` with the
+paragraphs to read. `run` sends those paragraphs, each with one neighbour, to
+the sequence check's re-reads, or the whole chapter when its text changed since
+the read was left due. Their edits are adopted as `revise --sequence` adopts
+them, and the read is cleared when the check returns.
 
 - With an explicit `--task`, execute only that task.
 - With `--next`, execute one workflow unit and return its state.

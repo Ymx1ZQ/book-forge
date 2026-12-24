@@ -43,6 +43,9 @@ class Provider:
             kind, value = "revise", self.revisions.pop(0)
         elif "You check a revision of a finished chapter" in prompt:
             kind, value = "check", {"verdicts": [{"n": c["n"], "ok": True, "why": "kept"} for c in task["changes"]]}
+        elif role == "sequence-checker":
+            # The re-read of the changed paragraphs before promotion (M164).
+            kind, value = "sequence", {"findings": []}
         else:
             kind, value = role, {}
         self.asked.append((kind, task))
@@ -101,7 +104,7 @@ class NoteRevisionDashTests(NoteFixture):
         self.write(P2, P3, P4, P5)
         provider = Provider([revision(p3=P3_DASHED, p4=P4_DASHED), revision(p3=P3_FIXED, p4=P4_FIXED)])
         report = self.revise(provider)
-        self.assertEqual(provider.kinds(), ["revise", "revise", "check"])
+        self.assertEqual(provider.kinds(), ["revise", "revise", "check", "sequence"])
         repair = provider.tasks("revise")[1]
         self.assertEqual(repair["allowed"], [3, 4])
         (note,) = repair["notes"]
@@ -153,7 +156,7 @@ class NoteRevisionDashTests(NoteFixture):
         self.write(P2_PLAIN, P3, P4, P5)
         provider = Provider([revision(p3=P3_DASHED)])
         report = self.revise(provider, paragraphs=(3,))
-        self.assertEqual(provider.kinds(), ["revise", "check"])
+        self.assertEqual(provider.kinds(), ["revise", "check", "sequence"])
         self.assertEqual(report["changed"], [3])
         self.assertNotIn("dashes", json.loads((self.project / f"books/{self.book}/reviews/CH-0001/passages.json").read_text())["revisions"][0])
 
@@ -162,7 +165,7 @@ class NoteRevisionDashTests(NoteFixture):
         line = "“The letter — the harbor one,” she said."
         provider = Provider([revision(p3=line)])
         report = self.revise(provider, paragraphs=(3,))
-        self.assertEqual(provider.kinds(), ["revise", "check"])
+        self.assertEqual(provider.kinds(), ["revise", "check", "sequence"])
         self.assertEqual(report["changed"], [3])
 
     def test_a_book_spelled_american_gets_the_dash_closed_up(self):

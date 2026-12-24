@@ -7491,19 +7491,27 @@ A reader of a pilot project's first three chapters found 12 line-level errors, 1
 
 The sequence-checker is meant to read for plausibility, staging, idiom and restatement, and the locale reader for Italian read on its own.
 
-- [~] Diagnose each error:
+- [x] Diagnose each error:
   - which check owns it;
   - whether that check ran on a text that held it, and when;
   - what the check answered;
   - what became of the answer.
   The Italian locale reader of two of those chapters was released 36 and 20 times and never succeeded; find out why.
-- [~] Diagnosis. All 12 errors trace back to four causes.
+- [x] Diagnosis. All 12 errors trace back to four causes.
   1. **The locale reader's warnings are never applied.** `_bilingual_repair_findings` sends them to "the reviser", but the translate path promotes after `_repair_translation`, and the final read's findings are only written to the review. Two errors were flagged by the final read and shipped. The locale-reader task is released after every slice and never marked succeeded, and an export does not look at open reader findings.
   2. **Nothing reads a text changed after the chapter-level checks.** This covers a passage revision, a passage retranslation, a critic-driven repair and a restore. The check of a passage revision only rules whether the rewrite met its note, and a sequence-check round passes the checker's own edits. Three errors were written after the last read.
   3. **Three of the classes are outside every prompt's scope:** mannered staging, empty description and a fragment used as a transition. The sequence-checker is told "Do not report style", and the six items of the style review cover none of them.
   4. **In-scope misses.** Two impossible actions and a wrong collocation were missed by every read that had them. The canon a checker receives holds a line the error leans on, while the rule it broke lives only in the book brief and the outline, which no checker reads.
-- [~] (cause 1) After a chapter's last locale read, its open warnings go to the locale reviser, and the paragraphs it changes are read again, for at most two rounds. A warning still open after that is listed in the export report for its chapter.
-- [~] (cause 2) A text changed after the chapter checks is read again before it is promoted, on the changed paragraphs and one neighbour on each side. The source goes to the sequence-checker and a translation to the locale reader, whose warnings take the loop of cause 1. A restored chapter has both reads due.
+- [x] (cause 1) After a chapter's last locale read, its open warnings go to the locale reviser, and the paragraphs it changes are read again, for at most two rounds. A warning still open after that is listed in the export report for its chapter.
+- [x] (cause 2) A text changed after the chapter checks is read again before it is promoted, on the changed paragraphs and one neighbour on each side. The source goes to the sequence-checker and a translation to the locale reader, whose warnings take the loop of cause 1. A restored chapter has both reads due.
 - [~] (causes 3 and 4) The line classes go into the scope of the check that should own them, and the book brief's constraints reach the sequence-checker if they fit its budget. Measured with real calls before install:
   - recall on the reader's before-texts against today's prompts;
   - findings on the after-texts, each judged real or false.
+
+Result (causes 1 and 2):
+- **Repair rounds for the reader's warnings.** The locale reader's open warnings go to the locale reviser. The paragraphs it changed, with one neighbour on each side, are read again, for at most two rounds. What stays open is written to the chapter's review as `reader_open`, and `export epub|pdf` lists it per chapter. The same rounds follow the critic's repair, a carried passage, a due read and `translate review`.
+- **Re-reads after the checks.** `_sequence_check` re-reads, at most twice, the paragraphs its last round edited. An edit that the last re-read asks for stays open. `revise_passages` re-reads what the technical editor passed before promotion, and its edits are translated with the revision's.
+- **Restore.** A restore leaves the source read and each locale read due in `.book-forge/reads-due.json`. `run` and `translate next` perform them before they move past the chapter.
+- **Cost.** A chapter's sequence check now costs at most six calls instead of four.
+- **Suite 1831: OK.**
+

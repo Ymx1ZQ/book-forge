@@ -67,6 +67,12 @@ The other half is the `translation-critic` role: source and translation side by 
 
 Nothing here stops a run. A critic that cannot be reached, an answer that will not parse, a repair that comes back worse: each is recorded beside the chapter and the run goes on.
 
+### The reader's warnings
+
+Before the critic reads it, the chapter is written again in its language by the locale reviser and read by the locale reader, which is given neither the source nor the glossary. Each sentence the reader still stumbles on at `warning` or `blocking` goes back to the locale reviser with what the reader said. The paragraphs the reviser changed are then read again, each with one paragraph on each side. This repeats for at most two rounds, and each later round sends only what the last re-read found. A change made after the last read is read the same way before it is promoted. That covers the repair the critic asks for, the paragraphs a source revision carries into the translation, and a read a `restore` left due (`lifecycle.md`). `translate next` performs a due read on a current chapter once the source's own due read is done, and lists the chapters still waiting under `reads_due`.
+
+What the reader still stumbles on after the last round is recorded in the chapter's review under `reader_open`, with id, severity, sentence and issue. It does not hold the chapter back. The export lists it per chapter, on stderr and under `reader_open` in its result and in the edition manifest, for as long as the sentence stands in the chapter.
+
 ### How often the cheap checks are right
 
 The deterministic checks cost nothing and are sometimes wrong: a string rule cannot tell one sense of a word from another, and a glossary row that fixes `trestle` as a jetty has nothing to say about a trestle table. So the findings go to the critic labelled as the machine's, and its answer carries a verdict on each — `holds` when the translation really is missing what the check says, `mistaken` when the check is wrong.

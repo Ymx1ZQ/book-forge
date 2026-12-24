@@ -41,6 +41,24 @@ cannot change. A note that would change a beat of the chapter's contract is
 declined: contracts are not versioned yet. A paragraph cannot be removed, so a
 cut that spans paragraphs is phrased as a rewrite of each one.
 
+The paragraphs the technical editor passed are read by the sequence check
+before they are promoted, each with one paragraph on each side, and the check is
+handed what each paragraph said before and the note it answered. Its edits pass
+the same gate as in a chapter check, and may reach a neighbour. The paragraphs
+those edits changed are read once more, for at most two reads in all. An edit
+the second read asks for is not applied and is listed under `sequence_open`, as
+is any finding the check left open. A revision is never held back for one.
+An edit that adds or merges paragraphs is not kept, because the translations
+pair paragraphs by position. `changed` lists the paragraphs the reviser and the
+check changed, and each translation carries them all. The read is recorded under
+`sequence` in the revision's entry in `passages.json`. When the read does not run,
+the revision is promoted as the technical editor passed it. The read is then
+left due in `.book-forge/reads-due.json`, and the next `run` performs it.
+The read's `exposition` and `argument` findings go to the passage reviser as a
+sequence check's notes do, under `passages` in the report. That revision is
+read the same way, and the notes its own read raises are recorded without a
+further revision.
+
 A note that changed none of its paragraphs is listed in `not_applied`, with
 the reason: the technical editor's when its change reverted, otherwise the
 reviser's own. Each one also prints a line on stderr. `state` is `revised`
@@ -170,7 +188,9 @@ and named on stderr. The paragraph is found by the text the author's note wrote
 (`revised` in the feedback file), so the link holds when the paragraphs are
 renumbered or a span edit changes a few of its words. No reviser follows for
 the other findings: one still open after the last round is reported by id with
-its reason, and the chapter keeps the edits made so far. It takes the book's advance lock, so it does not run beside `advance`.
+its reason, and the chapter keeps the edits made so far. The edits of the third
+round are read again on their paragraphs, as before promotion (see the sequence
+check in `run.md`). It takes the book's advance lock, so it does not run beside `advance`.
 
 Report which edits were applied, which findings stayed open, and which
 translations are now stale.
@@ -190,8 +210,11 @@ notes costs one call and is not touched.
 When the source changed, each translation of the chapter translates again
 only the changed paragraphs, with the paragraphs around them as context. The
 translation critic checks each new paragraph against the new source; one it
-finds wrong is translated once more with its note. The chapter is then current
-against the revised source. A translation whose paragraph count differs from
+finds wrong is translated once more with its note. When the translation review
+is on, the locale reader then reads the new paragraphs, each with one neighbour,
+without the source. Its warnings go to the locale reviser, and the paragraphs the
+reviser changed are read again, for at most two rounds, as in a chapter's review
+(`translate.md`). The chapter is then current against the revised source. A translation whose paragraph count differs from
 the source cannot be paired by position: its locale reports `stale`, and
 `translate next <book> <locale>` translates the chapter whole again. A
 translation whose new paragraphs were not all returned (`partial`) or whose

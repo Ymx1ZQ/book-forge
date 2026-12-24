@@ -126,7 +126,8 @@ class ReleasedCallTests(CleanTree, NoteFixture):
             revision(p3=dash.P3_DASHED, p4=dash.P4_DASHED), revision(p3=dash.P3_FIXED, p4=dash.P4_FIXED),
         ])
         self.revise(provider)
-        self.assertEqual(provider.kinds(), ["revise", "revise", "check"])
+        # The sequence check reads the paragraphs the revision changed before promotion (M164).
+        self.assertEqual(provider.kinds(), ["revise", "revise", "check", "sequence"])
 
     def attempts(self):
         return json.loads((self.project / ".book-forge/plan.json").read_text())["attempts"]
@@ -145,7 +146,8 @@ class ReleasedCallTests(CleanTree, NoteFixture):
             self.assertEqual(receipt["provider"], "openrouter")
         report = self.bf.telemetry_report(self.project)
         self.assertEqual(report["calls"]["unattributed"], [])
-        self.assertEqual((report["calls"]["accepted"], report["calls"]["with_receipts"]), (3, 3))
+        # The reviser, its repair, the technical editor and the sequence re-read.
+        self.assertEqual((report["calls"]["accepted"], report["calls"]["with_receipts"]), (4, 4))
         self.assertEqual(report["violations"], [])
         self.assertTrue(report["valid"])
 
@@ -153,7 +155,7 @@ class ReleasedCallTests(CleanTree, NoteFixture):
         self.author_commits_everything()
         with self.bf._engine_step(self.project, f"revise {self.book} CH-0001"):
             self.revise_with_repair()
-        self.assertEqual(sum(path.endswith("/execution-receipt.json") for path in self.tracked()), 3)
+        self.assertEqual(sum(path.endswith("/execution-receipt.json") for path in self.tracked()), 4)
         self.assertClean("revise --note")
 
 

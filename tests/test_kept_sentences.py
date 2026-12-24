@@ -116,7 +116,7 @@ class NoteRevisionTests(KeptFixture):
         self.keep(KEPT)
         provider = Provider([revision(p2=P2_RESTORED)])
         report = self.note(provider)
-        self.assertEqual(provider.kinds(), ["revise", "check"])
+        self.assertEqual(provider.kinds(), ["revise", "check", "sequence"])
         self.assertEqual(provider.tasks("revise")[0]["keep"], [KEPT])
         self.assertEqual(report["changed"], [2])
         self.assertIn(P2_RESTORED, self.path().read_text())
@@ -133,7 +133,7 @@ class NoteRevisionTests(KeptFixture):
         self.keep(KEPT)
         provider = Provider([revision(p2=P2_DROPPED), revision(p2=P2_RESTORED)])
         report = self.note(provider)
-        self.assertEqual(provider.kinds(), ["revise", "revise", "check"])
+        self.assertEqual(provider.kinds(), ["revise", "revise", "check", "sequence"])
         repair = provider.tasks("revise")[1]
         self.assertEqual(repair["allowed"], [2])
         (note,) = repair["notes"]
@@ -162,7 +162,7 @@ class NoteRevisionTests(KeptFixture):
             revision(p2=P2_RESTORED, p4=P4_FIXED),
         ])
         report = self.note(provider, paragraphs=(2, 3, 4))
-        self.assertEqual(provider.kinds(), ["revise", "revise", "check"])
+        self.assertEqual(provider.kinds(), ["revise", "revise", "check", "sequence"])
         repair = provider.tasks("revise")[1]
         self.assertEqual(repair["allowed"], [2, 4])
         self.assertEqual([row["id"] for row in repair["notes"]], ["DASHES", "KEEP"])

@@ -58,6 +58,8 @@ class Provider:
             kind, value = "critic", {"findings": [], "verdict": "faithful"}
         elif role == "locale-reader":
             kind, value = "reader", {"summary": "letto", "followed": True, "stumbles": []}
+        elif role == "sequence-checker":
+            kind, value = "sequence", {"findings": []}
         else:
             kind, value = role, {}
         self.asked.append(kind)
