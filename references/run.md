@@ -244,7 +244,7 @@ pid=$(cat .book-forge/advance-<id>.lock 2>/dev/null) && kill -0 "$pid" 2>/dev/nu
 
 Name log files after the project, never `/tmp/advance.log`: another book may be running on the same machine, and a shared path means one session's `kill $(cat /tmp/advance.pid)` stops the other one's work.
 
-`advance` refuses to start while another driver holds the same book and names the pid that holds it. Do not work around that: two drivers contend for the same claims, one orphans the other's attempt, and both pay for work that is discarded. A lock left by a dead process is stale and taken over automatically.
+`advance`, `run` and `translate next|run` refuse to start while another driver holds the same book, and name the pid that holds it. `run` with no `--book` holds every book. Drafting and translating the same book therefore run one after the other, never side by side. Do not work around that: two drivers contend for the same claims, one orphans the other's attempt, and both pay for work that is discarded. A lock left by a dead process is stale and taken over automatically.
 
 It ends by printing what it produced — stages completed, outline chapters, chapter contracts, manuscript chapters, cost, and whether the book is ready to write — so there is nothing to go and check afterwards. Report that line.
 

@@ -7633,10 +7633,19 @@ In a pilot project, a chapter set in 2015 had its point-of-view character keep h
 - [~] Measured with real calls before install. On the pilot chapter that broke the line, the reader flags the number. On the chapters around it, the new findings are counted and each is judged real or false.
 - [~] Tests: later reveals reach both envelopes, earlier ones do not, and the envelope stays inside the role's budget on a long book.
 
-### M172 — `run` refuses a second driver on the same book 🔄
+### M172 — `run` refuses a second driver on the same book ✅
 
 A pilot project asked whether `translate next` could run while `run --book --next` was drafting. `translate`, `advance`, `restore`, the continuity ledger and repair, and `sequence-check` hold the per-book driver lock. `run` does not. A second driver therefore starts beside `run` instead of exiting. The plan is written as load, change, atomic write, with no lock between processes, so two drivers lose each other's attempt rows. Their auto-commits also collide on git's index lock.
 
-- [~] `run` holds the driver lock of the book it drives. With no `--book`, it holds the lock of every book. With `--task`, it holds the lock of the task's book. A second driver on that book exits with the sentence naming the live pid.
-- [~] The lock is reentrant within one process. `advance` calls `run`'s step while it holds the lock, and the nested exit must not release the outer hold.
-- [~] Tests: `run` refuses while another live pid holds the book; `advance` keeps its lock across the nested `run`; the lock is gone after `run` ends, whether it succeeds or fails.
+- [x] `run` holds the driver lock of the book it drives. With no `--book`, it holds the lock of every book. With `--task`, it holds the lock of the task's book. A second driver on that book exits with the sentence naming the live pid.
+- [x] The lock is reentrant within one process. `advance` calls `run`'s step while it holds the lock, and the nested exit must not release the outer hold.
+- [x] Tests: `run` refuses while another live pid holds the book; `advance` keeps its lock across the nested `run`; the lock is gone after `run` ends, whether it succeeds or fails.
+
+Result:
+- `run_next` holds the driver lock of each book it may change, through `_run_driven_books`: the task's book, the named book, or every book.
+- `_advance_lock` yields without writing or releasing when this process already holds the book. So `advance` keeps its hold across the `run` step it calls.
+- `references/run.md` and `references/lifecycle.md` now name `run` among the drivers that refuse.
+- New `tests/test_run_lock.py`, 6 tests.
+- The lock refuses a second driver. It does not make two drivers on one book safe: the plan still has no lock between processes.
+
+**Suite 1873: OK.**

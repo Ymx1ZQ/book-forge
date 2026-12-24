@@ -13003,9 +13003,14 @@ def _advance_lock(root: Path, book_id: str):
             holder = int(path.read_text(encoding="utf-8").split()[0])
         except (ValueError, IndexError, OSError):
             holder = 0
-        if holder and holder != os.getpid() and _pid_alive(holder):
+        if holder == os.getpid():
+            # Already held by this process: `advance` drives its chapters through
+            # `run`'s step. The outer hold releases it; a nested exit must not.
+            yield
+            return
+        if holder and _pid_alive(holder):
             raise AdvanceBusy(
-                f"another driver (advance or translate) is already driving {book_id} (pid {holder}); "
+                f"another driver (advance, run or translate) is already driving {book_id} (pid {holder}); "
                 "wait for it rather than starting a second one — two drivers on one book "
                 "contend for the same claims"
             )
@@ -13606,6 +13611,27 @@ def run_next(
     refusals of this kind and leave at once, as before.
     """
     root = _project_root(project)
+    with contextlib.ExitStack() as held:
+        for driven in _run_driven_books(root, book_id, task_id):
+            held.enter_context(_advance_lock(root, driven))
+        return _run_next_retrying(root, book_id=book_id, task_id=task_id, provider=provider)
+
+
+def _run_driven_books(root: Path, book_id: str | None, task_id: str | None) -> list[str]:
+    """The books a `run` step may change, each of which it holds against a second driver.
+
+    `run` took no lock, so `translate` started beside it and the two lost each
+    other's plan rows. A task names its book; a bare `run` may pick any book.
+    """
+    if task_id:
+        match = re.match(r"[A-Z]+-(BOOK-\d{4})", task_id)
+        return [match.group(1)] if match else []
+    if book_id:
+        return [book_id]
+    return sorted(str(book["id"]) for book in list_books(root))
+
+
+def _run_next_retrying(root: Path, *, book_id: str | None, task_id: str | None, provider) -> dict[str, object]:
     refused: dict[str, int] = {}
     while True:
         seen = len(_load_plan(root)["attempts"])
