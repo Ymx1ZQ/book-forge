@@ -4454,8 +4454,10 @@ def adopt_artifact(
     a dependent an adopt without the flag left stale is confirmed (M152).
 
     Adopting a translation also pins it to the locale's present style, glossary
-    and metadata: the person adopting it accepts it as it reads under them. Its
-    source pin is left alone; a source change is carried by its own rules.
+    and metadata, and to the present text of the previous chapter's translation:
+    the person adopting it accepts it as it reads under them and after that chapter
+    (M166). A sweep that adopts each changed translation in book order leaves none
+    stale. Its source pin is left alone; a source change is carried by its own rules.
 
     With `accept_canon` a source chapter is pinned in the same way to the canon it
     imports as that canon stands now (M165). A closed chapter is never rewritten by
@@ -4494,7 +4496,7 @@ def adopt_artifact(
         index = rebuild_indexes(root)
         pins = artifact.setdefault("dependency_hashes", {})
         for dependency in artifact.get("dependencies", []):
-            if is_source or str(dependency).startswith("LOCALE-"):
+            if is_source or not str(dependency).startswith("SOURCE-"):
                 present = _dependency_hash(root, dependency, registry, index)
                 if pins.get(dependency) != present:
                     pins[dependency] = present
@@ -4534,6 +4536,7 @@ def reconcile_artifacts(project: Path | str) -> list[str]:
     index = rebuild_indexes(root)
     registry = _artifact_registry(root)
     direct_stale: set[str] = set()
+    moved: dict[str, list[str]] = {}
     promoted_hashes: dict[str, set[str]] | None = None
     for artifact_id, artifact in registry["artifacts"].items():
         target = root / artifact["path"]
@@ -4558,20 +4561,31 @@ def reconcile_artifacts(project: Path | str) -> list[str]:
             current_dependency = _dependency_hash(root, dependency, registry, index)
             if current_dependency != artifact["dependency_hashes"].get(dependency):
                 direct_stale.add(str(artifact_id))
+                moved.setdefault(str(artifact_id), []).append(str(dependency))
     revdeps = _read_json(root / ".book-forge" / "revdeps.json")["dependencies"]
-    stale = set(direct_stale)
-    frontier = list(direct_stale)
-    while frontier:
-        dependency = frontier.pop()
-        for consumer in revdeps.get(dependency, []):
-            if consumer not in stale:
-                stale.add(consumer)
-                frontier.append(consumer)
+    # Each stale row is traced to the rows stale on their own account that it
+    # follows (M166): one list for every row sent a person after the canon when a
+    # translation chain was the cause.
+    through: dict[str, set[str]] = {}
+    for origin in direct_stale:
+        through.setdefault(origin, set()).add(origin)
+        frontier, seen = [origin], {origin}
+        while frontier:
+            dependency = frontier.pop()
+            for consumer in revdeps.get(dependency, []):
+                if consumer not in seen:
+                    seen.add(consumer)
+                    through.setdefault(consumer, set()).add(origin)
+                    frontier.append(consumer)
+    stale = set(through)
     _write_json(root / ".book-forge" / "artifact-deps.json", registry)
-    _write_json(
-        root / ".book-forge" / "currentness.json",
-        {"schema": 1, "artifacts": {artifact_id: {"current": artifact_id not in stale, "causes": sorted(direct_stale) if artifact_id in stale else []} for artifact_id in sorted(registry["artifacts"])}},
-    )
+    rows: dict[str, dict[str, object]] = {}
+    for artifact_id in sorted(registry["artifacts"]):
+        row: dict[str, object] = {"current": artifact_id not in stale, "causes": sorted(through.get(artifact_id, set()))}
+        if artifact_id in moved:
+            row["moved"] = sorted(set(moved[artifact_id]))
+        rows[artifact_id] = row
+    _write_json(root / ".book-forge" / "currentness.json", {"schema": 1, "artifacts": rows})
     return sorted(stale)
 
 

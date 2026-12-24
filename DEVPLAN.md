@@ -7533,11 +7533,17 @@ Result:
 - **Suite 1834: OK.**
 
 
-### M166 — Adopting a translation accepts it after the chapter before it, and a stale row names its own cause 🔄
+### M166 — Adopting a translation accepts it after the chapter before it, and a stale row names its own cause ✅
 
 Seen on the same pilot project. A reader sweep fixed lines in all twelve Italian chapters and adopted each one in book order. Each translation depends on the translation of the chapter before it, the text its opening was written to follow, and adopting a translation re-pinned only its locale files. Every chapter from the second on therefore stood on the old text of the chapter before, and the sweep left eleven translations stale. The fix was eleven more adopts with `--keep-translations`. When a canon repair later made eleven sources stale, `currentness.json` gave every stale row the same twelve causes (every row stale on its own account), so the person read the whole list as the canon's doing.
 
-- [~] Adopting a translation also pins it to the present text of the previous chapter's translation: whoever adopts it accepts it as it reads after that chapter. A sweep that adopts each changed translation in book order leaves none stale. The re-pinned row goes in the journal's `repinned` with the locale files.
-- [~] In `currentness.json` a stale row's `causes` lists only the rows it is stale through: itself when its own pins moved, otherwise the stale rows upstream of it. A row whose own pins moved lists those dependencies as `moved`.
-- [~] Tests: adopting the translations of a sweep in book order leaves none stale; out of order, the one adopted before its predecessor stays stale; `causes` and `moved` on a direct and an inherited row.
-- [~] `references/lifecycle.md` says what adopting a translation accepts and what `causes` and `moved` mean.
+- [x] Adopting a translation also pins it to the present text of the previous chapter's translation: whoever adopts it accepts it as it reads after that chapter. A sweep that adopts each changed translation in book order leaves none stale. The re-pinned row goes in the journal's `repinned` with the locale files.
+- [x] In `currentness.json` a stale row's `causes` lists only the rows it is stale through: itself when its own pins moved, otherwise the stale rows upstream of it. A row whose own pins moved lists those dependencies as `moved`.
+- [x] Tests: editing and adopting the translations one by one in book order leaves none stale; a translation edited after the next one was adopted leaves that one stale, with the edited one as `moved`; `causes` and `moved` on a direct and an inherited row.
+- [x] `references/lifecycle.md` says what adopting a translation accepts and what `causes` and `moved` mean.
+
+Result:
+- **Adopt.** Adopting a translation re-pins every dependency except its source: the locale files and the previous chapter's translation. The pin follows the file on disk, so a chapter fixed after the next one was adopted leaves that next one stale, with the fixed chapter as `moved`.
+- **Causes.** Each stale row's `causes` lists only the rows it inherits from: the source an adopt has not yet confirmed, not every stale row in the project. Where none of its own pins moved, `moved` is absent.
+- **On the pilot project's copy,** eleven source adopts and eleven translation adopts with `--keep-translations` took the stale list from 23 to 0. With this change, the sweep's own adopts would have left no translation stale.
+- **Suite 1837: OK.**

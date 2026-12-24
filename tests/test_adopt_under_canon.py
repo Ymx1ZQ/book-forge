@@ -13,9 +13,8 @@ STYLE = (
 )
 
 
-class AdoptUnderCanonTests(AdvanceFixture):
-    """Two chapters closed and translated; then a canon row they import changes,
-    as a canon repair changes it, and their prose does not."""
+class TranslatedFixture(AdvanceFixture):
+    """Two chapters closed and translated, everything current."""
 
     def setUp(self):
         super().setUp()
@@ -27,6 +26,17 @@ class AdoptUnderCanonTests(AdvanceFixture):
         self.source = f"SOURCE-{self.book}-CH-0001"
         self.translation = f"TRANSLATION-{self.book}-CH-0001-it"
         self.assertEqual(self.bf.reconcile_artifacts(self.project), [])
+
+    def currentness(self):
+        return json.loads((self.project / ".book-forge/currentness.json").read_text())["artifacts"]
+
+
+class AdoptUnderCanonTests(TranslatedFixture):
+    """Then a canon row they import changes, as a canon repair changes it, and
+    their prose does not."""
+
+    def setUp(self):
+        super().setUp()
         self.prose = (self.dir / "manuscript/chapters/CH-0001.md").read_bytes()
         kernel = self.project / "universe/kernel.md"
         kernel.write_text(kernel.read_text(encoding="utf-8").rstrip() + "\nThe pier closed in winter.\n", encoding="utf-8")
@@ -79,6 +89,42 @@ class AdoptUnderCanonTests(AdvanceFixture):
         self.assertNotIn("repinned", result)
         self.assertIn(self.source, result["stale"])
         self.assertIn(self.translation, result["stale"])
+
+    def test_each_stale_row_names_the_rows_it_is_stale_through(self):
+        rows = self.currentness()
+        self.assertEqual(rows[self.source]["causes"], [self.source])
+        self.assertTrue(rows[self.source]["moved"])
+        self.assertTrue(all("#" in name for name in rows[self.source]["moved"]))
+        self.assertIn(self.source, rows[self.translation]["causes"])
+        self.assertNotIn("moved", rows[self.translation])
+        self.assertNotIn(f"SOURCE-{self.book}-CH-0002", rows[self.translation]["causes"])
+
+
+class AdoptAfterThePreviousChapterTests(TranslatedFixture):
+    """A reader sweep fixes lines in each translation and adopts it (M166)."""
+
+    def fix(self, chapter):
+        path = self.dir / f"translations/it/chapters/{chapter}.md"
+        path.write_text(path.read_text(encoding="utf-8").rstrip() + "\n\nUna riga corretta.\n", encoding="utf-8")
+        return self.bf.adopt_artifact(self.project, f"TRANSLATION-{self.book}-{chapter}-it", reason="reader sweep")
+
+    def test_a_sweep_adopted_in_book_order_leaves_no_translation_stale(self):
+        self.fix("CH-0001")
+        result = self.fix("CH-0002")
+
+        self.assertIn(self.translation, result["repinned"])
+        self.assertEqual(result["stale"], [])
+        self.assertEqual(self.bf.reconcile_artifacts(self.project), [])
+
+    def test_a_chapter_fixed_after_the_next_was_adopted_leaves_the_next_stale(self):
+        second = f"TRANSLATION-{self.book}-CH-0002-it"
+        self.fix("CH-0002")
+        result = self.fix("CH-0001")
+
+        self.assertEqual(result["stale"], [second])
+        row = self.currentness()[second]
+        self.assertEqual(row["causes"], [second])
+        self.assertEqual(row["moved"], [self.translation])
 
 
 if __name__ == "__main__":
