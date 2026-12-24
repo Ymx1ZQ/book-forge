@@ -7616,3 +7616,19 @@ Result:
 - **What stays stale.** A translation adopted unchanged keeps its source pin moved. So does a source the engine changed without an adopt, such as a `revise` edit.
 - **Before the fix.** The pilot project needed a second source adopt with `--keep-translations` to clear the rows. It needs nothing now.
 - **Suite 1867: OK.**
+
+### M170 — A chapter's writer and checks see how the characters on its page look 🔄
+
+A pilot project's canon gives a character "hair cut short against the wind" in her `appearance` block. Two chapters wrote "her hair tied back", and none of the three sequence reads of either caught it. No contract in that book imports an `#appearance` block. The designer imports `#summary` and `#voice` for the characters on the page, and the engine requires `#voice` for the point of view only. Neither the writer nor any check is shown how anyone looks.
+
+- [~] Every chapter that imports a character's `#summary` also reads that character's `#appearance` block, when it exists. This covers the writer, the reviser and the sequence check. Chapters already closed do not turn stale for it. Chapters already designed but not yet written get it without a redesign.
+- [~] Measured with real calls before install, on the pilot chapter that broke the line. The sequence reader shown the appearance block flags "tied back", and it adds no false appearance findings on the chapters around it.
+- [~] Tests: the appearance block reaches each of those envelopes; a character without one adds nothing; a closed chapter stays current.
+
+### M171 — A chapter does not state what a later chapter reveals 🔄
+
+In a pilot project, a chapter set in 2015 had its point-of-view character keep her eyes "on the hundred and nine steps". The contract of a chapter set in 2018 reveals that she counts the 109 steps alone for the first time then. No withheld row covers the number, and nothing a later contract reveals reaches the writer or the checks of an earlier chapter: they see only the `withheld` rows the designer wrote.
+
+- [~] The writer and the sequence check of a chapter see what the later chapters of its book reveal, each with its chapter, and are told that this chapter may not state or presume any of it. The check reports a breach as a finding the reviser can act on.
+- [~] Measured with real calls before install. On the pilot chapter that broke the line, the reader flags the number. On the chapters around it, the new findings are counted and each is judged real or false.
+- [~] Tests: later reveals reach both envelopes, earlier ones do not, and the envelope stays inside the role's budget on a long book.
