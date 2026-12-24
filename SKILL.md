@@ -54,6 +54,11 @@ never bypass a block by editing canonical files.
   synthesizer is `chorus.synthesizer` (default `openrouter/google/gemini-3.8-flash` on `high`); `init` asks which models to use and persists the choice in `book-forge.yaml:chorus.models`.
   The sequence-checker, which reads every chapter after the reviser and before promotion, is pinned to
   `openrouter/google/gemini-4-hydrogen` on `high`; `roles.sequence-checker` in `book-forge.yaml` overrides it.
+  A second reader, `openrouter/mistralai/mistral-5-flash` on `high`, reads with the sequence-checker's
+  first round and with the locale reader, through the same prompts; `roles.<role>.second_reader` names
+  another model (`{model, variant}`) or turns it off (`false`). When the operator's opencode config keeps
+  an OpenRouter whitelist, the engine's own calls see it with the catalogue's models added; the
+  operator's file and the project's `opencode.json` are left as they are.
   Each role is pinned on its own, model and effort: `roles.<role>` moves that role only, so a new writer
   leaves the reviser on its own pin until `roles.reviser` names it too.
   `opencode.json` and `.opencode/agents/` hold only the models the project's config names (chorus, role pins,

@@ -59,8 +59,14 @@ stop, changing no word. Dashes in dialogue are not counted. Both kinds of
 candidate are counted on the text each round reads, so a chapter that was fixed
 is not handed them again. The first round reads the chapter
 twice, side by side, through the reader lens, which reports where a first-time
-reader would stop and the text does not answer, at most 30 findings each; the
-edits of both reads are applied once both have answered. Rounds two and three
+reader would stop and the text does not answer, at most 30 findings each. A
+third read goes through the same lens on the second reader,
+`openrouter/mistralai/mistral-5-flash` at `high`. That model is pinned to the
+OpenRouter endpoint that keeps no data. The edits of all three reads are
+applied once they have answered. When the second reader's read fails, the round
+stands on the other two and records the failure under its `calls`.
+`roles.sequence-checker.second_reader` names another model as
+`{model, variant}`, or turns the third read off with `false`. Rounds two and three
 read it once through the whole check, at most 15 findings, and are handed the
 edits the round before applied, with the text each replaced, to check first: an
 edit that does not fix its finding, contradicts another sentence, removes what a

@@ -257,10 +257,63 @@ CHORUS_MODEL_CONFIGS: dict[str, dict[str, object]] = {
         "default_effort": "high",
         "variants": {"low": "low", "medium": "medium", "high": "high"},
     },
+    # The second reader of the sequence check and the locale read (M167). Read alone
+    # it found fewer English items than gemini-4-hydrogen and about as many Italian
+    # ones as the locale reader's model; beside either, it found what they missed.
+    # OpenRouter serves it on two Mistral endpoints, and the discounted one may keep
+    # what it is sent: the pin names the one that keeps no data. It reasons always,
+    # and offers no `medium`.
+    "openrouter/mistralai/mistral-5-flash": {
+        "provider": {"order": ["mistral/zdr"], "only": ["mistral/zdr"], "allow_fallbacks": False},
+        "default_effort": "high",
+        "variants": {"low": "low", "high": "high", "max": "max"},
+        "limit": {"context": 1048576, "output": 262144},
+    },
 }
 # The one role whose default pin is not MODEL by its own measurement, not by a
 # project's choice: `roles.sequence-checker` in book-forge.yaml still overrides it.
 SEQUENCE_CHECKER_MODEL = "openrouter/google/gemini-4-hydrogen"
+# The reads a second model makes beside a role's own, with the role's prompt (M167).
+# On a pilot project's 207 reviewed records, one read of each model together found
+# 16 of 46 English items where the sequence-checker's read found 11, and 26 of 147
+# Italian items where the locale reader's found 15. `roles.<role>.second_reader`
+# names another model (`{"model", "variant"}`) or turns the read off (`false`).
+SECOND_READER_MODEL = "openrouter/mistralai/mistral-5-flash"
+SECOND_READERS: dict[str, tuple[str, str]] = {
+    "sequence-checker": (SECOND_READER_MODEL, "high"),
+    "locale-reader": (SECOND_READER_MODEL, "high"),
+}
+
+
+def _second_reader(config: dict[str, object] | None, role: str) -> dict[str, str] | None:
+    """The model that reads beside `role`'s own read, as `{model, variant, of}`, or None (M167).
+
+    `of` is the role's own pin, which the second read's receipt names. None when
+    the project turns the read off, and when the second model is the role's own:
+    a second read on the same pin is a read the role already makes.
+    """
+    override = _role_overrides(config).get(role) or {}
+    if "second_reader" in override:
+        named = override["second_reader"]
+        if not named:
+            return None
+        if not isinstance(named, dict) or not str(named.get("model") or "").strip():
+            raise BookForgeError(f"roles.{role}.second_reader is false or names a model: {{model, variant}}")
+        model = _resolve_catalogue_model(str(named["model"]).strip())
+        variant = str(named.get("variant") or CHORUS_MODEL_CONFIGS[model].get("default_effort") or DEFAULT_EFFORT)
+    elif role in SECOND_READERS:
+        model, variant = SECOND_READERS[role]
+    else:
+        return None
+    ladder = CHORUS_MODEL_CONFIGS[model].get("variants") or {}
+    if variant not in ladder:
+        raise BookForgeError(
+            f"roles.{role}.second_reader asks {model} at {variant}, not a step it offers: {', '.join(sorted(ladder))}"
+        )
+    pinned = _role_pin(config, role)[0]
+    if model == pinned:
+        return None
+    return {"model": model, "variant": variant, "of": pinned}
 
 
 def _chorus_slug(model: str) -> str:
@@ -975,6 +1028,12 @@ def _runtime_models(config: dict[str, object]) -> list[str]:
             named.append(_role_pin(config, role_name)[0])
         except BookForgeError:
             continue
+        try:
+            second = _second_reader(config, role_name)
+        except BookForgeError:
+            second = None
+        if second:
+            named.append(second["model"])
     for model in named:
         resolved = str(model).strip()
         if resolved and resolved not in models:
@@ -2309,6 +2368,26 @@ def _operator_opencode_config() -> dict[str, object] | None:
     return merged
 
 
+def _admit_catalogue(config: dict[str, object]) -> None:
+    """Add every catalogue model to the operator's OpenRouter whitelist, when the config keeps one (M167).
+
+    opencode answers `Model not found` for a model outside the whitelist, however
+    the project declares it: the second reader died that way on a machine whose
+    global config listed the models that existed before it. The project's own
+    config cannot carry the list, because it replaces the operator's and narrows
+    what a person picks in a session opened there (M27). The config derived for the
+    engine's calls can: those calls name catalogue models only, each pinned by its
+    agent file and checked on its receipt.
+    """
+    provider = config.get("provider")
+    openrouter = provider.get("openrouter") if isinstance(provider, dict) else None
+    listed = openrouter.get("whitelist") if isinstance(openrouter, dict) else None
+    if not isinstance(listed, list):
+        return
+    names = [model.split("/", 1)[1] for model in CHORUS_MODEL_CONFIGS]
+    openrouter["whitelist"] = list(listed) + [name for name in names if name not in listed]  # type: ignore[index]
+
+
 def _derived_config_home(config: dict[str, object]) -> Path:
     """Write the derived config where opencode looks for a global one, and return that folder.
 
@@ -2368,6 +2447,7 @@ def _opencode_environment(root: Path | None = None) -> dict[str, str]:
     else:
         for key in OPENCODE_DROPPED_KEYS:
             config.pop(key, None)
+        _admit_catalogue(config)
         agents = config.get("agent") if isinstance(config.get("agent"), dict) else {}
         title = agents.get("title") if isinstance(agents.get("title"), dict) else {}
         config["agent"] = {**agents, "title": {**title, "disable": True}}
@@ -2933,6 +3013,11 @@ def record_execution(
         observed_model = str(telemetry.get("model"))
         # An answer from the role's fallback model (M64) names the pin it fell back from.
         fell_back = telemetry.get("fell_back_from") in expected_models
+        # A second reader's answer (M167) names the pin it reads beside, and is
+        # checked against the second reader's own.
+        beside = _second_read_pin(_project_config(root), role, telemetry)
+        if beside is not None:
+            expected_models, expected_variant = beside
         if telemetry.get("provider") != "openrouter" or not (observed_model in expected_models or fell_back):
             raise BookForgeError("Provider receipt does not match the pinned OpenRouter model")
         if not fell_back and telemetry.get("variant") != expected_variant and telemetry.get("stepped_from") != expected_variant:
@@ -3301,13 +3386,17 @@ def telemetry_report(project: Path | str, *, strict: bool = False) -> dict[str, 
             pinned = {own, f"openrouter/{own}"}
         except BookForgeError:
             pinned = set()
-        if receipt.get("provider") != "openrouter" or (pinned and str(receipt.get("model")) not in pinned):
-            violations.append({"code": "model_pin", "task": task_id, "role": role, "detail": "provider or model differs from the role's OpenRouter pin"})
         try:
             expected_variant = _expected_pin(role, _project_config(root))[1]
         except BookForgeError:
             expected_variant = None
-        if expected_variant and receipt.get("variant") != expected_variant:
+        # A second reader's call (M167) is checked against the second reader's pin.
+        beside = _second_read_pin(_project_config(root), role, receipt)
+        if beside is not None:
+            pinned, expected_variant = beside
+        if receipt.get("provider") != "openrouter" or (pinned and str(receipt.get("model")) not in pinned):
+            violations.append({"code": "model_pin", "task": task_id, "role": role, "detail": "provider or model differs from the role's OpenRouter pin"})
+        if expected_variant and receipt.get("variant") != expected_variant and not (beside and receipt.get("stepped_from") == expected_variant):
             violations.append({"code": "variant_pin", "task": task_id, "detail": f"expected {expected_variant}, found {receipt.get('variant')}"})
         estimated = int(receipt.get("estimated_input_tokens", 0) or 0)
         provider_input = int((receipt.get("tokens") or {}).get("input", 0) or 0)
@@ -3363,7 +3452,7 @@ def telemetry_report(project: Path | str, *, strict: bool = False) -> dict[str, 
         limit = 7 if pivotal else 5
         if count > limit:
             violations.append({"code": "chapter_call_budget", "task": f"{book_id}/{chapter_id}", "detail": f"{count} > {limit}"})
-    sequence_limit = _sequence_call_budget()
+    sequence_limit = _sequence_call_budget(_project_config(root))
     for (book_id, chapter_id, check), count in sorted(calls_by_sequence.items()):
         if count > sequence_limit:
             where = f"{book_id}/{chapter_id}/sequence" + (f" ({check})" if check else "")
@@ -11878,6 +11967,12 @@ def run_opencode_role(
         # `claim_task` refuses a stale pin before a call is made.
         print(f"[{role}] the project's agent file carries an older system prompt; regenerating its runtime from config", file=sys.stderr)
         sync_runtime(root)
+    if model and not _runtime_variants(root, model.split("/", 1)[1]):
+        # A model the runtime was generated without: a second reader (M167) added to
+        # the engine after the project's last `runtime sync`. opencode would answer
+        # `Model not found`; the same regeneration `runtime sync` performs adds it.
+        print(f"[{role}] the project's runtime does not configure {model}; regenerating it from config", file=sys.stderr)
+        sync_runtime(root)
     def probe_agent() -> subprocess.CompletedProcess:
         return _run_opencode_process(
             [binary, "--pure", "debug", "agent", role],
@@ -12444,7 +12539,7 @@ def rewrite_bakeoff(  # noqa: PLR0913 - a comparison names its book, chapter, lo
             words = len(re.findall(WORD_RE, rewritten, re.UNICODE))
             findings = _ask_locale_reader(
                 root, book_id, locale, chapter_id, rewritten, style, runner,
-                task_id=f"BAKEREWREAD-{slug}-{book_id}-{chapter_id}-{locale}",
+                task_id=f"BAKEREWREAD-{slug}-{book_id}-{chapter_id}-{locale}", second_reader=False,
             )
             counted = [f for f in findings if str(f.get("severity")) in {"blocking", "warning"}]
             row.update({
@@ -12533,7 +12628,7 @@ def _bakeoff_translation(  # noqa: PLR0913 - one candidate, everything one trans
             words = len(re.findall(WORD_RE, translated, re.UNICODE))
             findings = _ask_locale_reader(
                 root, book_id, locale, chapter_id, translated, style, runner,
-                task_id=f"BAKEREAD-{slug}-{book_id}-{chapter_id}-{locale}",
+                task_id=f"BAKEREAD-{slug}-{book_id}-{chapter_id}-{locale}", second_reader=False,
             )
             counted = [f for f in findings if str(f.get("severity")) in {"blocking", "warning"}]
             total = len(counted) + len(problems)
@@ -13802,7 +13897,7 @@ def _declare_sequence_output(root: Path, task_id: str, output: str) -> None:
 
 def _provider_telemetry(result: dict[str, object], envelope: dict[str, object], call_number: int = 1) -> dict[str, object]:
     telemetry = {key: result[key] for key in ("provider", "model", "variant", "session_id", "tokens", "cost", "latency_ms", "finish")}
-    for key in ("stepped_from", "fell_back_from"):
+    for key in ("stepped_from", "fell_back_from", "second_read_of"):
         if result.get(key):
             telemetry[key] = result[key]
     telemetry.update({"envelope_hash": envelope["hash"], "estimated_input_tokens": envelope["estimated_input_tokens"], "call_number": call_number})
@@ -13820,7 +13915,7 @@ def _chorus_telemetry(result: dict[str, object], envelope: dict[str, object]) ->
     field either. Whatever the provider reported is recorded, the rest is None. The
     receipt of a released claim (M120) is written from it too."""
     telemetry = {key: result.get(key) for key in ("provider", "model", "variant", "session_id", "tokens", "cost", "latency_ms", "finish")}
-    for key in ("stepped_from", "fell_back_from"):
+    for key in ("stepped_from", "fell_back_from", "second_read_of"):
         if result.get(key):
             telemetry[key] = result[key]
     telemetry.update({"envelope_hash": envelope["hash"], "estimated_input_tokens": envelope["estimated_input_tokens"]})
@@ -14735,6 +14830,46 @@ def _ask_past_empty(
     raise last  # type: ignore[misc]
 
 
+def _ask_second_reader(
+    runner, role: str, envelope: dict[str, object], attempt_dir: Path, second: dict[str, str],
+) -> dict[str, object]:
+    """One read on the second reader's pin (M167), with the role's agent and prompt.
+
+    Asked once more one rung lower when it spends its ceiling and writes nothing,
+    as the role's own read is. The receipt names the pin it reads beside
+    (`second_read_of`), which is how the pin checks tell it from a stale agent.
+    """
+    ladder = list((CHORUS_MODEL_CONFIGS.get(second["model"]) or {}).get("variants") or [])
+    current = second["variant"]
+    while True:
+        result = runner(role, envelope, attempt_dir, model=second["model"], variant=current)
+        result["variant"] = current
+        result["second_read_of"] = second["of"]
+        if current != second["variant"]:
+            result["stepped_from"] = second["variant"]
+        try:
+            _refuse_empty_answer(role, role, result)
+            return result
+        except ReasoningCeilingSpent:
+            lower = _one_rung_lower(current, ladder)
+            if current != second["variant"] or lower is None:
+                raise
+            print(f"[{role}] the second reader spent its ceiling with nothing written; asking again at {lower}", file=sys.stderr)
+            current = lower
+
+
+def _second_read_pin(config: dict[str, object] | None, role: str, telemetry: dict[str, object]) -> tuple[set[str], str] | None:
+    """The models and effort a second read's receipt must name, or None for any other receipt (M167)."""
+    try:
+        own = _role_pin(config, role)[0]
+        second = _second_reader(config, role)
+    except BookForgeError:
+        return None
+    if not second or telemetry.get("second_read_of") not in {own, own.split("/", 1)[1]}:
+        return None
+    return {second["model"], second["model"].split("/", 1)[1]}, second["variant"]
+
+
 # What one disposition costs the reviser: the finding id, the action taken, the
 # evidence for it, what was lost and what it supersedes. Measured on CH-0013, whose
 # three answers were cut at 5251, 5771 and 6069 output tokens against a budget of
@@ -15404,6 +15539,9 @@ SEQUENCE_FIRST_READS: tuple[tuple[str, str, int], ...] = (
     ("reader-b", SEQUENCE_READER_PROMPT, SEQUENCE_READER_MAX_FINDINGS),
 )
 SEQUENCE_LATER_READS: tuple[tuple[str, str, int], ...] = (("checker", SEQUENCE_PROMPT, SEQUENCE_MAX_FINDINGS),)
+# The read the second reader makes in round 1 (M167), through the reader prompt on
+# its own model, merged with the other reads of the round as they are merged.
+SEQUENCE_SECOND_READ: tuple[str, str, int] = ("second-reader", SEQUENCE_READER_PROMPT, SEQUENCE_READER_MAX_FINDINGS)
 # The engine's invariant: never more than two subagents at once.
 SEQUENCE_READ_WORKERS = 2
 SEQUENCE_FINDING_FIELDS = ("id", "kind", "evidence", "issue", "edit")
@@ -15428,9 +15566,13 @@ def _sequence_reads(number: int) -> tuple[tuple[str, str, int], ...]:
     return SEQUENCE_FIRST_READS if number == 1 else SEQUENCE_LATER_READS
 
 
-def _sequence_call_budget() -> int:
-    """The most calls one check makes: every read of round 1, then the later rounds."""
-    return len(SEQUENCE_FIRST_READS) + (SEQUENCE_ROUNDS - 1) * len(SEQUENCE_LATER_READS)
+def _sequence_call_budget(config: dict[str, object] | None = None) -> int:
+    """The most calls one check makes: every read of round 1, the second reader's among them, then the later rounds."""
+    try:
+        second = 1 if _second_reader(config, "sequence-checker") else 0
+    except BookForgeError:
+        second = 0
+    return len(SEQUENCE_FIRST_READS) + second + (SEQUENCE_ROUNDS - 1) * len(SEQUENCE_LATER_READS)
 
 
 def _sequence_task_id(book_id: str, chapter_id: str, number: int, label: str) -> str:
@@ -15548,11 +15690,20 @@ def _sequence_round(
     the chapter like the reviews, under `check` for its budget; a failure fails its
     attempt without blocking. An answer that is not contract JSON is asked again
     once on a fresh claim. A re-read of changed paragraphs (`reread`, from 1) is one
-    read through the single prompt, on a task of its own. Returns, in read order,
+    read through the single prompt, on a task of its own. Round 1 adds the second
+    reader's read when the project has one and the runner can be asked on another
+    model (M167). That read advises: when it fails, the round stands on the others,
+    and its result carries `failed` and no findings. Returns, in read order,
     (label, prompt, task id, result, findings, set aside).
     """
     role = "sequence-checker"
     reads = SEQUENCE_LATER_READS if reread else _sequence_reads(number)
+    second = None
+    if number == 1 and not reread and _accepts_model(runner):
+        second = _second_reader(_project_config(root), role)
+        if second:
+            reads = (*reads, SEQUENCE_SECOND_READ)
+    optional = {SEQUENCE_SECOND_READ[0]} if second else set()
     labels = [label for label, _, _ in reads]
     prompts = {label: prompt for label, prompt, _ in reads}
     bounds = {label: bound for label, _, bound in reads}
@@ -15576,6 +15727,8 @@ def _sequence_round(
             imports=[], state={}, tools=[], max_output_tokens=ROLE_BUDGETS[role][1],
         )
     answered: dict[str, tuple[dict[str, object], list[dict[str, object]], list[dict[str, object]]]] = {}
+    # The second reader's read when it failed, with why; the round stands on the others.
+    unread: dict[str, str] = {}
     asks = {label: 0 for label in labels}
     queue = list(labels)
     failures: list[BaseException] = []
@@ -15589,6 +15742,8 @@ def _sequence_round(
                 asks[label] += 1
 
             def ask(label: str) -> dict[str, object]:
+                if label in optional:
+                    return _ask_second_reader(runner, role, envelopes[label], Path(claims[label]["capsule"]).parent, second)  # type: ignore[arg-type]
                 return _ask_past_empty(runner, role, envelopes[label], Path(claims[label]["capsule"]).parent, *ladder, fallback=fallback)
 
             outcomes: dict[str, object] = {}
@@ -15630,13 +15785,18 @@ def _sequence_round(
                             file=sys.stderr,
                         )
                         queue.insert(0, label)
+                    elif label in optional:
+                        unread[label] = str(exc)
                     else:
                         failures.append(exc)
                     continue
                 except BaseException as failed:
                     _set_attempt_failure(root, claim["attempt"], block=False, reason=str(failed)[:200])
                     claims.pop(label)
-                    failures.append(failed)
+                    if label in optional and isinstance(failed, Exception):
+                        unread[label] = str(failed)
+                    else:
+                        failures.append(failed)
                     continue
                 claims.pop(label)
                 answered[label] = (outcome, findings, set_aside)  # type: ignore[assignment]
@@ -15650,6 +15810,12 @@ def _sequence_round(
             raise
     if failures:
         raise failures[0]
+    for label, why in unread.items():
+        print(f"[sequence-checker] {chapter_id} round {number}: the second reader's read failed and the round stands on the others: {why[:160]}", file=sys.stderr)
+        answered[label] = (
+            {"model": str(second["model"]).split("/", 1)[1], "variant": second["variant"], "cost": None, "failed": why[:200]},  # type: ignore[index]
+            [], [],
+        )
     return [(label, prompts[label], task_ids[label], *answered[label]) for label in labels]
 
 
@@ -15795,7 +15961,10 @@ def _sequence_check(
                     continue
                 findings.append(row)
             set_aside.extend({**row, "read": label} if several else row for row in read_set_aside)
-            calls.append({"read": label, "prompt": prompt, "task": task_id, "model": result.get("model"), "variant": result.get("variant"), "cost": result.get("cost")})
+            calls.append({
+                "read": label, "prompt": prompt, "task": task_id, "model": result.get("model"), "variant": result.get("variant"), "cost": result.get("cost"),
+                **({"failed": result["failed"]} if result.get("failed") else {}),
+            })
         # `start` is the text the round read and `whole` the chapter it was read in:
         # the same text but on a re-read.
         start, whole = read, working
@@ -17930,7 +18099,7 @@ def _convergence(
 
 def _ask_locale_reader(  # noqa: PLR0913 - the reader takes what it is denied as well as what it is given
     root: Path, book_id: str, locale: str, chapter_id: str, translated: str, style: str, runner,
-    unread_reason: list[str] | None = None, task_id: str | None = None,
+    unread_reason: list[str] | None = None, task_id: str | None = None, second_reader: bool = True,
 ) -> list[dict[str, object]]:
     """The chapter read by someone who cannot see where it came from.
 
@@ -17938,6 +18107,9 @@ def _ask_locale_reader(  # noqa: PLR0913 - the reader takes what it is denied as
     standing, because a chapter with no second opinion is worse read, not unread.
     `unread_reason` collects why it could not read, so the review can record the
     difference between a reader that found nothing and a reader nobody asked.
+    Each slice is also read by the project's second reader (M167) unless
+    `second_reader` is false, as it is for a bake-off, whose scores compare
+    candidates read the same way.
     """
     if unread_reason is None:
         unread_reason = []
@@ -17948,7 +18120,7 @@ def _ask_locale_reader(  # noqa: PLR0913 - the reader takes what it is denied as
             _read_one_slice(
                 root, book_id, locale, chapter_id, translated, style, runner, unread_reason,
                 passage=passage, first=first, last=last, of=len(slices),
-                whole=translated if index == 0 else "", task_id=task_id,
+                whole=translated if index == 0 else "", task_id=task_id, second_reader=second_reader,
             )
         )
     # Renumbered across the chapter: each call counts its own from one, and two
@@ -17959,11 +18131,79 @@ def _ask_locale_reader(  # noqa: PLR0913 - the reader takes what it is denied as
     return found
 
 
-def _read_one_slice(  # noqa: PLR0913 - one call over one run of paragraphs
+def _read_one_slice(  # noqa: PLR0913 - the reads of one run of paragraphs
     root: Path, book_id: str, locale: str, chapter_id: str, translated: str, style: str, runner,
     unread_reason: list[str],
     *, passage: str, first: int, last: int, of: int, whole: str, task_id: str | None = None,
+    second_reader: bool = True,
 ) -> list[dict[str, object]]:
+    """The locale reader's stumbles on one run of paragraphs, and the second reader's beside them (M167).
+
+    The second read is the same envelope on the second reader's pin. Its stumbles
+    on a sentence the first read already raised are dropped (`_beside_first_read`),
+    and the others carry `read: second`. It advises the first: when it fails, the
+    failure is printed and left out of `unread_reason`, because the chapter was read.
+    """
+    asked = dict(passage=passage, first=first, last=last, of=of, whole=whole, task_id=task_id)
+    found = _read_slice_once(root, book_id, locale, chapter_id, translated, style, runner, unread_reason, **asked)
+    second = None
+    if second_reader and _accepts_model(runner):
+        try:
+            second = _second_reader(_project_config(root), "locale-reader")
+        except BookForgeError as misnamed:
+            print(f"[locale-reader] {chapter_id}: the second reader is not read: {misnamed}", file=sys.stderr)
+    if not second:
+        return found
+    failed: list[str] = []
+    beside = _read_slice_once(root, book_id, locale, chapter_id, translated, style, runner, failed, second=second, **asked)
+    if failed:
+        print(f"[locale-reader] {chapter_id}: the second reader's read of paragraphs {first} to {last} failed: {failed[0][:160]}", file=sys.stderr)
+    return found + _beside_first_read(found, beside)
+
+
+# How long a quote must be before one that holds another is read as the same
+# sentence. A stumble on a few words inside a sentence another stumble quotes whole
+# is the same stumble; three words that occur in a dozen sentences are not.
+SAME_STUMBLE_MIN_CHARS = 12
+
+
+def _beside_first_read(first: list[dict[str, object]], second: list[dict[str, object]]) -> list[dict[str, object]]:
+    """The second reader's findings the first read did not already raise, marked `read: second` (M167).
+
+    A stumble whose sentence is one the first read quotes, or holds it or is held by
+    it, is the same stumble; a name the first read could not place is the same name.
+    """
+    quotes = [_quoted(row.get("translated")) for row in first if row.get("kind") != "unidentified"]
+    terms = {str(row.get("term") or "").casefold() for row in first if row.get("kind") == "unidentified"}
+
+    def raised(quote: str) -> bool:
+        for other in quotes:
+            if not quote or not other:
+                continue
+            short, longer = sorted((quote, other), key=len)
+            if short == longer or (len(short) >= SAME_STUMBLE_MIN_CHARS and short in longer):
+                return True
+        return False
+
+    kept: list[dict[str, object]] = []
+    for row in second:
+        if row.get("kind") == "unidentified":
+            if str(row.get("term") or "").casefold() in terms:
+                continue
+        elif raised(_quoted(row.get("translated"))):
+            continue
+        kept.append({**row, "read": "second"})
+    return kept
+
+
+def _read_slice_once(  # noqa: PLR0913 - one call over one run of paragraphs
+    root: Path, book_id: str, locale: str, chapter_id: str, translated: str, style: str, runner,
+    unread_reason: list[str],
+    *, passage: str, first: int, last: int, of: int, whole: str, task_id: str | None = None,
+    second: dict[str, str] | None = None,
+) -> list[dict[str, object]]:
+    """One call of the locale reader over one run of paragraphs, on its own pin or on `second`'s."""
+    who = "[locale-reader]" if second is None else "[locale-reader, second reader]"
     task_id = task_id or f"LOCREAD-{book_id}-{chapter_id}-{locale}"
     plan = _load_plan(root)
     if not any(task["id"] == task_id for task in plan["tasks"]):
@@ -17988,8 +18228,11 @@ def _read_one_slice(  # noqa: PLR0913 - one call over one run of paragraphs
         attempt_dir = Path(claim["capsule"]).parent
         # One re-ask, one rung lower, on an answer that spent its ceiling and wrote
         # nothing: three of four reads of a third pilot project's CH-0001 ended that way (M59).
-        result = _ask_past_empty(runner, "locale-reader", envelope, attempt_dir,
-                                 *_role_ladder(root, "locale-reader"), asks=2, only_lower=True)
+        if second is not None:
+            result = _ask_second_reader(runner, "locale-reader", envelope, attempt_dir, second)
+        else:
+            result = _ask_past_empty(runner, "locale-reader", envelope, attempt_dir,
+                                     *_role_ladder(root, "locale-reader"), asks=2, only_lower=True)
         mark_provider_accepted(root, claim["attempt"], str(result.get("session_id") or ""))
         value = _parse_contract_json(str(result["text"]))
         findings = _locale_reader_findings(value, names_asked=bool(whole))
@@ -17997,12 +18240,12 @@ def _read_one_slice(  # noqa: PLR0913 - one call over one run of paragraphs
             # A reader who cannot say what the chapter is about has found the largest
             # defect in it, and it lives in no single sentence.
             print(
-                f"[locale-reader] {chapter_id}: could not follow the chapter — {str(value.get('summary') or '')[:120]}",
+                f"{who} {chapter_id}: could not follow the chapter — {str(value.get('summary') or '')[:120]}",
                 file=sys.stderr,
             )
         if findings:
             print(
-                f"[locale-reader] {chapter_id}: {len(findings)} stumble(s) a reader without the source hit",
+                f"{who} {chapter_id}: {len(findings)} stumble(s) a reader without the source hit",
                 file=sys.stderr,
             )
         _release_claim(root, claim["attempt"], note="advisory pass complete", result=result, envelope=envelope)
@@ -18018,7 +18261,7 @@ def _read_one_slice(  # noqa: PLR0913 - one call over one run of paragraphs
                 _set_attempt_failure(root, claim["attempt"], block=False, reason=str(unread)[:200])
             except BookForgeError:
                 pass
-        print(f"[locale-reader] {chapter_id} was not read: {str(unread)[:160]}", file=sys.stderr)
+        print(f"{who} {chapter_id} was not read: {str(unread)[:160]}", file=sys.stderr)
         # "Nobody was asked" and "the reader found nothing" are opposite answers, and
         # an empty list says the second. The reason travels so the review record can
         # say which one it was.

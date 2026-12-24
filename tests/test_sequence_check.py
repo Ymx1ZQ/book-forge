@@ -300,7 +300,10 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(self.bf._sequence_reads(1), (("reader-a", READER, 30), ("reader-b", READER, 30)))
         for number in range(2, self.bf.SEQUENCE_ROUNDS + 1):
             self.assertEqual([(prompt, bound) for _, prompt, bound in self.bf._sequence_reads(number)], [("sequence-checker", 15)])
-        self.assertEqual(self.bf._sequence_call_budget(), 2 + (self.bf.SEQUENCE_ROUNDS - 1))
+        # The second reader's read (M167) is one more call in round 1, unless the project turns it off.
+        self.assertEqual(self.bf._sequence_call_budget(), 3 + (self.bf.SEQUENCE_ROUNDS - 1))
+        off = {"roles": {"sequence-checker": {"second_reader": False}}}
+        self.assertEqual(self.bf._sequence_call_budget(off), 2 + (self.bf.SEQUENCE_ROUNDS - 1))
 
     def test_the_skill_ships_a_prompt_for_every_read_and_each_envelope_carries_its_own(self):
         with tempfile.TemporaryDirectory() as temp:
