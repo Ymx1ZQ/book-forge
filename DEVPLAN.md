@@ -7471,7 +7471,7 @@ Result:
 - **Suite 1820: OK.**
 
 
-### M164 — Line-level errors a reader found in a pilot project's first chapters are caught before a chapter closes 🔄
+### M164 — Line-level errors a reader found in a pilot project's first chapters are caught before a chapter closes ✅
 
 A reader of a pilot project's first three chapters found 12 line-level errors, 11 of them still in the text: 7 in the source and 5 in the Italian translation.
 - **Source errors (7):**
@@ -7504,9 +7504,24 @@ The sequence-checker is meant to read for plausibility, staging, idiom and resta
   4. **In-scope misses.** Two impossible actions and a wrong collocation were missed by every read that had them. The canon a checker receives holds a line the error leans on, while the rule it broke lives only in the book brief and the outline, which no checker reads.
 - [x] (cause 1) After a chapter's last locale read, its open warnings go to the locale reviser, and the paragraphs it changes are read again, for at most two rounds. A warning still open after that is listed in the export report for its chapter.
 - [x] (cause 2) A text changed after the chapter checks is read again before it is promoted, on the changed paragraphs and one neighbour on each side. The source goes to the sequence-checker and a translation to the locale reader, whose warnings take the loop of cause 1. A restored chapter has both reads due.
-- [~] (causes 3 and 4) The line classes go into the scope of the check that should own them, and the book brief's constraints reach the sequence-checker if they fit its budget. Measured with real calls before install:
+- [x] (causes 3 and 4) The line classes go into the scope of the check that should own them, and the book brief's constraints reach the sequence-checker if they fit its budget. Measured with real calls before install:
   - recall on the reader's before-texts against today's prompts;
   - findings on the after-texts, each judged real or false.
+
+Result (causes 3 and 4). Measured on the pilot project's 207 reviewed records: 46 true English items in 12 chapters and 147 true Italian items in 51 slices. Every automatic hit was checked by hand, and an item entered twice is counted once.
+- **Italian: installed.** The locale reader is now asked about four things, each graded at least `warning`:
+  - the verb a noun takes after a light verb;
+  - an idiom put word for word;
+  - a flashback whose tense slides into the scene's present;
+  - a subject left out after a change of subject.
+- **What the Italian prompt finds.**
+  - DeepSeek finds 20.5 items per read with it (20 and 21, 28 across both reads), against 15 in one read with the previous prompt.
+  - Missing subjects (43 items) go from 5 to 10.5 per read; flashback tenses (5 items) from 0 to 2; calques and English syntax (19 items) from 2 to 2.5.
+  - Findings that match no item fall from 90 to 72 per read.
+  - No version of the prompt flagged a rejected item.
+- **The exclusion for a subject the sentence itself settles stays.** Without it the reader finds 2 more missing subjects per read. It also returns 7 more subject findings per read that match no item, and of a sample of 8 of those, 4 were false and 4 arguable. Two reads with the same prompt differ by up to 4 items, so the two versions cannot be told apart on recall at this sample size.
+- **English: not installed.** The new kinds in the two sequence prompts, with the brief's rules in the envelope, found 8 items per read (11 across both reads). Today's prompts find 11 in one read. Findings that match no item: 35 per read, against 36. The only class that gained was contradictions of canon (13 items), from 1 to 2.5 per read. The English gain comes instead from a second model's read (M167): one read of each model together finds 16. The English changes are not merged.
+- **Suite 1856: OK.**
 
 Result (causes 1 and 2):
 - **Repair rounds for the reader's warnings.** The locale reader's open warnings go to the locale reviser. The paragraphs it changed, with one neighbour on each side, are read again, for at most two rounds. What stays open is written to the chapter's review as `reader_open`, and `export epub|pdf` lists it per chapter. The same rounds follow the critic's repair, a carried passage, a due read and `translate review`.
