@@ -7470,3 +7470,31 @@ Result:
 - **Estimate.** On the measured repair, the audit should fall from about 8.6h to about 2.9h. This is an estimate, not a measurement.
 - **Suite 1820: OK.**
 
+
+### M164 — Line-level errors a reader found in a pilot project's first chapters are caught before a chapter closes 🔄
+
+A reader of a pilot project's first three chapters found 12 line-level errors, 11 of them still in the text: 7 in the source and 5 in the Italian translation.
+- **Source errors (7):**
+  - an impossible action;
+  - two contradictions of canon;
+  - a line of dialogue that ignores what is on the table;
+  - mannered staging;
+  - an empty description;
+  - a fragment used as a transition;
+  - an unclear referent.
+- **Translation errors (5):**
+  - a calque;
+  - a wrong collocation;
+  - a missing subject after a change of subject away from the point-of-view character;
+  - a tense sliding out of a flashback;
+  - English syntax.
+
+The sequence-checker is meant to read for plausibility, staging, idiom and restatement, and the locale reader for Italian read on its own.
+
+- [~] Diagnose each error:
+  - which check owns it;
+  - whether that check ran on a text that held it, and when;
+  - what the check answered;
+  - what became of the answer.
+  The Italian locale reader of two of those chapters was released 36 and 20 times and never succeeded; find out why.
+- [ ] The fix the diagnosis calls for, measured on the reader's set (recall on the before-texts, findings on the after-texts) before it is installed.
