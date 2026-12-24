@@ -7517,11 +7517,17 @@ Result (causes 1 and 2):
 
 
 
-### M165 — Adopting a closed chapter accepts it under the canon as it stands 🔄
+### M165 — Adopting a closed chapter accepts it under the canon as it stands ✅
 
 Seen on a pilot project after a place-canon repair. `design universe --findings` rewrote ten place rows, and eleven closed source chapters that import them, with their twelve translations, read as stale. Adopting each source at its unchanged text cleared none of them. `adopt_artifact` re-pins the file hash and, for a translation, its locale files. It never re-pins a source chapter's canon imports, so no command could confirm a closed chapter against a changed canon without a model call. A closed chapter is never rewritten by a later repair (M113), so such a chapter stays stale for good. That blocks a final export, and more than 20 stale rows also raise `invalidation_fanout` in `status`.
 
-- [~] `adopt SOURCE-…` from the command line also re-pins each canon import of the chapter to its present hash. Whoever adopts the chapter accepts it as it reads under the present canon, as adopting a translation accepts it under its locale files. The re-pinned imports go in the journal row as `repinned`, so an adopt of an unchanged chapter that re-pins something writes a row. The translations stand on their source's hash, so they read as current again once the source does.
-- [~] The engine's own adopts keep the canon pins they find: a restore keeps the pins its commit held, and a continuity repair or sequence-check edit changes the text, not the chapter's standing against the canon. `adopt_artifact` takes `accept_canon`, which only the command sets.
-- [~] Tests: after a canon row changes, adopting the unchanged source clears it and its translation, and the row lists the import; a second adopt writes nothing; a continuity-style adopt (no `accept_canon`) leaves the chapter stale.
-- [~] `references/lifecycle.md` says what adopting a source chapter accepts and how a canon repair's stale closed chapters are confirmed.
+- [x] `adopt SOURCE-…` from the command line also re-pins each canon import of the chapter to its present hash. Whoever adopts the chapter accepts it as it reads under the present canon, as adopting a translation accepts it under its locale files. The re-pinned imports go in the journal row as `repinned`, so an adopt of an unchanged chapter that re-pins something writes a row. The translations stand on their source's hash, so they read as current again once the source does.
+- [x] The engine's own adopts keep the canon pins they find: a restore keeps the pins its commit held, and a continuity repair or sequence-check edit changes the text, not the chapter's standing against the canon. `adopt_artifact` takes `accept_canon`, which only the command sets.
+- [x] Tests: after a canon row changes, adopting the unchanged source clears it and its translation, and the row lists the import; a second adopt writes nothing; a continuity-style adopt (no `accept_canon`) leaves the chapter stale.
+- [x] `references/lifecycle.md` says what adopting a source chapter accepts and how a canon repair's stale closed chapters are confirmed.
+
+Result:
+- **Adopt.** `adopt SOURCE-…` re-pins every import of the chapter, block anchors included (`ERA-…#material`), whose hash moved since it was pinned. It writes a journal row with `repinned` even when the text is unchanged. A second adopt finds nothing to move and writes nothing.
+- **Translations.** They depend on their source's hash, which an adopt at the same text leaves unchanged, so they read as current again with it. No translation pin is touched.
+- **Engine adopts.** `adopt_artifact` re-pins the canon only when `accept_canon` is set, and only the command sets it. A restore, a continuity repair and a sequence-check edit keep the pins they found.
+- **Suite 1834: OK.**

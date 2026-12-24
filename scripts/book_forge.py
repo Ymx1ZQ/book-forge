@@ -4439,7 +4439,9 @@ def confirm_carried(project: Path | str, book_id: str, locale: str, *, chapter_i
 ADOPTABLE_KINDS = ("source-chapter", "translation-chapter")
 
 
-def adopt_artifact(project: Path | str, artifact_id: str, reason: str = "", keep_dependents: bool = False) -> dict[str, object]:
+def adopt_artifact(
+    project: Path | str, artifact_id: str, reason: str = "", keep_dependents: bool = False, *, accept_canon: bool = False
+) -> dict[str, object]:
     """Accept a hand edit of a source chapter or a translation as its current version.
 
     The registry pins the hash of the last promoted text, so a chapter fixed by
@@ -4454,6 +4456,13 @@ def adopt_artifact(project: Path | str, artifact_id: str, reason: str = "", keep
     Adopting a translation also pins it to the locale's present style, glossary
     and metadata: the person adopting it accepts it as it reads under them. Its
     source pin is left alone; a source change is carried by its own rules.
+
+    With `accept_canon` a source chapter is pinned in the same way to the canon it
+    imports as that canon stands now (M165). A closed chapter is never rewritten by
+    a later repair (M113), so without this a canon repair left every closed chapter
+    importing a changed row stale for good. Only the command sets it: a person
+    adopting a chapter accepts it under the present canon, while a restore keeps the
+    pins its commit held and an engine edit says nothing about the canon.
     """
     root = _project_root(project)
     registry = _artifact_registry(root)
@@ -4481,11 +4490,11 @@ def adopt_artifact(project: Path | str, artifact_id: str, reason: str = "", keep
                     moved.append((str(other_id), pins.get(artifact_id)))
                     pins[artifact_id] = new_hash
     repinned: list[str] = []
-    if artifact.get("kind") == "translation-chapter":
+    if artifact.get("kind") == "translation-chapter" or (is_source and accept_canon):
         index = rebuild_indexes(root)
         pins = artifact.setdefault("dependency_hashes", {})
         for dependency in artifact.get("dependencies", []):
-            if str(dependency).startswith("LOCALE-"):
+            if is_source or str(dependency).startswith("LOCALE-"):
                 present = _dependency_hash(root, dependency, registry, index)
                 if pins.get(dependency) != present:
                     pins[dependency] = present
@@ -23923,7 +23932,7 @@ def build_parser() -> argparse.ArgumentParser:
     resume.add_argument("--run")
     resume.add_argument("--resolve-unknown", action="append", default=[])
     resume.add_argument("--resolve-blocked", action="append", default=[])
-    adopt = commands.add_parser("adopt", help="Accept a hand-edited source chapter as its current version")
+    adopt = commands.add_parser("adopt", help="Accept a source chapter or translation as it now reads: its text, its canon imports, its locale files")
     adopt.add_argument("artifact")
     adopt.add_argument("--reason", default="")
     adopt.add_argument("--keep-translations", action="store_true", help="Leave dependents current (wording-only fix)")
@@ -24108,7 +24117,7 @@ def _run_command(args: argparse.Namespace) -> int:
                 blocked[task] = resolution
             print(json.dumps(resume_run(args.project, run_id=args.run, resolutions=resolutions, blocked_resolutions=blocked), sort_keys=True))
         elif args.command == "adopt":
-            print(json.dumps(adopt_artifact(args.project, args.artifact, reason=args.reason, keep_dependents=args.keep_translations), sort_keys=True))
+            print(json.dumps(adopt_artifact(args.project, args.artifact, reason=args.reason, keep_dependents=args.keep_translations, accept_canon=True), sort_keys=True))
         elif args.command == "status":
             if args.repair_view:
                 repair_plan_view(args.project)
