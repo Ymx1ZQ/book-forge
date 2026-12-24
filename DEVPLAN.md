@@ -7591,3 +7591,11 @@ The writer prompt tells a repair to "fix that without rewriting what was already
 - [~] The writer prompt names the keys the engine sends. With `previous_draft`, the writer keeps that draft and changes only what the error names. A short draft grows inside the beats it already has, through what the people do, say and notice, with no new beat and no summary. A long one is cut the same way.
 - [~] Measured with one real call before install: the failed pivotal variant's envelope with its own draft as `previous_draft` comes back inside the window.
 - [~] Tests: the capsule of the second call carries the first call's prose and counts, in both loops; a first call that did not parse sends no draft; the prompt names `validation_error` and `previous_draft`.
+
+### M169 — A translation carried by hand reads current in `status` as it does in `translate` 🔄
+
+A pilot project's continuity repair edited one sentence in two closed, translated source chapters and adopted each source. The operator wrote both edits into the Italian and adopted the two translations. `translate`, `run` and publication called them current from then on, because `_stale_translations` counts a source edit adopted and then written into the translation as carried by hand (M152). `status` and `currentness.json` kept both stale, with `moved: [SOURCE-…]`, and six later chapters stale through the chain. They cleared only when the sources were adopted again with `--keep-translations`. The registry never applied the rule: `adopt_artifact` re-pins every dependency of a translation except its source. `references/translate.md` promises the outcome the operator expected, and `references/lifecycle.md` describes the code.
+
+- [~] Adopting a translation whose text changed moves its source pin when that source was adopted at its present text. Unchanged text, or a source the engine changed without an adopt, leaves the pin where it was. The moved pin is listed in `repinned`.
+- [~] Tests: carried by hand after an engine-adopted source edit, current in both views; a sweep of two chapters in book order leaves the chain current; a translation adopted unchanged keeps its source pin moved.
+- [~] `references/lifecycle.md` says when the source pin moves.
