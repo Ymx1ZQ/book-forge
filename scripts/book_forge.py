@@ -11676,6 +11676,49 @@ def _speech_paragraphs(text: str) -> str:
     return "\n\n".join(blocks) if changed else text
 
 
+def _writer_words(prose: str) -> int:
+    return len(re.findall(r"\b[\w’'-]+\b", prose, re.UNICODE))
+
+
+def _writer_window(contract: dict[str, object]) -> tuple[int, int, int]:
+    """The words a draft may have: (floor, target, ceiling)."""
+    target = int(contract["target_words"])
+    return max(1, int(target * 0.70)), target, int(target * 1.40)
+
+
+def _writer_repair(contract: dict[str, object], text_value: str | None, error: object, attempt: int) -> dict[str, object]:
+    """What a writer call after a refused draft is told about it (M168).
+
+    The error alone made the repair a new chapter written from nothing: a pivotal
+    variant 2173 words long came back at 2148, with a floor of 2310, because the
+    writer plans its length well and writes it short. When the refused output
+    parsed, its prose goes back as `previous_draft`, for the writer to change only
+    what the error names; a length miss also says by how much, counted against the
+    target, not the floor.
+    """
+    repair: dict[str, object] = {"attempt": attempt, "validation_error": str(error)}
+    if not text_value:
+        return repair
+    try:
+        value = _parse_contract_json(text_value)
+    except BookForgeError:
+        return repair
+    prose = value.get("prose_markdown") if isinstance(value, dict) else None
+    if not isinstance(prose, str) or not prose.strip():
+        return repair
+    repair["previous_draft"] = prose.strip()
+    words = _writer_words(prose)
+    lower, target, upper = _writer_window(contract)
+    if not lower <= words <= upper:
+        repair["length"] = {
+            "draft_words": words,
+            "target_words": target,
+            "window": [lower, upper],
+            **({"add_words": target - words} if words < lower else {"cut_words": words - target}),
+        }
+    return repair
+
+
 def validate_writer_output(contract: dict[str, object], text_value: str) -> dict[str, object]:
     value = _parse_contract_json(text_value)
     prose = value.get("prose_markdown")
@@ -11698,10 +11741,8 @@ def validate_writer_output(contract: dict[str, object], text_value: str) -> dict
     title_problem = _invented_title_problem(contract, prose)
     if title_problem:
         raise BookForgeError(title_problem)
-    words = len(re.findall(r"\b[\w’'-]+\b", prose, re.UNICODE))
-    target = int(contract["target_words"])
-    lower = max(1, int(target * 0.70))
-    upper = int(target * 1.40)
+    words = _writer_words(prose)
+    lower, _target, upper = _writer_window(contract)
     if not lower <= words <= upper:
         raise BookForgeError(f"Writer output word count {words} is outside {lower}..{upper}")
     # Last, so that a refusal for it means every other gate passed: the sequence
@@ -12306,10 +12347,11 @@ def draft_chapter(
     runner = provider or run_opencode_role
     _sweep_retired_names(root, book_id)
     last_error = ""
+    last_text: str | None = None
     for call_number in (1, 2):
         capsule = {**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)}
         if last_error:
-            capsule["repair"] = {"attempt": call_number, "validation_error": last_error}
+            capsule["repair"] = _writer_repair(contract, last_text, last_error, call_number)
         state_path = root / "books" / book_id / "state.yaml"
         state = _read_json(state_path)
         envelope = build_envelope(
@@ -12324,10 +12366,12 @@ def draft_chapter(
         claim = claim_task(root, f"DRAFT-{book_id}-{chapter_id}", request_hash=str(envelope["hash"]))
         attempt_dir = Path(claim["capsule"]).parent
         _write_bytes_atomic(attempt_dir / "envelope.json", envelope["bytes"])
+        last_text = None
         try:
             result = runner("writer", envelope, attempt_dir)
             mark_provider_accepted(root, claim["attempt"], str(result["session_id"]))
-            parsed = validate_writer_output(contract, str(result["text"]))
+            last_text = str(result["text"])
+            parsed = validate_writer_output(contract, last_text)
             parsed = _retire_names_in_draft(root, book_id, chapter_id, parsed, "writer")
         except ProviderOutcomeUnknown as exc:
             _hold_unknown_outcome(root, claim["attempt"], exc)
@@ -16649,13 +16693,14 @@ def _draft_pivot_variants(root, book_id, chapter_id, contract, pending, runner) 
     corrections = _chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)
     kept: dict[str, dict[str, object]] = {}
     errors: dict[str, BookForgeError] = {}
+    texts: dict[str, str] = {}
     calls = 0
     for call_number in (1, 2):
         specs = []
         for label, (task_id, output_prefix, brief) in pending.items():
             capsule = {**contract, **corrections, "variant_brief": brief, "anonymous": True}
             if label in errors:
-                capsule["repair"] = {"attempt": call_number, "validation_error": str(errors[label])}
+                capsule["repair"] = _writer_repair(contract, texts.get(label), errors[label], call_number)
             envelope = build_envelope(
                 root,
                 role="writer",
@@ -16676,11 +16721,13 @@ def _draft_pivot_variants(root, book_id, chapter_id, contract, pending, runner) 
         calls += len(specs)
         unknown: ProviderOutcomeUnknown | None = None
         errors = {}
+        texts = {}
         for label, output_prefix, envelope, claim in specs:
             try:
                 result = futures[label].result()
                 mark_provider_accepted(root, claim["attempt"], str(result["session_id"]))
-                value = validate_writer_output(contract, str(result["text"]))
+                texts[label] = str(result["text"])
+                value = validate_writer_output(contract, texts[label])
                 value = _retire_names_in_draft(root, book_id, chapter_id, value, "writer")
             except ProviderOutcomeUnknown as exc:
                 _hold_unknown_outcome(root, claim["attempt"], exc)

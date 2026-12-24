@@ -13,7 +13,10 @@ workflow. A chapter is pivotal when its contract's `pivotal` is `true` or one of
 `opener`, `midpoint`, `climax`, `finale`, `user-selected`; the design refuses any
 other value except `null`. A blind draft that fails the writer checks is asked
 again once with the error, as an ordinary draft is, and the draft that passed is
-kept. The two drafts differ in where the turn comes from: variant A from a choice
+kept. When the refused output parsed, the repair carries its prose as
+`previous_draft`, and the writer changes only what the error names; a draft
+outside its length window is also told how many words to add or cut to reach
+the target. The two drafts differ in where the turn comes from: variant A from a choice
 the viewpoint character makes inside a scene, variant B from pressure outside it.
 Neither brief names a register, and the writer is told that the style directives
 and the style row win over the brief. A project sets its own briefs in

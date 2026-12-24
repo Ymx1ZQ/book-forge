@@ -7583,14 +7583,25 @@ Result:
 - **Pins and runtime.** The model is pinned to `mistral/zdr` with no fallback. A second read's receipt carries `second_read_of`, and `record_execution` and `status` check it against `_second_reader`. The engine's calls see the operator's OpenRouter whitelist with the catalogue's models added; the project's `opencode.json` carries none (M27). A call on a model the runtime lacks regenerates it first, so an existing project needs no `runtime sync`. One live call on a machine whose global whitelist lacks the model answered through the derived config. The sequence check's call budget is five.
 - **Suite 1856: OK.**
 
-### M168 — A draft that misses its length is repaired from that draft, not written again 🔄
+### M168 — A draft that misses its length is repaired from that draft, not written again ✅
 
 The writer prompt tells a repair to "fix that without rewriting what was already working", but neither writer loop sends the draft that failed: the capsule carries `repair.validation_error` alone, and the prompt names a `reason` key the writer path never sets. On a pilot project's midpoint chapter (target 3300 words, nine beats), both pivotal variants came back at 2173 and 2135 words. Each repair wrote a new chapter from scratch and came back at 2148 and 2197. The floor is 2310, so the chapter blocked. All four calls ended on `stop`, well under the output budget. The writer planned its scenes at about 3400 words and wrote about 2150. Ordinary chapters of the same target landed at 89%.
 
-- [~] A repair after a draft that parsed carries that draft (`repair.previous_draft`). After a word-count miss it also carries the count: what the draft had, the target, the window, and how many words to add or cut. A draft that did not parse is asked again as today. Both writer loops: the ordinary draft and the pivotal variants.
-- [~] The writer prompt names the keys the engine sends. With `previous_draft`, the writer keeps that draft and changes only what the error names. A short draft grows inside the beats it already has, through what the people do, say and notice, with no new beat and no summary. A long one is cut the same way.
-- [~] Measured with one real call before install: the failed pivotal variant's envelope with its own draft as `previous_draft` comes back inside the window.
-- [~] Tests: the capsule of the second call carries the first call's prose and counts, in both loops; a first call that did not parse sends no draft; the prompt names `validation_error` and `previous_draft`.
+- [x] A repair after a draft that parsed carries that draft (`repair.previous_draft`). After a word-count miss it also carries the count: what the draft had, the target, the window, and how many words to add or cut. A draft that did not parse is asked again as today. Both writer loops: the ordinary draft and the pivotal variants.
+- [x] The writer prompt names the keys the engine sends. With `previous_draft`, the writer keeps that draft and changes only what the error names. A short draft grows inside the beats it already has, through what the people do, say and notice, with no new beat and no summary. A long one is cut the same way.
+- [x] Measured with one real call before install: the failed pivotal variant's envelope with its own draft as `previous_draft` comes back inside the window.
+- [x] Tests: the capsule of the second call carries the first call's prose and counts, in both loops; a first call that did not parse sends no draft; the prompt names `validation_error` and `previous_draft`.
+
+Result:
+- **The repair carries the refused draft.** When the refused output parsed, `repair.previous_draft` holds its prose. A draft outside its window also gets `repair.length`: `draft_words`, `target_words`, `window`, and `add_words` or `cut_words`, both counted against the target. Output that did not parse is asked again with the error alone. This covers both writer loops: the ordinary draft and the pivotal variants.
+- **The writer prompt names `validation_error`, `previous_draft` and `length`.** A short draft grows inside its own beats, through what the people do, say and notice.
+- **Measured** on the two refused variants of the pilot project's midpoint chapter (target 3300, floor 2310), one call each with its own draft sent back:
+  - variant A went from 2148 to 3599 words and kept 128 of its 134 long sentences;
+  - variant B went from 2197 to 3407 and kept 110 of 130;
+  - both passed every writer check, at $0.004 and $0.007.
+  - The same repair without the draft had come back at 2148 and 2197.
+- **Seen on the way.** Reasoning and answer share the writer's cap of 64,000 + 6,000 tokens. One ordinary draft of the same project used 69,098 of it.
+- **Suite 1867: OK.**
 
 ### M169 — A translation carried by hand reads current in `status` as it does in `translate` 🔄
 
