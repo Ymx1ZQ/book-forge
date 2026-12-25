@@ -249,7 +249,7 @@ class PinTests(unittest.TestCase):
 
     def test_the_budgets_and_the_fallback_are_the_generic_ones(self):
         self.assertEqual(self.bf.ROLE_SPECS["sequence-checker"], ("all", "high", 4))
-        self.assertEqual(self.bf.ROLE_BUDGETS["sequence-checker"], (16000, 6000))
+        self.assertEqual(self.bf.ROLE_BUDGETS["sequence-checker"], (16000 + self.bf.LATER_REVEALS_MAX_TOKENS, 6000))
         self.assertEqual(self.bf.REASONING_ROOM["sequence-checker"], 64000)
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp) / "world"
@@ -337,7 +337,7 @@ class PromptTests(unittest.TestCase):
 
     def test_the_reader_lens_may_report_a_stop_as_clarity(self):
         text = (PROMPTS / f"{READER}.md").read_text()
-        self.assertIn('"kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|clarity|exposition|idiom|argument|spelling|dash"', text)
+        self.assertIn('"kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|clarity|exposition|idiom|argument|reveal|spelling|dash"', text)
         self.assertIn("Use `clarity` when no other kind fits.", text)
 
     def test_the_later_rounds_are_told_to_check_the_edits_of_the_round_before_first(self):

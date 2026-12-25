@@ -129,6 +129,28 @@ set aside instead, recorded under `set_aside` in `sequence.json` with the author
 note, and named on stderr. An
 `idiom` finding is a span edit like the others.
 
+The writer and every read of the check are handed `later_reveals`: what the
+chapters after this one reveal, in book order, each row under its `chapter`.
+What earlier chapters reveal is not listed. A later reveal that would give the
+chapter a fact one of its withheld rows still hides is left out: every reveal of
+the chapter that row is revealed in, and any sentence that writes one of the
+row's `never_write` words. The list stops at 4,000 estimated tokens and keeps
+the nearest chapters, so a long book drops the reveals of its farthest ones.
+
+Both roles are told to keep off the page what the point-of-view character or the
+narrator cannot know yet at that point of the story: a count first made, a name
+first learned, or an event, a choice or a secret that first happens, or is first
+told, in a later chapter. A fact that already holds there and that the
+point-of-view character can know is not a breach, even when a later row is where
+the reader is told it, because a row may repeat what an earlier chapter already
+told. A reader-level spoiler of a fact the character already knows is therefore
+not reported: a fact the reader must not have early belongs in a withheld row.
+The check reports a breach as a `reveal` finding, a span edit whose issue names
+the later chapter by its id; a `reveal` finding whose issue names no chapter of
+the list is set aside. Left open, it reaches the reviser with that issue. The
+list is part of the call and not of the chapter's dependencies, so a later
+contract edited after a chapter closed leaves that chapter current.
+
 A finding still open after the third round is not promoted. The findings go to
 `books/<book>/work/<ch>/sequence-rejected.json`, the revision fails without
 blocking, and the next `run` or `advance` step revises the chapter again with

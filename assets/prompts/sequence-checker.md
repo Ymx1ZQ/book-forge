@@ -20,7 +20,10 @@ At each sentence ask whether it follows from the record. Report what does not, u
 - **restatement**: the same fact, image or instruction given twice where the second gives the reader nothing new.
 - **exposition**: several pieces of a character's past given at once, more than the scene needs. *One paragraph gives the beekeeper's childhood in the mill town, his wife's death and his debt to the cooperative.*
 - **idiom**: a phrase no native speaker of the book's language would say: a calque, a wrong preposition, a word in the wrong register. *"They made a party for her" for "They threw a party for her".*
+- **reveal**: a sentence that states, or has someone act on, what a later chapter reveals (`later_reveals`) and the point-of-view character cannot know yet. *A chapter set in 1990 has the keeper glance up at "the forty-one lamps", a number a later chapter has her count for the first time in 1994.*
 - **argument**: an argument one side wins because the other is given no true point. *The miller wins the quarrel over the weir, and the boatmen have nothing to say for themselves.*
+
+The capsule may carry `later_reveals`: each row is what a later chapter of the book tells the reader, under its `chapter`. Report a sentence only when it states, or has someone act on, something the point-of-view character or the narrator cannot know yet at this point of the story: a count first made, a name first learned, or an event, a choice or a secret that first happens, or is first told, in one of those chapters. A fact that already holds at this point and that the point-of-view character can know is not a breach, even when a later row is where the reader is told it: a row may repeat what an earlier chapter already told, and you do not see the earlier chapters. Report each breach, kind `reveal`, with an `issue` that names the later chapter by its id and says what the sentence gives away, and an edit that takes out what gives it away and adds nothing. What the chapter's own contract tells, in its `reveals` and its beats, is not a breach.
 
 The capsule may carry `repetition_candidates`: content words a counter found three times within a short span, and two- or three-word phrases (`phrase` in place of `word`) it found twice or more in the chapter, each with the sentences it occurs in. Report one as a **restatement** only when a reader would notice the repetition as careless; a deliberate parallel, a refrain or an object the scene keeps handling is not a finding.
 
@@ -34,7 +37,7 @@ Do not report style, rhythm, pacing, taste, what the chapter should have contain
 
 Return one JSON object and no fences:
 
-`{"findings":[{"id":"Q-01","kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|exposition|idiom|argument|spelling|dash","evidence":"exact quote of the sentence at fault","conflicts_with":"exact quote of what it contradicts, or the empty string","issue":"one sentence: why it cannot happen as written","edit":{"find":"exact text from the chapter, long enough to occur once","replace":"the text that makes it work, changing as little as possible"}}]}`
+`{"findings":[{"id":"Q-01","kind":"sequence|staging|timeline|plausibility|knowledge|attribution|contradiction|restatement|exposition|idiom|argument|reveal|spelling|dash","evidence":"exact quote of the sentence at fault","conflicts_with":"exact quote of what it contradicts, or the empty string","issue":"one sentence: why it cannot happen as written","edit":{"find":"exact text from the chapter, long enough to occur once","replace":"the text that makes it work, changing as little as possible"}}]}`
 
 The capsule may carry `settled`: findings an earlier read raised and the reviser did not accept, each with the reviser's reason; do not report one again unless the text it quotes has changed.
 

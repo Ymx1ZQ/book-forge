@@ -4822,6 +4822,13 @@ OPENCODE_OUTPUT_TOKEN_MAX_ENV = "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX"
 # M101 it runs at `medium`, and is given the room the other roles at `medium` have.
 REASONING_ROOM = {"technical-editor": 64000, "writer": 64000, "reviser": 64000, "translator": 64000, "locale-reader": 64000, "locale-reviser": 64000, "canon-auditor": 96000, "continuity-checker": 64000, "continuity-extractor": 64000, "continuity-reviser": 64000, "sequence-checker": 64000}
 
+# The most estimated tokens of what the later chapters of a book reveal, as a chapter's
+# writer and sequence check are handed it (`_later_reveals`, M171). On a pilot project
+# of 36 chapters the list is cut to 3,898 tokens for the first chapter and is 3,238 for
+# the fourteenth, so the first four chapters lose the reveals of one or two of the last
+# chapters; a longer book keeps the nearest chapters and drops the farthest.
+LATER_REVEALS_MAX_TOKENS = 4000
+
 ROLE_BUDGETS = {
     "designer": (20000, 20000),
     "writer": (12000, 6000),
@@ -4842,9 +4849,9 @@ ROLE_BUDGETS = {
     "continuity-extractor": (32000, 5000),
     "continuity-checker": (32000, 4000),
     "continuity-reviser": (40000, 3000),
-    # One chapter and its contract in; up to SEQUENCE_MAX_FINDINGS findings out, each
-    # with two quotes and an edit.
-    "sequence-checker": (16000, 6000),
+    # One chapter, its contract and what the later chapters reveal in; up to
+    # SEQUENCE_MAX_FINDINGS findings out, each with two quotes and an edit.
+    "sequence-checker": (16000 + LATER_REVEALS_MAX_TOKENS, 6000),
     # It returns the whole chapter and a record of every sentence it rewrote, so its
     # allowance is the translator's with room for the record.
     "locale-reviser": (16000, 7000),
@@ -6974,6 +6981,92 @@ def _withheld_for_chapter(rows: list[dict[str, object]], chapter_id: str, orders
             item["never_write"] = row.get("never_write")
         cut.append(item)
     return cut
+
+
+def _later_reveals(root: Path, book_id: str, chapter_id: str, contract: dict[str, object]) -> list[dict[str, object]]:
+    """What the chapters after this one tell the reader, nearest first, each row under its chapter (M171).
+
+    A pilot chapter set years before a later one had its viewpoint character keep
+    her eyes on a number of steps the later chapter's contract has her count for the
+    first time. No withheld row covered the number, and the chapter's writer and
+    checks saw only their own contract. Both are handed this list and told to keep
+    off the page what the point-of-view character or the narrator cannot know yet:
+    a count first made, a name first learned, an event, a choice or a secret that
+    first happens or is first told in a later chapter. A later row may repeat what
+    an earlier chapter told, so a fact that already holds and the character can
+    know is no breach. The imported canon is no exemption: on the pilot project the
+    staircase's canon summary states the number. What earlier chapters reveal is
+    known by then and is not listed.
+
+    A later reveal that would hand this chapter a fact one of its withheld rows
+    still hides is left out: every reveal of the chapter such a row is revealed in,
+    and any sentence that writes one of the row's `never_write` words. The row
+    already tells both roles what not to write, and a writer cannot leak a truth it
+    was never given (`_withheld_for_chapter`).
+
+    The chapters follow in book order (`order`), each with all its reveals, up to
+    LATER_REVEALS_MAX_TOKENS: on a long book the farthest chapters are dropped. The
+    list reaches the task capsule only, never a chapter's imports, so it feeds no
+    artifact pin, and a later contract edited after a chapter closed leaves that
+    chapter current.
+    """
+    contracts = [
+        value for value in (_read_json(path) for path in sorted((root / "books" / book_id / "chapters").glob("CH-*.json")))
+        if isinstance(value, dict) and value.get("id")
+    ]
+
+    def place(row: dict[str, object]) -> int | None:
+        try:
+            return int(row.get("order"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return None
+
+    orders = {str(row["id"]): place(row) for row in contracts}
+    here = place(contract)
+    if here is None:
+        here = orders.get(chapter_id)
+    if here is None:
+        return []
+
+    def hides(row: dict[str, object]) -> bool:
+        # As `_withheld_for_chapter` cuts it: withheld until the chapter it is revealed in.
+        target = orders.get(str(row.get("revealed_in")))
+        return target is None or here < target
+
+    hidden = [row for row in contract.get("withheld") or [] if isinstance(row, dict) and hides(row)]  # type: ignore[union-attr]
+    skipped = {str(row.get("revealed_in")) for row in hidden}
+    patterns = [
+        re.compile(r"(?<!\w)" + re.escape(word.strip()) + r"(?!\w)", re.IGNORECASE)
+        for row in hidden for word in (row.get("never_write") if isinstance(row.get("never_write"), list) else [])
+        if isinstance(word, str) and word.strip()
+    ]
+    later = sorted(
+        (order, str(row["id"]), row) for row in contracts
+        for order in [place(row)] if order is not None and order > here and str(row["id"]) != chapter_id
+    )
+    rows: list[dict[str, object]] = []
+    for _, other, row in later:
+        if other in skipped:
+            continue
+        reveals = row.get("reveals")
+        sentences = [reveals] if isinstance(reveals, str) else (reveals if isinstance(reveals, list) else [])
+        kept = [
+            str(sentence).strip() for sentence in sentences
+            if isinstance(sentence, str) and sentence.strip() and not any(pattern.search(sentence) for pattern in patterns)
+        ]
+        if not kept:
+            continue
+        rows.append({"chapter": other, "reveals": kept})
+        if _estimate_deepseek_tokens(json.dumps(rows, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()) > LATER_REVEALS_MAX_TOKENS:
+            rows.pop()
+            break
+    return rows
+
+
+def _with_later_reveals(root: Path, book_id: str, chapter_id: str, contract: dict[str, object], capsule: dict[str, object]) -> dict[str, object]:
+    """A writer's capsule with `later_reveals` (M171), unchanged when no later chapter reveals anything."""
+    later = _later_reveals(root, book_id, chapter_id, contract)
+    return {**capsule, "later_reveals": later} if later else capsule
 
 
 def _withheld_for_reader(contract: dict[str, object]) -> dict[str, object]:
@@ -12495,7 +12588,7 @@ def draft_chapter(
     last_error = ""
     last_text: str | None = None
     for call_number in (1, 2):
-        capsule = {**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)}
+        capsule = _with_later_reveals(root, book_id, chapter_id, contract, {**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)})
         if last_error:
             capsule["repair"] = _writer_repair(contract, last_text, last_error, call_number)
         state_path = root / "books" / book_id / "state.yaml"
@@ -12984,7 +13077,7 @@ def draft_bakeoff(
             root,
             role=role,
             prompt_role="writer",
-            task_capsule={**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)},
+            task_capsule=_with_later_reveals(root, book_id, chapter_id, contract, {**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)}),
             imports=_chapter_imports(root, contract),
             state={
                 "book_state": _read_json(root / "books" / book_id / "state.yaml"),
@@ -15776,6 +15869,10 @@ SEQUENCE_NOTE_KINDS = {
         "the side the scene favours concede what is true in it; the paragraph's dialogue may change for this."
     ),
 }
+# A sentence that states or presumes what a later chapter reveals and the point-of-view
+# character cannot know yet (M171). Its issue names that chapter, and its edit takes out
+# what gives the reveal away.
+SEQUENCE_REVEAL_KIND = "reveal"
 
 
 def _sequence_reads(number: int) -> tuple[tuple[str, str, int], ...]:
@@ -15806,13 +15903,16 @@ def _quoted(text: object) -> str:
 
 
 def _sequence_findings(
-    value: dict[str, object], bound: int = SEQUENCE_MAX_FINDINGS,
+    value: dict[str, object], bound: int = SEQUENCE_MAX_FINDINGS, *, later: set[str] | frozenset[str] = frozenset(),
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     """The findings of one read the engine can act on, and the ones it cannot.
 
     The house rule of `_validate_findings`: a finding without a usable shape is set
     aside and recorded, the others are used, and an answer where nothing survives is
-    a failure. Past the answer bound is set aside too.
+    a failure. Past the answer bound is set aside too. A `reveal` finding (M171) is
+    usable only when its issue names one of `later`, the chapters of the read's
+    `later_reveals`: a reviser it reaches is given nothing else to tell what the
+    sentence gives away.
     """
     rows = value.get("findings")
     if not isinstance(rows, list):
@@ -15831,6 +15931,9 @@ def _sequence_findings(
             missing.append("edit.find and edit.replace")
         if missing:
             set_aside.append({"position": position, "id": row.get("id"), "why": f"missing {', '.join(missing)}", "finding": row})
+            continue
+        if row.get("kind") == SEQUENCE_REVEAL_KIND and not any(chapter in str(row["issue"]) for chapter in later):
+            set_aside.append({"position": position, "id": row.get("id"), "why": "a reveal finding names no chapter of `later_reveals`", "finding": row})
             continue
         if str(row["id"]) in seen:
             set_aside.append({"position": position, "id": row.get("id"), "why": "duplicate id", "finding": row})
@@ -15930,6 +16033,8 @@ def _sequence_round(
     }
     ladder = _role_ladder(root, role)
     fallback = _role_fallback(root, role)
+    # The chapters a `reveal` finding may name (M171).
+    later = {str(row.get("chapter")) for row in capsule.get("later_reveals") or [] if isinstance(row, dict)}  # type: ignore[union-attr]
     envelopes: dict[str, dict[str, object]] = {}
     for label in labels:
         task_id = task_ids[label]
@@ -15984,7 +16089,7 @@ def _sequence_round(
                     if isinstance(outcome, BaseException):
                         raise outcome
                     mark_provider_accepted(root, claim["attempt"], str(outcome.get("session_id") or ""))
-                    findings, set_aside = _sequence_findings(_parse_contract_json(str(outcome["text"])), bounds[label])
+                    findings, set_aside = _sequence_findings(_parse_contract_json(str(outcome["text"])), bounds[label], later=later)
                     manifest = stage_outputs(root, claim["attempt"], {})
                     record_execution(
                         root, claim["attempt"], claim["fence"],
@@ -16125,6 +16230,12 @@ def _sequence_check(
     # contract, and against how the people on the page look, which the prose alone
     # cannot tell it (M170).
     looks = _appearance_imports(root, list(contract.get("imports", [])))
+    # What the later chapters reveal, of which this chapter may not state or presume
+    # what its point-of-view character cannot know yet (M171), and what it reveals
+    # itself, which a later row may repeat.
+    later = _later_reveals(root, book_id, chapter_id, contract)
+    if later:
+        told["reveals"] = contract.get("reveals") or []
     working = prose
     problem = _prose_gate_problem(gate, working)
     american = _asks_american_spelling(_project_config(root))
@@ -16152,6 +16263,7 @@ def _sequence_check(
             "contract": told,
             "prose": read,
             **({} if reread else {"repetition_candidates": _repetition_candidates(working)}),
+            **({"later_reveals": later} if later else {}),
             "edited": edited,
         }
         if where:
@@ -16875,7 +16987,7 @@ def _draft_pivot_variants(root, book_id, chapter_id, contract, pending, runner) 
     for call_number in (1, 2):
         specs = []
         for label, (task_id, output_prefix, brief) in pending.items():
-            capsule = {**contract, **corrections, "variant_brief": brief, "anonymous": True}
+            capsule = _with_later_reveals(root, book_id, chapter_id, contract, {**contract, **corrections, "variant_brief": brief, "anonymous": True})
             if label in errors:
                 capsule["repair"] = _writer_repair(contract, texts.get(label), errors[label], call_number)
             envelope = build_envelope(

@@ -7636,13 +7636,27 @@ Result:
   - A read set cost $0.13 to $0.64. The ten cost $3.56: $1.73 with the blocks and $1.82 without. The blocks and prompt lines add 270 to 553 estimated tokens to a sequence envelope.
 - **Suite 1880: OK.**
 
-### M171 — A chapter does not state what a later chapter reveals 🔄
+### M171 — A chapter does not state what a later chapter reveals ✅
 
 In a pilot project, a chapter set in 2015 had its point-of-view character keep her eyes "on the hundred and nine steps". The contract of a chapter set in 2018 reveals that she counts the 109 steps alone for the first time then. No withheld row covers the number, and nothing a later contract reveals reaches the writer or the checks of an earlier chapter: they see only the `withheld` rows the designer wrote.
 
-- [~] The writer and the sequence check of a chapter see what the later chapters of its book reveal, each with its chapter, and are told that this chapter may not state or presume any of it. The check reports a breach as a finding the reviser can act on.
-- [~] Measured with real calls before install. On the pilot chapter that broke the line, the reader flags the number. On the chapters around it, the new findings are counted and each is judged real or false.
-- [~] Tests: later reveals reach both envelopes, earlier ones do not, and the envelope stays inside the role's budget on a long book.
+- [x] The writer and the sequence check of a chapter see what the later chapters of its book reveal, each with its chapter, and are told that this chapter may not state or presume any of it. The check reports a breach as a finding the reviser can act on.
+- [x] Measured with real calls before install. On the pilot chapter that broke the line, the reader flags the number. On the chapters around it, the new findings are counted and each is judged real or false.
+- [x] Tests: later reveals reach both envelopes, earlier ones do not, and the envelope stays inside the role's budget on a long book.
+
+Result:
+- **What the roles get.** `later_reveals` lists the `reveals` of every chapter after this one in book order, each row under its `chapter`. It reaches the writer's task capsule (ordinary draft, bake-off and pivotal variants) and every sequence read (round 1, later rounds and re-reads), with the chapter's own `reveals` beside it. Earlier chapters are not listed. A chapter in which one of this chapter's withheld rows is revealed is left out whole, and so is any sentence holding a hidden row's `never_write` word. On the pilot project the last chapter's reveals state both withheld facts, one of them in words no `never_write` covers, so without this cut the list would undo the withheld rows.
+- **What counts as a breach.** Only what the point-of-view character or the narrator cannot know yet at that point of the story: a count first made, a name first learned, or an event, a choice or a secret that first happens or is first told in a later chapter. A fact that already holds and that the character can know is not reported, even when a later row is where the reader is told it, because a row may repeat what an earlier chapter told. A spoiler of a fact the character already knows is left to withheld rows. The check reports a breach as a `reveal` finding, a span edit whose issue names the later chapter; one that names no chapter of the list is set aside. Left open, it reaches the reviser with that issue and no new input.
+- **Size.** On the pilot project (36 chapters) the list is 3,238 estimated tokens for the fourteenth chapter. It stops at 4,000 and keeps the nearest chapters: the first chapter drops the reveals of the 34th and 35th, the second to fourth drop the 35th. The sequence-checker budget rises by the same 4,000, to 20,000; the fourteenth chapter's read goes from 12,456 to 16,239 tokens, and to 16,733 with M170's appearance blocks; the largest read measured is 18,305. The writer's envelope was 28,500 to 31,100 tokens before the list, already over the project's advisory 12,000; the model's ceiling is 255,376.
+- **Closed chapters stay current.** The list is part of the call, not of the chapter's dependencies, which are its contract's imports. Editing a later contract leaves a closed chapter current.
+- **Measured on the pilot project**, one round-1 read set per chapter (two reads through the reader lens and the second reader):
+  - The chapter that broke, pre-fix text. Without the list: 8 findings, none on the number, $0.41. With the list and the final rule: all three reads flag "kept her eyes on the hundred and nine steps" and name the chapters where she first counts them; no other `reveal` finding; $0.44.
+  - The same chapter under a rule that forbids anything a later chapter reveals: the number, plus 3 false findings on a friend's move to another city, which an earlier chapter already tells; $0.35.
+  - Under a rule that exempts what the chapter's imported canon states: the number is lost, because the staircase's canon summary gives it, and the 3 false findings stay; $0.53.
+  - Four early mentions that a hand sweep of chapters 1 to 17 had rejected, read with the final rule: the firm and its 620 bridges (chapter 1, $0.31), the dream that never shows the whole face (chapter 2, $0.44), the mother's family from a named town (chapter 5, $0.58), classmates gone to another city (chapter 12, one lens read and the second reader, $0.26). None was flagged, and no other `reveal` finding came back.
+  - Chapters 13 and 16, read under the two earlier wordings: no `reveal` finding. Chapters 15 and 17 were not read, for budget. The writer's wording was not measured.
+  - The final wording was written after the false findings above and with the hand sweep known. One breach and four rejected mentions cannot show how often it misses a breach, or flags a fact, elsewhere in a book.
+- **Suite 1903: OK.**
 
 ### M172 — `run` refuses a second driver on the same book ✅
 
