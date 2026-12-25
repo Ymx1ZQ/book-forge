@@ -7803,3 +7803,17 @@ Result:
 - New `tests/test_parallel_locale_calls.py`, 11 tests: the reads overlap with a pool of 3 (three calls held at a barrier until all have started) and do not with 1; a pool of 3 with answers coming back out of order gives the serial rows and ids; each concurrent call claims its own task, and a bake-off's ids come from its own; a failed slice leaves the other slices' findings, one `unread_reason` and a `validation_failed` attempt on that slice's task alone; a re-read of six runs on a four-slice chapter makes the ordinary read's four calls, asks about names and replaces the earlier findings, while three runs are read alone and side by side; the reviser's pieces are joined in slice order when the first comes back last; the setting's default, floor and cap, and its refusal before any call. One assertion in `tests/test_second_reader.py` no longer expects the second reader to reach the runner after the first.
 - **Measured after install** on the pilot project's next chapter, of 3,199 words: 87 calls, 54 of them locale reads, took 2.4 hours of call time and 68 minutes of wall time, with three calls at most and two on average running at once. Three chapters translated serially before it took 2 h 47 min, 3 h 27 min and 4 h 05 min.
 - **Suite 1950: OK.**
+
+### M178 — A translation never writes a withheld word before its reveal 🔄
+
+On a pilot project the Italian of a chapter wrote a word that a withheld row's `never_write` lists, many chapters before the row's `revealed_in`. Nothing stopped it. `_withheld_leak` runs only on the writer's answer (`validate_writer_output`). The translator, the locale reviser and the translation repair are not checked, nor is a hand adopt. The row's author had listed words in the target language as well, because those words appear only in a translation. The stored chapter contract already carries the chapter's withheld rows, with their status and `never_write`.
+
+- [~] `_translation_validation` reports a withheld word as a problem whenever it is given the chapter's contract, with the row, the chapter that reveals it and the word, worded like the writer's message. Every caller that writes translated prose passes the contract: the translator, the locale reviser's joined rewrite, the translation repair, the bake-off, and any other path that writes a translated chapter (carry, boundary convergence). A problem takes the route each caller already gives a failed validation.
+- [~] A translated chapter is not promoted with a withheld word in it. The check runs on the text about to be written, whatever step produced it.
+- [~] `export` lists every chapter, source or translation, whose text writes a withheld word before its reveal, with the row and the word. This covers hand edits and chapters translated before this milestone.
+- [~] Tests:
+  - a translator answer with a withheld word is refused with the row and the word;
+  - a locale-reviser rewrite that adds one is not kept;
+  - a repair that adds one is not kept;
+  - a word whose row the chapter reveals or already knows passes;
+  - the export lists a leak in a translated chapter and in a source chapter.
