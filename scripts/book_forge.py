@@ -4985,7 +4985,7 @@ def _appearance_imports(root: Path, imports: list[str]) -> list[str]:
     In a pilot project no contract imported an appearance block: the designer asks
     for `#summary` and `#voice`, and validation requires only the point of view's
     voice. Two chapters gave a character "her hair tied back" whose canon has it
-    "cut short against the wind", and no read was shown how she looks. A block
+    cut short, and no read was shown how she looks. A block
     already in `imports` is not added twice, and a character without one adds nothing.
     """
     blocks = rebuild_indexes(root)["blocks"]

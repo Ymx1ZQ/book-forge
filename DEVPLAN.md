@@ -7619,7 +7619,7 @@ Result:
 
 ### M170 — A chapter's writer and checks see how the characters on its page look ✅
 
-A pilot project's canon gives a character "hair cut short against the wind" in her `appearance` block. Two chapters wrote "her hair tied back", and none of the three sequence reads of either caught it. No contract in that book imports an `#appearance` block. The designer imports `#summary` and `#voice` for the characters on the page, and the engine requires `#voice` for the point of view only. Neither the writer nor any check is shown how anyone looks.
+A pilot project's canon gives a character short hair in her `appearance` block. Two chapters wrote "her hair tied back", and none of the three sequence reads of either caught it. No contract in that book imports an `#appearance` block. The designer imports `#summary` and `#voice` for the characters on the page, and the engine requires `#voice` for the point of view only. Neither the writer nor any check is shown how anyone looks.
 
 - [x] Every chapter that imports a character's `#summary` also reads that character's `#appearance` block, when it exists. This covers the writer, the reviser and the sequence check. Chapters already closed do not turn stale for it. Chapters already designed but not yet written get it without a redesign.
 - [x] Measured with real calls before install, on the pilot chapter that broke the line. The sequence reader shown the appearance block flags "tied back", and it adds no false appearance findings on the chapters around it.
@@ -7638,7 +7638,7 @@ Result:
 
 ### M171 — A chapter does not state what a later chapter reveals ✅
 
-In a pilot project, a chapter set in 2015 had its point-of-view character keep her eyes "on the hundred and nine steps". The contract of a chapter set in 2018 reveals that she counts the 109 steps alone for the first time then. No withheld row covers the number, and nothing a later contract reveals reaches the writer or the checks of an earlier chapter: they see only the `withheld` rows the designer wrote.
+In a pilot project, a chapter set in 2015 had its point-of-view character keep her eyes on a staircase by its exact number of steps. The contract of a chapter set in 2018 reveals that she counts those steps alone for the first time then. No withheld row covers the number, and nothing a later contract reveals reaches the writer or the checks of an earlier chapter: they see only the `withheld` rows the designer wrote.
 
 - [x] The sequence check of a chapter sees what the later chapters of its book reveal, each with its chapter, and reports what this chapter states or presumes too early as a finding the reviser can act on. The writer is not handed the list (see the Result).
 - [x] Measured with real calls before install. On the pilot chapter that broke the line, the reader flags the number. On the chapters around it, the new findings are counted and each is judged real or false.
@@ -7650,10 +7650,10 @@ Result:
 - **Size.** On the pilot project (36 chapters) the list is 3,238 estimated tokens for the fourteenth chapter. It stops at 4,000 and keeps the nearest chapters: the first chapter drops the reveals of the 34th and 35th, the second to fourth drop the 35th. The sequence-checker budget rises by the same 4,000, to 20,000; the fourteenth chapter's read goes from 12,456 to 16,239 tokens, and to 16,733 with M170's appearance blocks; the largest read measured is 18,305. The writer's envelope is unchanged.
 - **Closed chapters stay current.** The list is part of the call, not of the chapter's dependencies, which are its contract's imports. Editing a later contract leaves a closed chapter current.
 - **Measured on the pilot project**, one round-1 read set per chapter (two reads through the reader lens and the second reader):
-  - The chapter that broke, pre-fix text. Without the list: 8 findings, none on the number, $0.41. With the list and the final rule: all three reads flag "kept her eyes on the hundred and nine steps" and name the chapters where she first counts them; no other `reveal` finding; $0.44.
+  - The chapter that broke, pre-fix text. Without the list: 8 findings, none on the number, $0.41. With the list and the final rule: all three reads flag the sentence that names the number and name the chapters where she first counts the steps; no other `reveal` finding; $0.44.
   - The same chapter under a rule that forbids anything a later chapter reveals: the number, plus 3 false findings on a friend's move to another city, which an earlier chapter already tells; $0.35.
   - Under a rule that exempts what the chapter's imported canon states: the number is lost, because the staircase's canon summary gives it, and the 3 false findings stay; $0.53.
-  - Four early mentions that a hand sweep of chapters 1 to 17 had rejected, read with the final rule: the firm and its 620 bridges (chapter 1, $0.31), the dream that never shows the whole face (chapter 2, $0.44), the mother's family from a named town (chapter 5, $0.58), classmates gone to another city (chapter 12, one lens read and the second reader, $0.26). None was flagged, and no other `reveal` finding came back.
+  - Four early mentions that a hand sweep of chapters 1 to 17 had rejected, read with the final rule: the firm and the number of bridges it inspects (chapter 1, $0.31), the dream that never shows the whole face (chapter 2, $0.44), the mother's family from a named town (chapter 5, $0.58), classmates gone to another city (chapter 12, one lens read and the second reader, $0.26). None was flagged, and no other `reveal` finding came back.
   - Chapters 13 and 16, read under the two earlier wordings: no `reveal` finding. Chapters 15 and 17 were not read, for budget. The writer was not measured, and does not get the list.
   - The final wording was written after the false findings above and with the hand sweep known. One breach and four rejected mentions cannot show how often it misses a breach, or flags a fact, elsewhere in a book.
 - **Suite 1908: OK.**
