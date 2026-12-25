@@ -15072,9 +15072,15 @@ def _facts_due(root: Path, book_id: str, chapter_id: str, state: dict[str, objec
     return {"data": data, "call": bool(changes), "changes": changes, "facts": facts}
 
 
-FACTS_CHECK_ASK = (
-    "Rewrite each recorded fact that the paragraphs now contradict or do not state, from what they say. "
-    "Leave out every fact they state, and change nothing else."
+# What a facts check keeps (M176). Measured on a pilot project's 22 closed chapters,
+# whole-chapter checks asking for every fact the prose "does not state" rewrote 49
+# of 194 facts: most to what hand edits had made the prose say, and about one in
+# seven by dropping a fact the prose had no reason to state, such as what a
+# character does not connect or what a chapter sets up for a later one.
+FACTS_CHECK_KEEPS = (
+    "A fact that says what a character does not know, does not do or does not connect, or what the chapter "
+    "sets up for a later one, stands unless the chapter contradicts it. Leave out every fact that stands, "
+    "and change nothing else."
 )
 
 
@@ -15083,7 +15089,9 @@ def _facts_check_note(changes: list[dict[str, object]] | None) -> str:
     if changes is None:
         return (
             "The chapter's recorded facts have not been checked against its present text, so read the whole "
-            f"chapter in `paragraphs`. {FACTS_CHECK_ASK}"
+            "chapter in `paragraphs`. Rewrite each recorded fact that the chapter contradicts, or that says "
+            "something happens in it which it does not show, from what the chapter says. "
+            f"{FACTS_CHECK_KEEPS}"
         )
     parts = [
         "The chapter's text changed after its recorded facts were last checked against it. "
@@ -15097,7 +15105,11 @@ def _facts_check_note(changes: list[dict[str, object]] | None) -> str:
         )
         parts.append("Before:\n" + ("\n\n".join(row["before"]) or "(no paragraph)"))  # type: ignore[arg-type]
         parts.append(f"Now, {where}:\n" + ("\n\n".join(row["now"]) or "(no paragraph)"))  # type: ignore[arg-type]
-    parts.append(FACTS_CHECK_ASK)
+    parts.append(
+        "Rewrite each recorded fact that this change made untrue, from what the chapter now says: one the "
+        "paragraphs as they read now contradict, or one that only the paragraphs as they read before stated. "
+        f"A fact about the rest of the chapter stands. {FACTS_CHECK_KEEPS}"
+    )
     return "\n\n".join(parts)
 
 

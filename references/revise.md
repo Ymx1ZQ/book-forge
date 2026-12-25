@@ -116,7 +116,12 @@ facts checked at the next `run`, before it drafts or moves past the chapter
 check existed. The engine runs `revise --facts-only` with a note it writes. The
 note gives the paragraphs that changed, as they read before and as they read
 now, or asks for the whole chapter when the earlier text cannot be read. It
-asks for each recorded fact the paragraphs contradict or do not state. The
+asks for each recorded fact the change made untrue: one the paragraphs now
+contradict or that only their earlier text stated, or, on the whole chapter,
+one it contradicts or that says something happens which it does not show. A
+fact that says what a character does not know, does not do or does not
+connect, or what the chapter sets up for a later one, stands unless the
+chapter contradicts it. The
 revision's record in `passages.json` has origin `facts-check`.
 
 A passage revision does not leave a check due when the facts were true to the
