@@ -56,7 +56,7 @@ class RevisionExitTests(CommandLine, SequenceFixture):
         code, err = self.cli()
         self.assertEqual(code, 3, err)
         self.assertIn("Sequence check left 1 findings open; chapter remains unpromoted", err)
-        self.assertIn(f"{self.reviser()} failed without blocking (1 of 3 failed runs in a row)", err)
+        self.assertIn(f"{self.reviser()} failed and is ready again (1 of 3 failed runs in a row)", err)
         self.assertIn("the next `run --next` takes it again", err)
         self.assertEqual(self.task_state(self.reviser()), "pending")
         self.assertIn(self.reviser(), self.frontier())
@@ -91,7 +91,7 @@ class RevisionExitTests(CommandLine, SequenceFixture):
         )
         code, err = self.cli()
         self.assertEqual(code, 3, err)
-        self.assertIn(f"{self.reviser()} failed without blocking (1 of 3 failed runs in a row)", err)
+        self.assertIn(f"{self.reviser()} failed and is ready again (1 of 3 failed runs in a row)", err)
         states = [row["state"] for row in self.plan()["attempts"] if row["task"] == self.reviser()]
         self.assertEqual(states, ["validation_failed"] * 3)
 
@@ -108,7 +108,7 @@ class RevisionExitTests(CommandLine, SequenceFixture):
             code, err = self.cli()
             if number < 3:
                 self.assertEqual(code, 3, err)
-                self.assertIn(f"{both} failed without blocking ({number} of 3 failed runs in a row)", err)
+                self.assertIn(f"{both} failed and are ready again ({number} of 3 failed runs in a row)", err)
                 self.assertIn("takes them again", err)
         self.assertEqual(code, 2, err)
         self.assertIn(f"{both} failed in 3 runs in a row: nothing on the wire", err)
@@ -229,12 +229,15 @@ class DraftExitTests(CommandLine, unittest.TestCase):
         self.assertEqual(code, 2, err)
         self.assertIn(f"{self.task} failed {self.bf.MAX_AUTO_RETRIES} times in a row and will not be retried again", err)
 
-    def test_a_failure_that_blocks_is_exit_2(self):
+    def test_a_failure_that_blocks_and_recovery_returns_to_pending_is_exit_3(self):
+        # Recovery returns it to pending, as the next claim would and as `advance`
+        # retries it, so a driver that stopped on it called a person for nothing.
         self.bf.run_opencode_role = Writer(["not json", "still not json"])
         code, err = self.cli()
-        self.assertEqual(code, 2, err)
+        self.assertEqual(code, 3, err)
         self.assertIn("Chapter draft blocked after one repair", err)
-        self.assertNotIn("takes it again", err)
+        self.assertIn(f"{self.task} failed and is ready again (1 of 3 failed runs in a row)", err)
+        self.assertIn(self.task, {str(task["id"]) for task in self.bf.ready_frontier(self.project)})
 
 
 if __name__ == "__main__":

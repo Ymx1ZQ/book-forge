@@ -13899,9 +13899,10 @@ def _run_cli(project: Path | str, *, book_id: str | None, task_id: str | None, p
     the next `run` revises the chapter again, so a person was called for an ordinary
     step. A failure after a claim is now recovered as `advance` recovers a stage, and
     halts with `advance`'s message when a person is needed. It is `RunAgain` when a
-    task the step claimed failed without blocking, is ready to be claimed again, and
-    has not ended MAX_STAGE_ATTEMPTS `run`s in a row. Everything else is the error
-    as before. The driver lock is held across the recovery, so no second driver
+    task the step claimed failed and is ready to be claimed again after that
+    recovery, whether it failed without blocking or recovery returned it to pending,
+    and has not ended MAX_STAGE_ATTEMPTS `run`s in a row: what `advance` retries.
+    Everything else is the error as before. The driver lock is held across the recovery, so no second driver
     claims between the failure and the verdict.
     """
     root = _project_root(project)
@@ -13953,11 +13954,12 @@ def _run_failed_without_blocking(
 ) -> RunAgain | None:
     """`RunAgain` when the failed step left a task the next `run` claims, else None.
 
-    The signal is the pair `_set_attempt_failure(block=False)` writes: an attempt
-    this command claimed (its id was not in the plan before) is `validation_failed`,
-    and its task is `pending`. It is read before the recovery below, which writes
-    the same pair when it returns a blocked task to pending. A blocked task stays
-    exit 2: the engine settled it as a stop. A provider limit stays exit 2 although
+    The signal is read after the recovery below: an attempt this command claimed
+    (its id was not in the plan before) ended in a state recovery retries, and its
+    task is `pending`. `_set_attempt_failure(block=False)` leaves that pair, and
+    recovery writes it when it returns a blocked task to pending, which the next
+    claim would do anyway and `advance` retries. A blocked task that recovery leaves
+    blocked, or one that spent its retries, is exit 2. A provider limit stays exit 2 although
     a sequence read it ends fails its revision without blocking, because asking
     again at once meets the same limit.
     """
@@ -13971,15 +13973,16 @@ def _run_failed_without_blocking(
             claimed[str(row["task"])] = row
     if not claimed:
         return None
+    _halt_if_a_person_is_needed(recover_before_dispatch(root), context=f"run failed: {said}")
+    plan = _load_plan(root)
     states = {str(task["id"]): str(task["state"]) for task in plan["tasks"]}
+    now = {str(row["id"]): row for row in plan["attempts"]}
     unblocked = sorted(
         task for task, row in claimed.items()
-        if row.get("state") == "validation_failed" and states.get(task) == "pending"
+        if now[str(row["id"])].get("state") in AUTO_RECOVERABLE_ATTEMPT_STATES and states.get(task) == "pending"
     )
-    _halt_if_a_person_is_needed(recover_before_dispatch(root), context=f"run failed: {said}")
     if not unblocked:
         return None
-    plan = _load_plan(root)
     streaks = {task: _runs_failed_in_a_row(plan, task) for task in unblocked}
     streak = max(streaks.values())
     if streak >= MAX_STAGE_ATTEMPTS:
@@ -14002,7 +14005,7 @@ def _run_failed_without_blocking(
     again = f"run --task {task_id}" if task_id else "run --next"
     one = len(unblocked) == 1
     return RunAgain(
-        f"{said}. {', '.join(unblocked)} failed without blocking "
+        f"{said}. {', '.join(unblocked)} failed and {'is' if one else 'are'} ready again "
         f"({streak} of {MAX_STAGE_ATTEMPTS} failed runs in a row); "
         f"the next `{again}` takes {'it' if one else 'them'} again"
     )

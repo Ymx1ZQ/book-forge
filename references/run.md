@@ -191,13 +191,14 @@ them, and the read is cleared when the check returns.
 `run` exits with one of three codes, and a driver acts on the code:
 
 - `0`: the step finished. Call `run` again for the next one.
-- `3`: a task the step claimed failed without blocking, and the next `run`
-  takes it again. Call `run` again. Stderr gives the error, names the task and
+- `3`: a task the step claimed failed and is ready again, and the next `run`
+  takes it again: it failed without blocking, or it blocked on a failure that
+  recovery retries and is back at `pending`. Call `run` again. Stderr gives the error, names the task and
   says how many `run`s in a row have ended on it failing. A sequence check that
   leaves a finding open ends this way.
 - `2`: stop and read stderr. This covers a bad argument, an unknown book, a
   configuration error, no work left (`No ordinary chapter draft is ready`), a
-  failure that blocked its task, a pause, another driver on the book, a provider
+  failure that leaves its task blocked after recovery, a pause, another driver on the book, a provider
   limit, an unknown outcome, and a task that spent its retries. An unknown
   outcome and a spent task print the halt message `advance` prints, with the
   command that resolves them.
@@ -214,7 +215,7 @@ exit 3 existed.
 
 After a failure that followed a claim, `run` recovers as `advance` does before
 it answers, so a blocked task with a recoverable failure is back at `pending`
-when `run` exits 2 on it. A provider limit stays exit 2 even when it fails a
+and `run` exits 3 on it, within the three automatic retries recovery allows. A provider limit stays exit 2 even when it fails a
 revision without blocking it, because calling again at once meets the same
 limit.
 
