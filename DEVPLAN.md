@@ -7661,11 +7661,23 @@ Result:
 
 **Suite 1873: OK.**
 
-### M173 — A hand adopt counts as a carry only when it carries every changed source paragraph 🔄
+### M173 — A hand adopt counts as a carry only when it carries every changed source paragraph ✅
 
 In a pilot project, a continuity repair changed one paragraph of a closed source chapter and adopted it. That left the chapter's Italian translation stale. A person then edited a different paragraph of that translation, for an unrelated fix, and adopted it. Because the translation's text had changed and the source had been adopted at its present text, M169 moved the translation's source pin. `_stale_translations` (M152) counted the adopt as a carry too. The translation read current, but it did not hold the engine's edit. Only a person reading the diff caught it.
 
-- [~] Adopting a translation moves its source pin only when, for every source paragraph changed since the pin, the paragraph at the same position in the translation changed since the translation was last pinned to that source. Paragraphs pair by position, as `_unpaired_translations` assumes. When they do not pair, or the earlier texts cannot be found, the pin stays and the adopt says why.
-- [~] An adopt that leaves the pin names the source paragraphs it did not carry, in its result and in its journal row. `_stale_translations` reads that row and keeps the chapter stale, so `state.yaml` and the registry agree. The next adopt that carries the rest is checked from the same starting text, so a carry made in two adopts counts.
-- [~] The earlier texts come from `.book-forge/source-text/`, which now keeps translations as well as sources, or else from the project's git history.
-- [~] Tests: a carry of a different paragraph leaves the pin stale and names the paragraph; a full carry moves it; a carry made in two adopts counts; unpaired paragraphs leave the pin; M169's own tests still pass.
+- [x] Adopting a translation moves its source pin only when, for every source paragraph changed since the pin, the paragraph at the same position in the translation changed since the translation was last pinned to that source. Paragraphs pair by position, as `_unpaired_translations` assumes. When they do not pair, or the earlier texts cannot be found, the pin stays and the adopt says why.
+- [x] An adopt that leaves the pin names the source paragraphs it did not carry, in its result and in its journal row. `_stale_translations` reads that row and keeps the chapter stale, so `state.yaml` and the registry agree. The next adopt that carries the rest is checked from the same starting text, so a carry made in two adopts counts.
+- [x] The earlier texts come from `.book-forge/source-text/`, which now keeps translations as well as sources, or else from the project's git history.
+- [x] Tests: a carry of a different paragraph leaves the pin stale and names the paragraph; a full carry moves it; a carry made in two adopts counts; unpaired paragraphs leave the pin; M169's own tests still pass.
+
+Result:
+- `adopt_artifact` checks a translation's carry before moving its source pin, through `_source_carry_gap`. That function uses `_text_at_hash` for the earlier texts (snapshot, then git) and `_uncarried_paragraphs` for the position-paired check. When the check fails, the adopt records `not_carried` in its result and journal row, prints a line, and keeps a `carry_base` on the registry row until a later adopt completes the carry.
+- `_stale_translations` lets the latest changing adopt after the source adopt decide.
+- Reconcile and adopt now snapshot translations as well as sources.
+- Replayed on a scratch clone of the pilot project, at the commit after its continuity pass:
+  - The unrelated hand fix alone left the translation stale and named source paragraph 5.
+  - Adding the carried sentence and adopting again moved the pin, and the registry and `state.yaml` both read current.
+- All twelve of the pilot's translated chapters pair with their sources by position.
+- `references/lifecycle.md` and `references/translate.md` describe the check. New `tests/test_hand_carry_verified.py`, 6 tests.
+
+**Suite 1892: OK.**

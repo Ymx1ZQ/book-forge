@@ -4541,6 +4541,72 @@ def _adopted_at(root: Path, artifact_id: str, file_hash: str) -> bool:
     return False
 
 
+def _text_at_hash(root: Path, relative: str, digest: str | None) -> str | None:
+    """The text a file held when it hashed to `digest`: from the snapshots, else from git."""
+    if not digest:
+        return None
+    snapshot = _snapshot_dir(root) / f"{digest}.md"
+    if snapshot.is_file():
+        return snapshot.read_text(encoding="utf-8")
+    log = subprocess.run(["git", "-C", str(root), "log", "--format=%H", "-n", "200", "--", relative], capture_output=True, check=False)
+    for commit in log.stdout.decode("utf-8", "replace").split() if log.returncode == 0 else []:
+        shown = subprocess.run(["git", "-C", str(root), "show", f"{commit}:{relative}"], capture_output=True, check=False)
+        if shown.returncode == 0 and _sha256_bytes(shown.stdout) == digest:
+            return shown.stdout.decode("utf-8")
+    return None
+
+
+def _uncarried_paragraphs(source_before: str, source_now: str, translation_before: str, translation_now: str) -> list[int] | None:
+    """Paragraphs of the present source whose change the translation does not show (M173).
+
+    Paragraphs pair by position with the source's, as `_unpaired_translations`
+    assumes. A changed source paragraph is carried when the translation's
+    paragraph at the same position changed too. Returns None when either pair of
+    texts does not pair by position, so nothing can be said.
+    """
+    import difflib
+
+    before, now = _split_paragraphs(source_before.strip()), _split_paragraphs(source_now.strip())
+    was, is_ = _split_paragraphs(translation_before.strip()), _split_paragraphs(translation_now.strip())
+    if len(before) != len(was) or len(now) != len(is_):
+        return None
+    missing: list[int] = []
+    matcher = difflib.SequenceMatcher(a=[part.strip() for part in before], b=[part.strip() for part in now], autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        if i2 - i1 == j2 - j1:
+            missing.extend(j1 + offset + 1 for offset in range(j2 - j1) if is_[j1 + offset].strip() == was[i1 + offset].strip())
+        elif [part.strip() for part in is_[j1:j2]] == [part.strip() for part in was[i1:i2]]:
+            missing.extend(range(j1 + 1, j2 + 1) or [max(j1, 1)])
+    return sorted(set(missing))
+
+
+def _source_carry_gap(
+    root: Path, registry: dict[str, object], translation: dict[str, object], source_id: str, pinned: str | None, present: str, base: str,
+) -> dict[str, object] | None:
+    """Why a hand adopt of a translation has not carried its source's change (M173), or None when it has.
+
+    A continuity repair changed one paragraph of a source, and a person adopted a
+    translation edited elsewhere for another reason: the pin moved and the
+    translation read current without the repair. `base` is the translation's text
+    when it was last pinned to `pinned`.
+    """
+    source = (registry["artifacts"].get(source_id) or {})  # type: ignore[union-attr]
+    source_before = _text_at_hash(root, str(source.get("path", "")), pinned)
+    target = root / str(source.get("path", ""))
+    translation_before = _text_at_hash(root, str(translation["path"]), base)
+    if source_before is None or translation_before is None or not target.is_file():
+        return {"unverified": "the source or the translation as it stood at the last pin is not on record"}
+    missing = _uncarried_paragraphs(
+        source_before, target.read_text(encoding="utf-8"),
+        translation_before, (root / str(translation["path"])).read_text(encoding="utf-8"),
+    )
+    if missing is None:
+        return {"unverified": "the translation's paragraphs do not pair with its source's by position"}
+    return {"paragraphs": missing} if missing else None
+
+
 def adopt_artifact(
     project: Path | str, artifact_id: str, reason: str = "", keep_dependents: bool = False, *, accept_canon: bool = False
 ) -> dict[str, object]:
@@ -4559,9 +4625,12 @@ def adopt_artifact(
     and metadata, and to the present text of the previous chapter's translation:
     the person adopting it accepts it as it reads under them and after that chapter
     (M166). A sweep that adopts each changed translation in book order leaves none
-    stale. Its source pin moves only when the adoption changed its text and the
-    source was adopted at its present text: a source change carried by hand (M152),
-    as `_stale_translations` counts it, so the registry agrees with `state.yaml`.
+    stale. Its source pin moves only when the adoption changed its text, the
+    source was adopted at its present text, and every source paragraph changed
+    since the pin changed at the same position in the translation: a source change
+    carried by hand (M152, M173). An adopt that changed other paragraphs leaves the
+    pin, names the paragraphs under `not_carried`, and `_stale_translations` reads
+    that row, so the registry agrees with `state.yaml`.
 
     With `accept_canon` a source chapter is pinned in the same way to the canon it
     imports as that canon stands now (M165). A closed chapter is never rewritten by
@@ -4585,8 +4654,7 @@ def adopt_artifact(
     is_source = artifact.get("kind") == "source-chapter"
     if new_hash != old_hash:
         artifact["hash"] = new_hash
-        if is_source:
-            _snapshot_source(root, target)
+        _snapshot_source(root, target)
     moved: list[tuple[str, str | None]] = []
     if keep_dependents:
         for other_id, other in sorted(registry["artifacts"].items()):
@@ -4596,6 +4664,7 @@ def adopt_artifact(
                     moved.append((str(other_id), pins.get(artifact_id)))
                     pins[artifact_id] = new_hash
     repinned: list[str] = []
+    not_carried: dict[str, object] = {}
     if artifact.get("kind") == "translation-chapter" or (is_source and accept_canon):
         index = rebuild_indexes(root)
         pins = artifact.setdefault("dependency_hashes", {})
@@ -4606,6 +4675,17 @@ def adopt_artifact(
             present = _dependency_hash(root, dependency, registry, index)
             if own_source and not _adopted_at(root, str(dependency), present):
                 continue
+            if own_source and pins.get(dependency) != present:
+                # The translation as it stood when it was last pinned to this source:
+                # a carry made in two adopts is checked from the same text (M173).
+                held = artifact.get("carry_base")
+                base = str(held["translation"]) if isinstance(held, dict) and held.get("source") == pins.get(dependency) else old_hash
+                gap = _source_carry_gap(root, registry, artifact, str(dependency), pins.get(dependency), present, base)
+                if gap is not None:
+                    artifact["carry_base"] = {"source": pins.get(dependency), "translation": base}
+                    not_carried[str(dependency)] = gap
+                    continue
+                artifact.pop("carry_base", None)
             if pins.get(dependency) != present:
                 pins[dependency] = present
                 repinned.append(str(dependency))
@@ -4616,6 +4696,8 @@ def adopt_artifact(
             row["kept_dependents"] = [name for name, _ in moved]
         if repinned:
             row["repinned"] = repinned
+        if not_carried:
+            row["not_carried"] = not_carried
         carried = [(name, was) for name, was in moved if is_source and registry["artifacts"][name].get("kind") == "translation-chapter"]
         if carried:
             # Each translation carries the change from the text it was pinned to,
@@ -4636,6 +4718,14 @@ def adopt_artifact(
         result["kept"] = [name for name, _ in moved]
     if repinned:
         result["repinned"] = repinned
+    if not_carried:
+        result["not_carried"] = not_carried
+        for name, gap in sorted(not_carried.items()):
+            said = gap.get("unverified") if isinstance(gap, dict) and gap.get("unverified") else (
+                ("source paragraph " if len(gap["paragraphs"]) == 1 else "source paragraphs ")  # type: ignore[index]
+                + ", ".join(str(number) for number in gap["paragraphs"]) + " changed and the translation's did not"  # type: ignore[index]
+            )
+            print(f"[adopt] {artifact_id}: {name} is not carried: {said}; it stays stale", file=sys.stderr)
     return result
 
 
@@ -4663,7 +4753,8 @@ def reconcile_artifacts(project: Path | str) -> list[str]:
                     )
                     raise BookForgeError(f"Derived artifact was edited directly: {artifact_id}{hint}")
             artifact["hash"] = current_hash
-        if artifact.get("kind") == "source-chapter":
+        if artifact.get("kind") in ADOPTABLE_KINDS:
+            # Translations too: a hand adopt is checked against the text it was pinned at (M173).
             _snapshot_source(root, target)
         for dependency in artifact.get("dependencies", []):
             current_dependency = _dependency_hash(root, dependency, registry, index)
@@ -22530,6 +22621,8 @@ def _stale_translations(root: Path, book_id: str, locale: str) -> dict[str, str]
     a continuity fix adopted in the source, then written into each language and
     adopted there. Only an adoption that changed the translation's text counts;
     adopting it as it stands accepts its locale aids, not a source change (M152).
+    The latest such adoption decides, and one whose row lists the source under
+    `not_carried` left a changed paragraph untranslated (M173).
     """
     locale_root = root / "books" / book_id / "translations" / locale
     state_path = locale_root / "state.yaml"
@@ -22565,11 +22658,14 @@ def _stale_translations(root: Path, book_id: str, locale: str) -> dict[str, str]
             float(row.get("at") or 0) for row in adoptions
             if row.get("artifact") == source_id and row.get("new_hash") == now
         ]
-        if source_adopted and any(
-            row.get("artifact") == translation_id and float(row.get("at") or 0) > max(source_adopted)
+        carries = [
+            row for row in adoptions
+            if source_adopted and row.get("artifact") == translation_id and float(row.get("at") or 0) > max(source_adopted)
             and row.get("old_hash") != row.get("new_hash")
-            for row in adoptions
-        ):
+        ]
+        # The latest such adopt decides: one that did not carry every changed
+        # source paragraph says so in its row (M173).
+        if carries and source_id not in (max(carries, key=lambda row: float(row.get("at") or 0)).get("not_carried") or {}):
             continue
         stale[chapter] = "the source changed after the chapter was translated"
     return stale

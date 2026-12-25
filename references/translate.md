@@ -34,7 +34,9 @@ untranslated, they translate the chapter whole again. The report lists the
 first kind under `carried` and the second under `translated_again`.
 Publication of the locale, a draft included, is refused until they have. A translation kept through
 `adopt --keep-translations` stays current, and so does one carried by hand: a
-source edit adopted, then written into the translation and adopted there. A
+source edit adopted, then written into the translation and adopted there. The hand carry counts only when every source paragraph the edit changed has its paragraph
+at the same position changed in the translation; otherwise the adopt names the paragraphs not carried
+and the chapter stays stale. A
 change to canon, glossary, style or metadata regenerates nothing.
 
 The registry ties each translated chapter to the style, glossary and metadata
