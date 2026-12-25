@@ -4823,7 +4823,7 @@ OPENCODE_OUTPUT_TOKEN_MAX_ENV = "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX"
 REASONING_ROOM = {"technical-editor": 64000, "writer": 64000, "reviser": 64000, "translator": 64000, "locale-reader": 64000, "locale-reviser": 64000, "canon-auditor": 96000, "continuity-checker": 64000, "continuity-extractor": 64000, "continuity-reviser": 64000, "sequence-checker": 64000}
 
 # The most estimated tokens of what the later chapters of a book reveal, as a chapter's
-# writer and sequence check are handed it (`_later_reveals`, M171). On a pilot project
+# sequence check is handed it (`_later_reveals`, M171). On a pilot project
 # of 36 chapters the list is cut to 3,898 tokens for the first chapter and is 3,238 for
 # the fourteenth, so the first four chapters lose the reveals of one or two of the last
 # chapters; a longer book keeps the nearest chapters and drops the farthest.
@@ -6988,9 +6988,9 @@ def _later_reveals(root: Path, book_id: str, chapter_id: str, contract: dict[str
 
     A pilot chapter set years before a later one had its viewpoint character keep
     her eyes on a number of steps the later chapter's contract has her count for the
-    first time. No withheld row covered the number, and the chapter's writer and
-    checks saw only their own contract. Both are handed this list and told to keep
-    off the page what the point-of-view character or the narrator cannot know yet:
+    first time. No withheld row covered the number, and the chapter's checks saw
+    only its contract. Every sequence read is handed this list and reports what
+    the point-of-view character or the narrator cannot know yet:
     a count first made, a name first learned, an event, a choice or a secret that
     first happens or is first told in a later chapter. A later row may repeat what
     an earlier chapter told, so a fact that already holds and the character can
@@ -7001,8 +7001,11 @@ def _later_reveals(root: Path, book_id: str, chapter_id: str, contract: dict[str
     A later reveal that would hand this chapter a fact one of its withheld rows
     still hides is left out: every reveal of the chapter such a row is revealed in,
     and any sentence that writes one of the row's `never_write` words. The row
-    already tells both roles what not to write, and a writer cannot leak a truth it
-    was never given (`_withheld_for_chapter`).
+    already tells the check what not to allow (`_withheld_for_chapter`).
+
+    The writer is not handed the list. A writer cannot leak a truth it was never
+    given, which is why withheld rows hide their facts from it, and every later
+    reveal is a truth of that kind: the check catches a breach and edits it out.
 
     The chapters follow in book order (`order`), each with all its reveals, up to
     LATER_REVEALS_MAX_TOKENS: on a long book the farthest chapters are dropped. The
@@ -7061,12 +7064,6 @@ def _later_reveals(root: Path, book_id: str, chapter_id: str, contract: dict[str
             rows.pop()
             break
     return rows
-
-
-def _with_later_reveals(root: Path, book_id: str, chapter_id: str, contract: dict[str, object], capsule: dict[str, object]) -> dict[str, object]:
-    """A writer's capsule with `later_reveals` (M171), unchanged when no later chapter reveals anything."""
-    later = _later_reveals(root, book_id, chapter_id, contract)
-    return {**capsule, "later_reveals": later} if later else capsule
 
 
 def _withheld_for_reader(contract: dict[str, object]) -> dict[str, object]:
@@ -12588,7 +12585,7 @@ def draft_chapter(
     last_error = ""
     last_text: str | None = None
     for call_number in (1, 2):
-        capsule = _with_later_reveals(root, book_id, chapter_id, contract, {**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)})
+        capsule = {**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)}
         if last_error:
             capsule["repair"] = _writer_repair(contract, last_text, last_error, call_number)
         state_path = root / "books" / book_id / "state.yaml"
@@ -13077,7 +13074,7 @@ def draft_bakeoff(
             root,
             role=role,
             prompt_role="writer",
-            task_capsule=_with_later_reveals(root, book_id, chapter_id, contract, {**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)}),
+            task_capsule={**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)},
             imports=_chapter_imports(root, contract),
             state={
                 "book_state": _read_json(root / "books" / book_id / "state.yaml"),
@@ -16987,7 +16984,7 @@ def _draft_pivot_variants(root, book_id, chapter_id, contract, pending, runner) 
     for call_number in (1, 2):
         specs = []
         for label, (task_id, output_prefix, brief) in pending.items():
-            capsule = _with_later_reveals(root, book_id, chapter_id, contract, {**contract, **corrections, "variant_brief": brief, "anonymous": True})
+            capsule = {**contract, **corrections, "variant_brief": brief, "anonymous": True}
             if label in errors:
                 capsule["repair"] = _writer_repair(contract, texts.get(label), errors[label], call_number)
             envelope = build_envelope(

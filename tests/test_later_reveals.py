@@ -145,25 +145,16 @@ class TheListTests(LaterRevealsFixture):
     def test_a_chapter_after_the_reveal_is_given_the_row_s_words(self):
         self.assertEqual(self.later("CH-0004"), [{"chapter": "CH-0005", "reveals": [LETTERS, BOAT]}])
 
-    def test_the_last_chapter_is_given_nothing_and_its_capsule_is_unchanged(self):
+    def test_the_last_chapter_is_given_nothing(self):
         self.assertEqual(self.later("CH-0005"), [])
-        last = json.loads((self.chapter_dir / "CH-0005.json").read_text())
-        capsule = {"chapter": "CH-0005"}
-        self.assertIs(self.bf._with_later_reveals(self.project, self.book, "CH-0005", last, capsule), capsule)
 
 
 class TheWriterTests(LaterRevealsFixture):
-    def test_the_writer_is_handed_the_list_beside_its_own_contract(self):
+    def test_the_writer_is_not_handed_the_list(self):
+        """A writer cannot leak a truth it was never given: the check catches a breach instead."""
         capsule = self.drafter.envelopes[0]["payload"]["task"]
-        self.assertEqual(capsule["later_reveals"], FIRST_LATER)
-        self.assertEqual(capsule["reveals"], [OWN])
-
-    def test_the_writer_prompt_says_the_chapter_may_not_state_or_presume_it(self):
-        prompt = self.drafter.envelopes[0]["payload"]["role_prompt"]
-        self.assertIn("`later_reveals`", prompt)
-        self.assertIn("cannot know yet at this point of the story stays off this page", prompt)
-        self.assertIn("no one acts as if it were already known", prompt)
-        self.assertIn("A fact that already holds here and that the point-of-view character can know may be written", prompt)
+        self.assertNotIn("later_reveals", capsule)
+        self.assertNotIn("later_reveals", self.drafter.envelopes[0]["payload"]["role_prompt"])
 
 
 class TheSequenceCheckTests(LaterRevealsFixture):
@@ -254,7 +245,7 @@ LONG_REVEAL = (
 
 
 class LongBookTests(LaterRevealsFixture):
-    """Two hundred chapters, each revealing a long sentence: the list is bounded and both roles stay in budget."""
+    """Two hundred chapters, each revealing a long sentence: the list is bounded and the check stays in budget."""
 
     chapters = {f"CH-{n:04d}": (n, [LONG_REVEAL.format(n=n)]) for n in range(1, 201)}
 
@@ -270,10 +261,7 @@ class LongBookTests(LaterRevealsFixture):
         self.assertLess(len(rows), 199)
         self.assertEqual([row["chapter"] for row in rows], [f"CH-{n:04d}" for n in range(2, 2 + len(rows))])
 
-    def test_the_writer_and_the_sequence_check_stay_inside_their_budgets(self):
-        writer = self.drafter.envelopes[0]
-        self.assertTrue(writer["payload"]["task"]["later_reveals"])
-        self.assertLessEqual(writer["estimated_input_tokens"], writer["input_budget"])
+    def test_the_sequence_check_stays_inside_its_budget(self):
         provider = self.provider({}, [self.revision(chapter(CASE, DOOR))])
         self.close(provider)
         checks = [(size, budget) for role, size, budget in provider.sizes if role == "sequence-checker"]
