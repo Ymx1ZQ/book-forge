@@ -7716,3 +7716,11 @@ Result:
 - **Size.** The wider rule adds about 300 estimated tokens to each read: the chapter that broke goes from 16,689 to 17,000. The largest read measured is 18,615 (chapter 5), inside the sequence-checker budget of 20,000.
 - Tests: `PromptTests` checks that both prompts carry the wider case, its bounded exemption after it, and the fictional example; M171's prompt tests pass unchanged.
 - **Suite 1909: OK.**
+
+### M175 — `run` tells its driver whether to call it again 🔄
+
+On a pilot project a loop that drives `run --next` stopped on exit 2: "Sequence check left 1 findings open; chapter remains unpromoted". That failure leaves the revision claimable, and the next `run` revises the chapter again with the finding as a warning, so a person was called for an ordinary step. `run` exits 2 on every error, a bad argument and a task that needs a person alike, so a driver cannot tell the cases apart. `advance` can: after a failed stage it recovers, halts on an unknown outcome or a task that spent its retries (`_halt_if_a_person_is_needed`), and otherwise retries up to `MAX_STAGE_ATTEMPTS` times.
+
+- [~] `run` exits 3 when its step claimed a task, the step failed without blocking it, and recovery then finds no unknown outcome and no task that spent its retries. Its stderr says the next `run --next` takes the task again. Every other error stays exit 2, a failure before any claim included, and a recovery that needs a person prints the same halt message `advance` prints. A pause and a busy lock keep their codes.
+- [~] `references/run.md` lists `run`'s exit codes and what a driver does with each: 0 go on, 3 call again, 2 stop. A driver that stops on any non-zero exit behaves as before. The task-level retry cap bounds a run of exit 3s, because a task that spends its retries is exit 2.
+- [~] Tests: a sequence check left open is exit 3, with the task claimable after it; an unknown outcome and a spent task are exit 2 with the halt message; an unknown book is exit 2; a pause keeps its code.
