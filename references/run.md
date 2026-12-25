@@ -176,6 +176,39 @@ the sequence check's re-reads, or the whole chapter when its text changed since
 the read was left due. Their edits are adopted as `revise --sequence` adopts
 them, and the read is cleared when the check returns.
 
+The facts a closed chapter recorded in `state.yaml` are checked again when its
+text changes, because the writer of every later chapter reads them. Each
+chapter's facts carry the hash of the text they were last true to, in
+`.book-forge/facts-checked.json`, with that text kept under
+`.book-forge/source-text/`. A chapter closes with the reviser's prose, from
+which it wrote the facts, before the sequence check's edits. A passage revision
+whose facts were true to the text before it moves the hash to the text its
+reviser left, before its re-read's edits. A hand edit and its adopt, a sequence
+check's edit, `revise --sequence`, a style revision, a continuity repair and a
+restore all change the text without checking the facts, so each leaves a check
+due. A chapter closed before the hash was recorded has none and is due once.
+
+A closed chapter whose manuscript differs from its facts' text has its facts
+checked by `run` after that chapter's due read and style recheck. Before `run`
+designs, drafts or reviews an open chapter, it checks every closed chapter of
+the book, so a chapter closed later in the book is covered too. Each chapter's
+check is one step, in book order. The check is one facts-only revision
+(`revise.md`) under a note the engine writes:
+- when the text the facts were true to can be read (its snapshot, or git), the
+  note gives each changed passage as it read before and as it reads now;
+- otherwise the note asks for the whole chapter, which the call already carries.
+
+Either way it asks for each recorded fact the paragraphs contradict or do not
+state, rewritten from what they say. Rewrites are taken as `revise --facts-only`
+takes them, and the hash of the text read is recorded whether a fact changed or
+not. Stderr names the facts rewritten, or says that every fact stands. A chapter
+with no recorded facts, or whose text changed only between paragraphs, has its
+hash recorded with no call. A call that fails records nothing, so the check
+stays due, and `run` exits as for any failed step: 3 when the task is ready
+again. `status` lists the chapters whose check is due under `facts_due`, with
+the number of facts and whether the check reads the changed paragraphs or the
+whole chapter.
+
 - With an explicit `--task`, execute only that task.
 - With `--next`, execute one workflow unit and return its state.
 - When the user asks to finish one chapter, invoke `run --book BOOK-ID` until

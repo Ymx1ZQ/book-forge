@@ -3637,6 +3637,9 @@ def status_project(
             {"translation": row["translation"], "source": row["source"], "paragraphs": None if row.get("changes") is None else len(row["changes"])}
             for row in uncarried
         ]
+    due = facts_due(root, book_id)
+    if due:
+        result["facts_due"] = due
     flagged = _open_flags(root, book_id)
     if flagged:
         result["continuity_flags_open"] = [
@@ -4460,14 +4463,19 @@ def _snapshot_dir(root: Path) -> Path:
 def _snapshot_source(root: Path, path: Path) -> None:
     """Keep the text behind a registered source hash, so a later hand edit can be
     diffed paragraph by paragraph against what the translations were made from."""
-    digest = _file_hash(path)
-    if digest is None:
-        return
+    if path.is_file():
+        _snapshot_bytes(root, path.read_bytes())
+
+
+def _snapshot_bytes(root: Path, data: bytes) -> str:
+    """Keep `data` under its hash, as `_text_at_hash` finds it, and return the hash."""
+    digest = _sha256_bytes(data)
     target = _snapshot_dir(root) / f"{digest}.md"
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(path.read_bytes())
+        target.write_bytes(data)
         _note_written(target)
+    return digest
 
 
 def _paragraph_changes(old: str | None, new: str) -> list[dict[str, str]] | None:
@@ -4556,6 +4564,14 @@ def _text_at_hash(root: Path, relative: str, digest: str | None) -> str | None:
     return None
 
 
+def _paragraph_edits(before: list[str], now: list[str]) -> list[tuple[int, int, int, int]]:
+    """The runs of paragraphs that differ, as difflib's (i1, i2, j1, j2), compared stripped."""
+    import difflib
+
+    matcher = difflib.SequenceMatcher(a=[part.strip() for part in before], b=[part.strip() for part in now], autojunk=False)
+    return [(i1, i2, j1, j2) for tag, i1, i2, j1, j2 in matcher.get_opcodes() if tag != "equal"]
+
+
 def _uncarried_paragraphs(source_before: str, source_now: str, translation_before: str, translation_now: str) -> list[int] | None:
     """Paragraphs of the present source whose change the translation does not show (M173).
 
@@ -4564,17 +4580,12 @@ def _uncarried_paragraphs(source_before: str, source_now: str, translation_befor
     paragraph at the same position changed too. Returns None when either pair of
     texts does not pair by position, so nothing can be said.
     """
-    import difflib
-
     before, now = _split_paragraphs(source_before.strip()), _split_paragraphs(source_now.strip())
     was, is_ = _split_paragraphs(translation_before.strip()), _split_paragraphs(translation_now.strip())
     if len(before) != len(was) or len(now) != len(is_):
         return None
     missing: list[int] = []
-    matcher = difflib.SequenceMatcher(a=[part.strip() for part in before], b=[part.strip() for part in now], autojunk=False)
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag == "equal":
-            continue
+    for i1, i2, j1, j2 in _paragraph_edits(before, now):
         if i2 - i1 == j2 - j1:
             missing.extend(j1 + offset + 1 for offset in range(j2 - j1) if is_[j1 + offset].strip() == was[i1 + offset].strip())
         elif [part.strip() for part in is_[j1:j2]] == [part.strip() for part in was[i1:i2]]:
@@ -14039,7 +14050,20 @@ def _run_next_step(
                     return _read_due_source(root, str(book["id"]), str(contract["id"]), provider or run_opencode_role)
                 if _closed_style_pending(root, str(book["id"]), str(contract["id"])):
                     return recheck_style_closed_chapter(root, str(book["id"]), str(contract["id"]), contract, provider or run_opencode_role)
+                # Last, so that it reads the text the steps above may have changed (M176).
+                checked = _check_facts(root, str(book["id"]), str(contract["id"]), provider or run_opencode_role)
+                if checked is not None:
+                    return checked
                 continue
+            # A chapter closed after this one in the book is checked too, before
+            # anything is drafted from the facts (M176).
+            state_path = root / "books" / str(book["id"]) / "state.yaml"
+            for closed in _in_book_order(root, str(book["id"]), [
+                str(item) for item in (_read_json(state_path) if state_path.is_file() else {}).get("closed_chapters") or []
+            ]):
+                checked = _check_facts(root, str(book["id"]), closed, provider or run_opencode_role)
+                if checked is not None:
+                    return checked
             if _require_clean_design(root, str(book["id"]), str(contract["id"]), provider):
                 # The design stage may have repaired contracts and reopened a chapter
                 # before this one, so the book is read again from its first chapter.
@@ -14954,6 +14978,185 @@ def _due_paragraphs(row: dict[str, object], text: str) -> list[int]:
     if row.get("sha256") == _sha256_bytes(text.encode("utf-8")) and row.get("paragraphs"):
         return [int(number) for number in row["paragraphs"]]  # type: ignore[union-attr]
     return list(range(1, len(_split_paragraphs(text)) + 1))
+
+
+# The text each closed chapter's recorded facts were last true to (M176): its hash,
+# per book and chapter, in `.book-forge/facts-checked.json`, and its bytes as a
+# snapshot. Outside the artifact registry, so recording it moves no pin. A chapter
+# closes with the reviser's prose, from which it wrote the facts, before the
+# sequence check's edits; a passage revision moves the hash to the text its
+# reviser left. When the manuscript differs from that text, the next `run` checks
+# the facts against it before it drafts or moves past the chapter.
+
+
+def _facts_checked_path(root: Path) -> Path:
+    return root / ".book-forge" / "facts-checked.json"
+
+
+def _facts_checked(root: Path, book_id: str, chapter_id: str) -> str | None:
+    """The hash of the text the chapter's recorded facts were last true to; None when none is recorded."""
+    path = _facts_checked_path(root)
+    value = _read_json(path) if path.is_file() else {}
+    digest = ((value.get("books") or {}).get(book_id) or {}).get(chapter_id)
+    return str(digest) if digest else None
+
+
+def _record_facts_checked(root: Path, book_id: str, chapter_id: str, data: bytes) -> None:
+    """Record `data`, kept as a snapshot, as the text the chapter's facts are true to."""
+    _set_facts_checked(root, book_id, chapter_id, _snapshot_bytes(root, data))
+
+
+def _set_facts_checked(root: Path, book_id: str, chapter_id: str, digest: str | None) -> None:
+    """Record the hash of the text the chapter's facts are true to, or drop the record when None."""
+    path = _facts_checked_path(root)
+    value = _read_json(path) if path.is_file() else {"schema": 1, "books": {}}
+    rows = value.setdefault("books", {}).setdefault(book_id, {})
+    if rows.get(chapter_id) == digest or (digest is None and chapter_id not in rows):
+        return
+    if digest is None:
+        rows.pop(chapter_id)
+    else:
+        rows[chapter_id] = digest
+    _write_json(path, value)
+
+
+def _advance_facts_checked(root: Path, book_id: str, chapter_id: str, before: str | None, data: bytes) -> None:
+    """A revision whose reviser kept the facts true moves the record to the text it left.
+
+    Only from the text the facts were true to: a revision answers for what its own
+    change makes untrue, not for a change before it that no check has read.
+    """
+    if before is not None and _facts_checked(root, book_id, chapter_id) == before:
+        _record_facts_checked(root, book_id, chapter_id, data)
+
+
+def _chapter_fact_count(state: dict[str, object], chapter_id: str) -> int:
+    return sum(
+        1 for row in state.get("consequences") or []
+        if isinstance(row, dict) and str(row.get("chapter")) == chapter_id and isinstance(row.get("fact"), str)
+    )
+
+
+def _facts_due(root: Path, book_id: str, chapter_id: str, state: dict[str, object]) -> dict[str, object] | None:
+    """The facts check a closed chapter has due, or None when its facts are true to its text.
+
+    `changes` holds the runs of paragraphs that differ from the text the facts were
+    true to, or None when that text cannot be read and the whole chapter is checked.
+    A chapter with no recorded facts, or whose text differs only between its
+    paragraphs, needs no call: `call` is False, and recording `data` settles it.
+    """
+    rel = f"books/{book_id}/manuscript/chapters/{chapter_id}.md"
+    path = root / rel
+    if chapter_id not in [str(item) for item in state.get("closed_chapters") or []] or not path.is_file():
+        return None
+    data = path.read_bytes()
+    recorded = _facts_checked(root, book_id, chapter_id)
+    if recorded == _sha256_bytes(data):
+        return None
+    facts = _chapter_fact_count(state, chapter_id)
+    if not facts:
+        return {"data": data, "call": False, "changes": [], "facts": 0}
+    earlier = _text_at_hash(root, rel, recorded)
+    if earlier is None:
+        return {"data": data, "call": True, "changes": None, "facts": facts}
+    before, now = _split_paragraphs(earlier), _split_paragraphs(data.decode("utf-8"))
+    changes = [
+        {
+            "before": [part.strip() for part in before[i1:i2] if part.strip()],
+            "after": [number for number in range(j1 + 1, j2 + 1) if now[number - 1].strip()],
+            "now": [part.strip() for part in now[j1:j2] if part.strip()],
+        }
+        for i1, i2, j1, j2 in _paragraph_edits(before, now)
+    ]
+    changes = [row for row in changes if row["before"] or row["now"]]
+    return {"data": data, "call": bool(changes), "changes": changes, "facts": facts}
+
+
+FACTS_CHECK_ASK = (
+    "Rewrite each recorded fact that the paragraphs now contradict or do not state, from what they say. "
+    "Leave out every fact they state, and change nothing else."
+)
+
+
+def _facts_check_note(changes: list[dict[str, object]] | None) -> str:
+    """The note of the facts check the engine runs (M176): the paragraphs that changed, or the whole chapter."""
+    if changes is None:
+        return (
+            "The chapter's recorded facts have not been checked against its present text, so read the whole "
+            f"chapter in `paragraphs`. {FACTS_CHECK_ASK}"
+        )
+    parts = [
+        "The chapter's text changed after its recorded facts were last checked against it. "
+        "The paragraphs that changed, as they read before and as they read now:"
+    ]
+    for row in changes:
+        after = list(row["after"])  # type: ignore[arg-type]
+        where = (
+            f"paragraph {after[0]}" if len(after) == 1
+            else f"paragraphs {after[0]} to {after[-1]}" if after else "removed"
+        )
+        parts.append("Before:\n" + ("\n\n".join(row["before"]) or "(no paragraph)"))  # type: ignore[arg-type]
+        parts.append(f"Now, {where}:\n" + ("\n\n".join(row["now"]) or "(no paragraph)"))  # type: ignore[arg-type]
+    parts.append(FACTS_CHECK_ASK)
+    return "\n\n".join(parts)
+
+
+def _check_facts(root: Path, book_id: str, chapter_id: str, runner) -> dict[str, object] | None:
+    """The facts check a closed chapter has due (M176), as one `run` step; None when it needs no call.
+
+    One facts-only revision under a note the engine writes. Its rewrites land as
+    `revise --facts-only` lands them. The text read is recorded as the facts' text
+    whether a fact changed or not; a call that fails records nothing, so the check
+    stays due.
+    """
+    state_path = root / "books" / book_id / "state.yaml"
+    state = _read_json(state_path) if state_path.is_file() else {}
+    due = _facts_due(root, book_id, chapter_id, state)
+    if due is None:
+        return None
+    if not due["call"]:
+        _record_facts_checked(root, book_id, chapter_id, due["data"])  # type: ignore[arg-type]
+        return None
+    changes = due["changes"]
+    against = "the whole chapter" if changes is None else (
+        f"{len(changes)} changed passage" + ("" if len(changes) == 1 else "s")  # type: ignore[arg-type]
+    )
+    print(f"[facts] {chapter_id}: checking its {due['facts']} recorded fact(s) against {against}", file=sys.stderr)
+    report = revise_passages(
+        root, book_id, chapter_id, [{"note": _facts_check_note(changes)}], runner,  # type: ignore[arg-type]
+        origin="facts-check", facts_only=True,
+    )
+    _record_facts_checked(root, book_id, chapter_id, due["data"])  # type: ignore[arg-type]
+    rewritten = [int(number) for number in report.get("facts") or []]
+    if rewritten:
+        named = ", ".join(str(number) for number in rewritten)
+        print(f"[facts] {chapter_id}: fact{'s' if len(rewritten) > 1 else ''} {named} rewritten from the text as it stands", file=sys.stderr)
+    else:
+        print(f"[facts] {chapter_id}: every recorded fact stands against the text as it stands", file=sys.stderr)
+    return {
+        "state": "facts checked", "book": book_id, "chapter": chapter_id,
+        "against": "whole chapter" if changes is None else "changed paragraphs",
+        "facts": rewritten, "facts_dropped": report.get("facts_dropped") or [],
+        "calls": int(report.get("calls") or 0), "receipt": report.get("receipt"),
+    }
+
+
+def facts_due(root: Path, book_id: str | None = None) -> list[dict[str, object]]:
+    """The closed chapters whose facts check is due and needs a call, in book order, for `status`."""
+    rows: list[dict[str, object]] = []
+    for book in sorted(list_books(root), key=lambda row: (int(row.get("order", 0)), str(row["id"]))):
+        if book_id and str(book["id"]) != book_id:
+            continue
+        state_path = root / "books" / str(book["id"]) / "state.yaml"
+        state = _read_json(state_path) if state_path.is_file() else {}
+        for chapter_id in _in_book_order(root, str(book["id"]), [str(item) for item in state.get("closed_chapters") or []]):
+            due = _facts_due(root, str(book["id"]), chapter_id, state)
+            if due is not None and due["call"]:
+                rows.append({
+                    "book": str(book["id"]), "chapter": chapter_id, "facts": due["facts"],
+                    "against": "whole chapter" if due["changes"] is None else "changed paragraphs",
+                })
+    return rows
 
 
 def _locale_reader_capsule(  # noqa: PLR0913 - a slice needs to know which one it is
@@ -16937,6 +17140,9 @@ def review_and_close_chapter(
             _set_attempt_failure(root, claim["attempt"], block=True, reason=str(exc))
             raise
         break
+    # The prose the reviser wrote the chapter's facts from, before the sequence
+    # check's edits: what the facts are recorded as true to when it closes (M176).
+    facts_prose = str(validated["prose_markdown"])
     # Read after the reviser and before anything is derived from its prose: the
     # manuscript, the tail the next chapter is drafted from, all carry the checked text.
     checked_prose, sequence_record = _sequence_gate(
@@ -17035,6 +17241,10 @@ def review_and_close_chapter(
         ))
         calls += 1
     promote_task(root, claim["attempt"], claim["fence"])
+    _record_facts_checked(
+        root, book_id, chapter_id,
+        _house_dashes(root, _with_contract_heading(facts_prose, contract).rstrip() + "\n").encode("utf-8"),
+    )
     if rejected_path.is_file():
         rejected_path.unlink()
     _sequence_rejected_path(root, book_id, chapter_id).unlink(missing_ok=True)
@@ -22670,6 +22880,11 @@ def _apply_restore(project: Path, book_id: str, chapter: str, commit: str, chang
                     if not os.listdir(folder):
                         os.rmdir(folder)
     due = _mark_reads_after_restore(root, book_id, chapter, commit, before)
+    # The facts come back as the commit held them, and with them the text they were
+    # true to; a commit that recorded none leaves them to a whole-chapter check (M176).
+    then_checked = _git_blob(root, commit, ".book-forge/facts-checked.json")
+    then_digest = ((json.loads(then_checked).get("books") or {}).get(book_id) or {}).get(chapter) if then_checked else None
+    _set_facts_checked(root, book_id, chapter, str(then_digest) if then_digest else None)
     # Each edition holds this chapter as it was, as after a reset.
     for path in sorted((root / "dist" / book_id).glob("*")):
         if path.is_dir():
@@ -23699,6 +23914,8 @@ def revise_passages(
     new_parts = list(parts)
     for change in kept:
         new_parts[int(change["n"]) - 1] = _replace_paragraph(parts[int(change["n"]) - 1], str(change["after"]))
+    # The text the reviser kept the facts true to, before the re-read's edits (M176).
+    facts_text = "\n\n".join(new_parts)
     # The paragraphs the revision changed are read by the sequence check before they
     # are promoted, and the edits it applies may reach a neighbour (M164).
     sequence = _reread_revised_passages(
@@ -23753,6 +23970,9 @@ def revise_passages(
             **refreshed["outputs"],
         },
         result, envelope,
+    )
+    _advance_facts_checked(
+        root, book_id, chapter_id, _sha256_bytes(before_text.encode("utf-8")), _house_dashes(root, facts_text).encode("utf-8"),
     )
     locales: list[dict[str, object]] = []
     if kept:
@@ -23827,7 +24047,7 @@ def _take_fact_rewrites(
         {"note": str(row["id"]), "text": str(row["note"])[:120], "why": (reasons.get(str(row["id"])) or "the reviser rewrote no fact")[:300]}
         for row in rows
     ]
-    for row in not_applied:
+    for row in not_applied if origin != "facts-check" else []:
         print(f"[reviser] {chapter_id}: note {row['note']} not applied: {row['why']}", file=sys.stderr)
     record_rel = f"books/{book_id}/reviews/{chapter_id}/passages.json"
     record = _read_json(root / record_rel) if (root / record_rel).is_file() else {"schema": 1, "chapter": chapter_id, "revisions": []}

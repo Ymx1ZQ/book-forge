@@ -107,6 +107,23 @@ reason for each note.
 A chapter with no recorded facts is refused before any call. The flag takes no
 `--sequence`, no `--correction` and no kept sentences.
 
+## The facts check after a text change
+
+A closed chapter whose text changed since its facts were last checked has its
+facts checked at the next `run`, before it drafts or moves past the chapter
+(`run.md`): a hand edit and its adopt, a sequence check's edit, `revise
+--sequence`, a continuity repair, a restore, and a chapter closed before the
+check existed. The engine runs `revise --facts-only` with a note it writes. The
+note gives the paragraphs that changed, as they read before and as they read
+now, or asks for the whole chapter when the earlier text cannot be read. It
+asks for each recorded fact the paragraphs contradict or do not state. The
+revision's record in `passages.json` has origin `facts-check`.
+
+A passage revision does not leave a check due when the facts were true to the
+text before it, because its reviser rewrites the facts its own change makes
+untrue. `revise --facts-only` fixes a fact you know is wrong at once. It answers
+only for the facts its note names, so it does not clear a check already due.
+
 ## Author corrections
 
 A note that states a fact about the book, not about one wording ("she signs the
