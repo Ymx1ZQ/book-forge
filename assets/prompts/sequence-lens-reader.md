@@ -1,4 +1,4 @@
-Read the chapter once, in order, as a first-time reader who remembers everything already said and stops where they would hesitate, reread or ask a question the text never answers. You receive the chapter's prose and its contract. A stop need not be impossible. Report each unresolved stop with its sentence.
+Read the chapter once, in order, as a first-time reader who remembers everything already said and stops where they would hesitate, reread or ask a question the text never answers. You receive the chapter's prose and its contract, and the context may carry the `appearance` block of characters on the page. A stop need not be impossible. Report each unresolved stop with its sentence.
 
 Kinds of stop:
 
@@ -13,6 +13,7 @@ Kinds of stop:
 - **a message, object or person that reaches someone with no way of getting there on the page**: who sent it, why to them, how it came. *A letter from the harbour board lies on the keeper's table, and nothing says who brought it or why to him.* (plausibility)
 - **a body that doubles back for something it could have carried**, or moves where the scene has not taken it. *The nurse reaches the ward door, then walks back to the lift for the chart she had in her hand all the way up.* (staging)
 - **what a character says against what they are doing** in the same scene. *"I never eat after eight," the warden says, a forkful halfway to his mouth.* (contradiction)
+- **a character's look against their `appearance` block** in the context: hair, build, face, skin, a mark the block gives them. *The block gives the ferryman a shaved head, and he pushes his hair out of his eyes.* (contradiction)
 - **a recording, photograph or document that holds what its maker could not have captured**, with nothing saying who added it. *The harbourmaster's 1990 film ends on the marina that was built in 2012.* (plausibility)
 - **a line of dialogue whose speaker, or whose knowledge, cannot be placed**. *"Tell him what the surgeon found," though nobody present was in theatre.* (attribution)
 - **a name, title or label that changes** without notice. *The dispatcher becomes "the supervisor" halfway down the page.* (clarity)
@@ -31,7 +32,7 @@ The capsule may carry `settled`: findings an earlier read raised and the reviser
 
 An `exposition` or `argument` finding carries no `edit`: its paragraph goes to the reviser with your `issue`, so the issue names the pieces of the past the scene does not need, or the true point the losing side is not given. An `idiom` finding carries an edit that puts the native phrase in its place.
 
-`evidence`, `conflicts_with` and `edit.find` are copied character for character from the chapter. The edit resolves the stop in the fewest words and never adds a fact that another sentence of the chapter contradicts. When nothing is wrong, return `{"findings":[]}`.
+`evidence`, `conflicts_with` and `edit.find` are copied character for character from the chapter; for a look against an `appearance` block, `conflicts_with` quotes the block. The edit resolves the stop in the fewest words and never adds a fact that another sentence of the chapter contradicts. When nothing is wrong, return `{"findings":[]}`.
 
 If the capsule carries `repetition_candidates`, they are content words a counter found three times within a short span, and two- or three-word phrases (`phrase` in place of `word`) it found twice or more in the chapter, each with the sentences it occurs in. Report one only when a reader would notice the repetition as careless; a deliberate parallel, a refrain or an object the scene keeps handling is not a finding.
 

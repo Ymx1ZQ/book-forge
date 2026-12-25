@@ -4881,6 +4881,42 @@ def _close_imports(index: dict[str, object], requested: list[str]) -> list[str]:
     return sorted(closed)
 
 
+def _appearance_imports(root: Path, imports: list[str]) -> list[str]:
+    """The `#appearance` block of each character whose `#summary` is in `imports`, when canon has one (M170).
+
+    In a pilot project no contract imported an appearance block: the designer asks
+    for `#summary` and `#voice`, and validation requires only the point of view's
+    voice. Two chapters gave a character "her hair tied back" whose canon has it
+    "cut short against the wind", and no read was shown how she looks. A block
+    already in `imports` is not added twice, and a character without one adds nothing.
+    """
+    blocks = rebuild_indexes(root)["blocks"]
+    added: list[str] = []
+    for value in imports:
+        owner, _, block = str(value).partition("#")
+        look = f"{owner}#appearance"
+        if block == "summary" and owner.startswith("CHR-") and look in blocks and look not in imports and look not in added:
+            added.append(look)
+    return added
+
+
+def _chapter_imports(root: Path, contract: dict[str, object]) -> list[str]:
+    """What a chapter's writer, reviewers, reviser and judge read: its imports and its cast's looks (M170).
+
+    The looks are added here, when the envelope is built, and never to the contract.
+    The contract's `imports` are what a chapter's registry row depends on
+    (`_source_chapter_artifact`) and what each translation pinned the canon by
+    (`input_hashes`, read by `translation_impact`): a block added to a closed
+    contract would read every translation of it stale, for a block it has no hash
+    of, and a restore would drop the block's pin from the source row. A contract
+    designed but not yet written gets the looks here without a redesign. An edit
+    to an appearance block therefore makes no chapter stale, as before. The
+    translator reads the contract's imports as they are: it follows the source.
+    """
+    imports = list(contract.get("imports", []))
+    return imports + _appearance_imports(root, imports)
+
+
 def build_envelope(
     project: Path | str,
     *,
@@ -12377,7 +12413,7 @@ def draft_chapter(
             root,
             role="writer",
             task_capsule=capsule,
-            imports=list(contract.get("imports", [])),
+            imports=_chapter_imports(root, contract),
             state={"book_state": state, "previous_chapter_tail": state.get("previous_chapter_tail", "")},
             tools=[],
             max_output_tokens=min(6000, max(1000, int(contract["target_words"]) * 2)),
@@ -12858,7 +12894,7 @@ def draft_bakeoff(
             role=role,
             prompt_role="writer",
             task_capsule={**contract, **_chapter_corrections(root, book_id, chapter_id, WRITER_CORRECTIONS_STAND)},
-            imports=list(contract.get("imports", [])),
+            imports=_chapter_imports(root, contract),
             state={
                 "book_state": _read_json(root / "books" / book_id / "state.yaml"),
                 "previous_chapter_tail": "",
@@ -13810,7 +13846,7 @@ def recheck_style_closed_chapter(
             "book": book_id, "chapter": chapter_id, "contract": contract, "draft": prose, "findings": style_findings,
             "mode": "style-only", **({"keep": keep} if keep else {}),
         },
-        imports=list(contract.get("imports", [])),
+        imports=_chapter_imports(root, contract),
         state={},
         tools=[],
         max_output_tokens=_reviser_budget(contract, style_findings),
@@ -14262,7 +14298,7 @@ def _call_parallel_reviews(
             root,
             role=role,
             task_capsule=capsule,
-            imports=[] if key == "technical-contract" else list(contract.get("imports", [])),
+            imports=[] if key == "technical-contract" else _chapter_imports(root, contract),
             state={},
             tools=[],
             max_output_tokens=2500 if key == "cold-reader" else 3000,
@@ -15382,7 +15418,7 @@ def _call_style_review(root, book_id, chapter_id, contract, draft, runner):
                 add_task(root, task_id, role, deps=[], priority=65, outputs=[f"books/{book_id}/reviews/{chapter_id}/style-{slug}.json"])
         except Exception:
             pass
-        envelope = build_envelope(root, role=role, task_capsule={**capsule, "style_model": model}, imports=list(contract.get("imports", [])), state={}, tools=[], max_output_tokens=2000, prompt_role="style-review")
+        envelope = build_envelope(root, role=role, task_capsule={**capsule, "style_model": model}, imports=_chapter_imports(root, contract), state={}, tools=[], max_output_tokens=2000, prompt_role="style-review")
         try:
             claim = claim_task(root, task_id, request_hash=str(envelope["hash"]))
             attempt_dir = Path(claim["capsule"]).parent
@@ -15744,7 +15780,7 @@ def _prose_gate_problem(contract: dict[str, object], prose: str) -> str | None:
 
 def _sequence_round(
     root: Path, book_id: str, chapter_id: str, number: int, capsule: dict[str, object], runner, *, check: str,
-    reread: int = 0,
+    reread: int = 0, imports: list[str] | None = None,
 ) -> list[tuple[str, str, str, dict[str, object], list[dict[str, object]], list[dict[str, object]]]]:
     """One round: every read of the same prose, two at a time, each through the plan.
 
@@ -15756,8 +15792,9 @@ def _sequence_round(
     read through the single prompt, on a task of its own. Round 1 adds the second
     reader's read when the project has one and the runner can be asked on another
     model (M167). That read advises: when it fails, the round stands on the others,
-    and its result carries `failed` and no findings. Returns, in read order,
-    (label, prompt, task id, result, findings, set aside).
+    and its result carries `failed` and no findings. `imports` are the canon blocks
+    every read is shown: the looks of the chapter's cast (M170). Returns, in read
+    order, (label, prompt, task id, result, findings, set aside).
     """
     role = "sequence-checker"
     reads = SEQUENCE_LATER_READS if reread else _sequence_reads(number)
@@ -15787,7 +15824,7 @@ def _sequence_round(
         envelopes[label] = build_envelope(
             root, role=role, prompt_role=prompts[label],
             task_capsule={**capsule, "answer_bound": f"Report at most {bounds[label]} findings."},
-            imports=[], state={}, tools=[], max_output_tokens=ROLE_BUDGETS[role][1],
+            imports=list(imports or []), state={}, tools=[], max_output_tokens=ROLE_BUDGETS[role][1],
         )
     answered: dict[str, tuple[dict[str, object], list[dict[str, object]], list[dict[str, object]]]] = {}
     # The second reader's read when it failed, with why; the round stands on the others.
@@ -15967,6 +16004,10 @@ def _sequence_check(
         # The reveal restrictions the reviser is given: an edit must not tell what
         # this chapter withholds, and one that uses a withheld row's words is reverted.
         told["withheld"] = contract["withheld"]
+    # The check is shown no other canon: it reads the chapter against itself and its
+    # contract, and against how the people on the page look, which the prose alone
+    # cannot tell it (M170).
+    looks = _appearance_imports(root, list(contract.get("imports", [])))
     working = prose
     problem = _prose_gate_problem(gate, working)
     american = _asks_american_spelling(_project_config(root))
@@ -16011,7 +16052,7 @@ def _sequence_check(
             capsule["unresolved"] = unresolved
         reads = _sequence_round(
             root, book_id, chapter_id, number, capsule, runner,
-            check=f"{check}:reread" if reread else check, reread=reread,
+            check=f"{check}:reread" if reread else check, reread=reread, imports=looks,
         )
         findings: list[dict[str, object]] = []
         set_aside: list[dict[str, object]] = []
@@ -16487,7 +16528,7 @@ def review_and_close_chapter(
             root,
             role="reviser",
             task_capsule=capsule,
-            imports=list(contract.get("imports", [])),
+            imports=_chapter_imports(root, contract),
             state=_read_json(root / "books" / book_id / "state.yaml"),
             tools=[],
             max_output_tokens=_reviser_budget(contract, findings),
@@ -16624,7 +16665,7 @@ def review_and_close_chapter(
             root,
             role="technical-editor",
             task_capsule={"mode": "changed-span-verification", "blockers": objective_blockers, "revised_prose": validated["prose_markdown"], "dispositions": value["dispositions"]},
-            imports=list(contract.get("imports", [])),
+            imports=_chapter_imports(root, contract),
             state={},
             tools=[],
             max_output_tokens=1500,
@@ -16724,7 +16765,7 @@ def _draft_pivot_variants(root, book_id, chapter_id, contract, pending, runner) 
                 root,
                 role="writer",
                 task_capsule=capsule,
-                imports=list(contract.get("imports", [])),
+                imports=_chapter_imports(root, contract),
                 state={"book_state": state, "previous_chapter_tail": state.get("previous_chapter_tail", "")},
                 tools=[],
                 max_output_tokens=min(6000, max(1000, int(contract["target_words"]) * 2)),
@@ -16856,7 +16897,7 @@ def produce_pivotal_chapter(
             "contract": contract,
             "candidates": {label: {"prose_markdown": value["prose_markdown"], "beat_map": value["beat_map"]} for label, value in sorted(candidates.items())},
         },
-        imports=list(contract.get("imports", [])),
+        imports=_chapter_imports(root, contract),
         state={},
         tools=[],
         max_output_tokens=6000,

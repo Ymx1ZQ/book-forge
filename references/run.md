@@ -37,6 +37,16 @@ it. The tail the next chapter is drafted from and `reader-state.md` move only
 when the chapter is the latest closed in the book; a chapter closed again below
 a later one leaves both as the later chapter wrote them.
 
+The writer, the reviewers, the reviser and the judge of a chapter read the
+canon blocks its contract imports. They also read the `appearance` block of
+each character whose `#summary` it imports, when the canon has one. The block
+is added when the call is built and is never written into the contract, so a
+contract designed earlier gets it without a redesign. A chapter's
+registry row and its translations' canon pins are made from the contract's
+imports alone: a closed chapter reads as current as it did, and an edit to an
+`appearance` block makes no chapter stale. The translator reads the contract's
+imports only.
+
 ## Sequence check
 
 The reviser's chapter is read once more before it is promoted, by the
@@ -46,7 +56,9 @@ written: order of events, staging, timeline, plausibility, who knows what,
 dialogue attribution, contradictions, restatements, a phrase no native speaker
 would say (`idiom`), a character's past given several pieces at once
 (`exposition`), and an argument whose losing side is given no true point
-(`argument`). Content words that a
+(`argument`). The only canon it is shown is the `appearance` block of each
+character whose `#summary` the chapter imports, and it reports a look the
+chapter gives against that block as a contradiction. Content words that a
 counter found three times within 80 words, and two- or three-word phrases found
 twice or more in the chapter, are handed to it as candidates; it reports one
 only when the repetition reads as careless. When the book's style directives
