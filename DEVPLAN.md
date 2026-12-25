@@ -7696,10 +7696,22 @@ Result:
 
 **Suite 1892: OK.**
 
-### M174 — A later reveal binds what every character knows, not only the point of view 🔄
+### M174 — A later reveal binds what every character knows, not only the point of view ✅
 
 In a pilot project, a chapter's beat had its point-of-view character photograph a staircase in fog and post it. The writer had a friend reply by naming the staircase and teasing her about counting it. A later chapter's contract reveals that he studies the same photograph without recognising the staircase. One shipped M171 read set on the pre-fix chapter returned 9 findings and no `reveal` finding, $0.45. The M171 rule asks only what the point-of-view character or the narrator cannot know yet, and here it is another character who knows too early.
 
-- [~] The sequence prompts' `later_reveals` rule also reports a character who knows, recognises, names or acts on what a later row says that character does not know yet, or learns later.
-- [~] Measured with real calls before install, on the pilot project's pre-fix texts. The friend's line is flagged. The M171 hit on the earlier chapter still comes back. The four early mentions a hand sweep rejected are not flagged. Every new `reveal` finding on the controls is judged real or false.
-- [~] Tests: both prompts carry the wider rule; M171's tests still pass.
+- [x] The sequence prompts' `later_reveals` rule also reports a character who knows, recognises, names or acts on what a later row says that character does not know yet, or learns later.
+- [x] Measured with real calls before install, on the pilot project's pre-fix texts. The friend's line is flagged. The M171 hit on the earlier chapter still comes back. The four early mentions a hand sweep rejected are not flagged. Every new `reveal` finding on the controls is judged real or false.
+- [x] Tests: both prompts carry the wider rule; M171's tests still pass.
+
+Result:
+- **The wording.** Both sequence prompts keep M171's rule and add a second case: a sentence in which any character, the point-of-view character or another, knows, recognises, names or acts on something that a later row says that character does not know yet, or finds, recognises or learns only later. A row that has a character find, learn, recognise or be told something, or says that a character does not know or recognise it, fixes what that character may know before that chapter. M171's exemption for a fact that already holds stays as it was for the point of view, and holds for another character unless a row says that character does not know it yet or learns it later. Each prompt's `reveal` kind line carries the wider case with a fictional example unlike the pilot's: the ferryman teases the keeper about letters a later chapter has him learn of for the first time. `references/run.md` and the engine's comments say the same.
+- **Measured on the pilot project**, one round-1 read set per pre-fix chapter (two reads through the reader lens and the second reader), all with this first wording:
+  - The chapter that broke, chapter 18: one read of three flags the friend's reply and names the later chapter in which he finds the place; no other `reveal` finding; 13 findings, $0.59. The shipped M171 rule gave 9 findings and none on the reply, $0.45.
+  - The M171 hit (chapter 14): all three reads flag the sentence that names the number of steps, and name the later chapters in which she first counts them; no other `reveal` finding; $0.38.
+  - The four mentions the hand sweep rejected, in chapters 1, 2, 5 and 12 (chapter 12 with one lens read and the second reader): no finding of any kind on any of them and no other `reveal` finding; $0.42, $0.48, $0.54 and $0.21. In chapter 5 a later row says that another character learns the family's town only then, and the sentence has only the point-of-view character know it; the wider rule could have flagged it and did not.
+  - No new `reveal` finding came back on the controls, so none needed judging. Total $2.63.
+  - Only one read of three caught the reply, so a single read set can miss a breach of this kind. Six chapters cannot show how often the wider rule flags a fact elsewhere in a book.
+- **Size.** The wider rule adds about 300 estimated tokens to each read: the chapter that broke goes from 16,689 to 17,000. The largest read measured is 18,615 (chapter 5), inside the sequence-checker budget of 20,000.
+- Tests: `PromptTests` checks that both prompts carry the wider case, its bounded exemption after it, and the fictional example; M171's prompt tests pass unchanged.
+- **Suite 1909: OK.**

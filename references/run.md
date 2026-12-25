@@ -140,11 +140,16 @@ the nearest chapters, so a long book drops the reveals of its farthest ones.
 The reads report what the point-of-view character or the
 narrator cannot know yet at that point of the story: a count first made, a name
 first learned, or an event, a choice or a secret that first happens, or is first
-told, in a later chapter. A fact that already holds there and that the
-point-of-view character can know is not a breach, even when a later row is where
-the reader is told it, because a row may repeat what an earlier chapter already
-told. A reader-level spoiler of a fact the character already knows is therefore
-not reported: a fact the reader must not have early belongs in a withheld row.
+told, in a later chapter. They also report any character, the point-of-view
+character or another, who knows, recognises, names or acts on something a later
+row says that character does not know yet, or finds, recognises or learns only
+later. A fact that already holds there and that the point-of-view character can
+know is not a breach, even when a later row is where the reader is told it,
+because a row may repeat what an earlier chapter already told; the same holds
+for what another character knows, unless a row says that character does not
+know it yet or learns it later. A reader-level spoiler of a fact the character
+already knows is therefore not reported: a fact the reader must not have early
+belongs in a withheld row.
 The check reports a breach as a `reveal` finding, a span edit whose issue names
 the later chapter by its id; a `reveal` finding whose issue names no chapter of
 the list is set aside. Left open, it reaches the reviser with that issue. The

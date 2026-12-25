@@ -6992,9 +6992,13 @@ def _later_reveals(root: Path, book_id: str, chapter_id: str, contract: dict[str
     only its contract. Every sequence read is handed this list and reports what
     the point-of-view character or the narrator cannot know yet:
     a count first made, a name first learned, an event, a choice or a secret that
-    first happens or is first told in a later chapter. A later row may repeat what
-    an earlier chapter told, so a fact that already holds and the character can
-    know is no breach. The imported canon is no exemption: on the pilot project the
+    first happens or is first told in a later chapter. They also report any
+    character, the point of view or another, who knows, recognises, names or acts
+    on what a later row says that character does not know yet or learns later
+    (M174): on the pilot project a friend named a place that a later row has him
+    find, without recognising it, only later. A later row may repeat what an
+    earlier chapter told, so a fact that already holds and the character can know
+    is no breach, unless a row says that character learns it later. The imported canon is no exemption: on the pilot project the
     staircase's canon summary states the number. What earlier chapters reveal is
     known by then and is not listed.
 
@@ -15867,8 +15871,9 @@ SEQUENCE_NOTE_KINDS = {
     ),
 }
 # A sentence that states or presumes what a later chapter reveals and the point-of-view
-# character cannot know yet (M171). Its issue names that chapter, and its edit takes out
-# what gives the reveal away.
+# character cannot know yet (M171), or that has any character know what a later row says
+# that character does not know yet or learns later (M174). Its issue names that chapter,
+# and its edit takes out what gives the reveal away.
 SEQUENCE_REVEAL_KIND = "reveal"
 
 
@@ -16228,7 +16233,8 @@ def _sequence_check(
     # cannot tell it (M170).
     looks = _appearance_imports(root, list(contract.get("imports", [])))
     # What the later chapters reveal, of which this chapter may not state or presume
-    # what its point-of-view character cannot know yet (M171), and what it reveals
+    # what its point-of-view character cannot know yet (M171), nor have any character
+    # know what a later row has that character learn later (M174), and what it reveals
     # itself, which a later row may repeat.
     later = _later_reveals(root, book_id, chapter_id, contract)
     if later:

@@ -6,6 +6,10 @@ time. No withheld row covered the number, and the chapter's writer and checks sa
 only their own contract. The writer and the sequence check of a chapter are now
 handed what the later chapters of its book reveal, each under its chapter, and a
 breach comes back as a `reveal` finding whose issue names that chapter.
+
+M174: the rule binds every character, not only the point of view. A character who
+knows, recognises, names or acts on what a later row says they do not know yet, or
+learn later, is a breach too.
 """
 import json
 import re
@@ -292,6 +296,32 @@ class PromptTests(unittest.TestCase):
                 self.assertIn("the point-of-view character or the narrator cannot know yet at this point of the story", text)
                 self.assertIn("A fact that already holds at this point and that the point-of-view character can know is not a breach", text)
                 self.assertIn("a row may repeat what an earlier chapter already told", text)
+
+    def test_any_character_who_knows_what_a_later_row_has_them_learn_is_a_breach(self):
+        # M174. A later row has the ferryman learn of the keeper's unsigned letters for
+        # the first time; an earlier chapter that has him tease her about them breaks the
+        # row though she, the point of view, knows of them. In a pilot project the M171
+        # rule asked only about the point of view and missed such a case: a friend named
+        # a place that a later row has him find, without recognising it, only later.
+        wider = (
+            "any character, the point-of-view character or another, knows, recognises, names or acts on "
+            "something that a later row says that character does not know yet at this point, or finds, "
+            "recognises or learns only later"
+        )
+        rows = "A row that has a character find, learn, recognise or be told something, or says that a character does not know or recognise it, fixes what that character may know before that chapter."
+        exempt = "The same holds for what another character knows, unless a row says that character does not know it yet or learns it later."
+        example = "Another has the ferryman tease the keeper about the unsigned letters, which a later chapter has him learn of for the first time."
+        kinds = {
+            "sequence-lens-reader.md": "or that any character knows, recognises, names or acts on here when a later chapter says that character does not know it yet, or learns it later**.",
+            "sequence-checker.md": "or that has any character know, recognise, name or act on what a later row says that character does not know yet, or learns later.",
+        }
+        for name, kind in kinds.items():
+            text = (PROMPTS / name).read_text()
+            with self.subTest(prompt=name):
+                for line in (wider, rows, exempt, example, kind):
+                    self.assertIn(line, text)
+                # The exemption for another character comes after the rule it bounds.
+                self.assertLess(text.index(wider), text.index(exempt))
 
 
 if __name__ == "__main__":
