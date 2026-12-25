@@ -77,6 +77,8 @@ The calls of one read run side by side: every slice, and the second reader besid
 
 What the reader still stumbles on after the last round is recorded in the chapter's review under `reader_open`, with id, severity, sentence and issue. It does not hold the chapter back. The export lists it per chapter, on stderr and under `reader_open` in its result and in the edition manifest, for as long as the sentence stands in the chapter.
 
+A word a withheld row's `never_write` lists is refused in a translation before the row's reveal: in the translator's answer, the locale reviser's rewrite, the critic's repair and a paragraph carried from a changed source. A carried paragraph that writes one is asked for again with the reason, and is not carried if it still does. A translated chapter that writes one is not promoted. `export` lists any that a hand edit or an older translation left, under `withheld_leaks` (`design.md`).
+
 ### How often the cheap checks are right
 
 The deterministic checks cost nothing and are sometimes wrong: a string rule cannot tell one sense of a word from another, and a glossary row that fixes `trestle` as a jetty has nothing to say about a trestle table. So the findings go to the critic labelled as the machine's, and its answer carries a verdict on each — `holds` when the translation really is missing what the check says, `mistaken` when the check is wrong.

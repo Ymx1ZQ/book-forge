@@ -75,6 +75,25 @@ Use this route only for `design`.
   A clean verdict does not stand over a design that leaks, so drafting holds
   until `design book` has run. A repaired chapter that still leaks is asked
   for again in place, with the leak quoted.
+- The same words are checked on the prose. A writer's answer that writes one
+  before the row's `revealed_in` is refused. So is a translation: the
+  translator's answer, the locale reviser's rewrite, the translation repair and
+  a changed paragraph carried into a translation are each refused with the row
+  and the word, and take the route that step gives any refused answer. A word
+  the source chapter writes as well is not refused in its translation, because
+  the source is what leaks. A translated chapter that writes one is not promoted,
+  whichever step wrote it. `export` lists every exported chapter, source or
+  translation, that writes one before its reveal, with the language, the row and
+  the word, on stderr and under `withheld_leaks` in its result and manifest; the
+  edition is still written. The translation checks and the listing read the
+  row as the design holds it now as well as the chapter's stored contract, so a
+  word added through `design book --findings` after a chapter closed applies to
+  that chapter's translations.
+- `never_write` may list words of a target language: a word that appears only in
+  a translation is listed as it is written there. Words are matched whole, so
+  each inflected form is listed on its own (`vetromare`, `vetromari`). An
+  all-lowercase word matches in any case; a capitalised word is a name and
+  matches as written or in capitals.
 - `design book --book BOOK-ID --findings FILE` repairs a designed book against
   a review made outside the engine, such as the author's notes on the plan.
   FILE has the shape `design universe --findings` takes. A finding names

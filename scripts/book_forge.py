@@ -3077,6 +3077,7 @@ def stage_outputs(project: Path | str, attempt_id: str, outputs: dict[str, str |
     declared = set(task.get("outputs", []))
     if set(outputs) != declared:
         raise BookForgeError("Staged outputs must exactly match the task's declared outputs")
+    _refuse_withheld_translation(root, attempt_id, outputs)
     attempt_dir = _attempt_dir(root, attempt)
     rows = []
     for relative in sorted(outputs):
@@ -3099,6 +3100,38 @@ def stage_outputs(project: Path | str, attempt_id: str, outputs: dict[str, str |
     manifest = {"schema": 1, "attempt": attempt_id, "task": attempt["task"], "files": rows}
     _write_json(attempt_dir / "output-manifest.json", manifest)
     return manifest
+
+
+# A translated chapter's text, whichever step writes it.
+TRANSLATED_CHAPTER_PATH = re.compile(r"books/([^/]+)/translations/([^/]+)/chapters/(CH-[^/]+)\.md")
+
+
+def _refuse_withheld_translation(root: Path, attempt_id: str, outputs: dict[str, str | bytes]) -> None:
+    """Refuse to stage a translated chapter that writes a withheld word before its reveal (M178).
+
+    The backstop behind the translator's, reviser's and repair's own checks, for a
+    step that wrote the text without them. A word the source writes as well is the
+    source's leak and is not refused here; `export` lists it. The attempt is closed
+    as failed and its task left pending, so nothing stays claimed.
+    """
+    for relative in sorted(outputs):
+        match = TRANSLATED_CHAPTER_PATH.fullmatch(relative)
+        if not match:
+            continue
+        book_id, locale, chapter_id = match.groups()
+        raw = outputs[relative]
+        text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        source_path = root / "books" / book_id / "manuscript" / "chapters" / f"{chapter_id}.md"
+        source = source_path.read_text(encoding="utf-8") if source_path.is_file() else ""
+        hits = _withheld_on_page(root, book_id, chapter_id, text, source=source)
+        if not hits:
+            continue
+        reason = (
+            f"{locale} {chapter_id} is not promoted: it writes what "
+            + "; ".join(f"{hit['id']} withholds until {hit['revealed_in']} ({', '.join(hit['words'])})" for hit in hits)
+        )
+        _set_attempt_failure(root, attempt_id, block=False, reason=reason)
+        raise TranslationRefused(reason)
 
 
 def _scoped_git_commit(root: Path, paths: list[str], transaction_id: str, *, message: str | None = None) -> tuple[str | None, bool]:
@@ -7535,7 +7568,7 @@ def _book_proposal_from_artifacts(root: Path, book_id: str) -> dict[str, object]
     exit_match = re.search(r"^Intended exit: (\{.*\})$", reader, re.MULTILINE)
     live = _reader_state_is_live(root, book_id)
     premise_match = re.search(r"<!--\s*bf:block\s+premise\s*-->([\s\S]*?)(?=\n##\s|<!--)", design_text)
-    withheld_match = re.search(r"^## Withheld\s*\n+(\[.*\])\s*$", design_text, re.MULTILINE)
+    withheld_match = re.search(WITHHELD_SECTION, design_text, re.MULTILINE)
     entry = json.loads(entry_match.group(1)) if entry_match else (dict(READER_STATE_PLACEHOLDER) if live else {})
     exit_ = json.loads(exit_match.group(1)) if exit_match else (dict(READER_STATE_PLACEHOLDER) if live else {})
     if not live and READER_STATE_PLACEHOLDER in (entry, exit_):
@@ -11824,6 +11857,102 @@ def _withheld_leak(contract: dict[str, object], prose: str) -> dict[str, object]
     return None
 
 
+def _withheld_hits(rows: list[dict[str, object]], prose: str, *, unless_in: str = "") -> list[dict[str, object]]:
+    """Every withheld row whose `never_write` words `prose` writes, each with its words (M178).
+
+    Matched as `_withheld_leak` matches them. A word `unless_in` writes as well is
+    left out: a translation carries a name its source writes, and refusing it would
+    refuse every translation of that chapter while the source is what leaks. The
+    source is listed by `export`.
+    """
+    hits: list[dict[str, object]] = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("status") != "withheld":
+            continue
+        never = row.get("never_write")
+        words = [str(word).strip() for word in ([never] if isinstance(never, str) else never or []) if str(word).strip()]
+        found = sorted(
+            word for word in dict.fromkeys(words)
+            if _never_write_hit(word, prose) and not (unless_in and _never_write_hit(word, unless_in))
+        )
+        if found:
+            hits.append({"id": row.get("id"), "revealed_in": row.get("revealed_in"), "words": found})
+    return hits
+
+
+def _withheld_problems(rows: list[dict[str, object]], translated: str, source: str) -> list[str]:
+    """The withheld words a translation writes before their reveal, worded as the writer is told (M178)."""
+    return [
+        f"Translation uses what {hit['id']} withholds until {hit['revealed_in']}: {', '.join(hit['words'])}. "
+        "Write what the people notice and do instead; the reader is not told this yet"
+        for hit in _withheld_hits(rows, translated, unless_in=source)
+    ]
+
+
+# The design's withheld list, one JSON array on the line after its heading.
+WITHHELD_SECTION = r"^## Withheld\s*\n+(\[.*\])\s*$"
+
+
+def _design_withheld(root: Path, book_id: str) -> tuple[list[dict[str, object]], dict[str, int]]:
+    """The book design's withheld rows as they are now, and the outline's chapter orders (M178)."""
+    book_root = root / "books" / book_id
+    try:
+        match = re.search(WITHHELD_SECTION, (book_root / "design.md").read_text(encoding="utf-8"), re.MULTILINE)
+        rows = json.loads(match.group(1)) if match else []
+        outline = _read_json(book_root / "outline.yaml") if (book_root / "outline.yaml").is_file() else {}
+    except (OSError, ValueError, BookForgeError):
+        return [], {}
+    orders: dict[str, int] = {}
+    for row in outline.get("chapters", []) if isinstance(outline.get("chapters"), list) else []:
+        if isinstance(row, dict) and row.get("id"):
+            try:
+                orders[str(row["id"])] = int(row.get("order") or 0)
+            except (TypeError, ValueError):
+                continue
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else [], orders
+
+
+def _withheld_rows_now(root: Path, book_id: str, chapter_id: str, contract: dict[str, object]) -> list[dict[str, object]]:
+    """The rows a chapter's text must not give away, from its contract and the design as it is now (M178).
+
+    A closed chapter's contract keeps the withheld list it was written under
+    (`_hold_closed_contracts`), so a word the author adds to a row later reaches
+    only the design. A word is withheld here when either says so for this chapter;
+    the rows come back merged by id, each with every word either lists.
+    """
+    stored = contract.get("withheld") if isinstance(contract.get("withheld"), list) else []
+    rows, orders = _design_withheld(root, book_id)
+    if chapter_id not in orders and contract.get("order") is not None:
+        try:
+            orders[chapter_id] = int(contract["order"])  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            pass
+    current = _withheld_for_chapter(rows, chapter_id, orders) if rows else []
+    merged: dict[str, dict[str, object]] = {}
+    for row in [*current, *stored]:
+        if not isinstance(row, dict) or row.get("status") != "withheld":
+            continue
+        held = merged.setdefault(str(row.get("id")), {
+            "id": row.get("id"), "revealed_in": row.get("revealed_in"), "status": "withheld", "never_write": [],
+        })
+        never = row.get("never_write")
+        for word in [never] if isinstance(never, str) else never or []:
+            word = str(word).strip()
+            if word and word not in held["never_write"]:  # type: ignore[operator]
+                held["never_write"].append(word)  # type: ignore[union-attr]
+    return list(merged.values())
+
+
+def _withheld_on_page(root: Path, book_id: str, chapter_id: str, text: str, *, source: str = "") -> list[dict[str, object]]:
+    """The withheld rows `text` gives away, for the chapter as the design and its contract hold it now (M178)."""
+    contract_path = root / "books" / book_id / "chapters" / f"{chapter_id}.json"
+    try:
+        contract = _read_json(contract_path) if contract_path.is_file() else {}
+    except (OSError, ValueError):
+        contract = {}
+    return _withheld_hits(_withheld_rows_now(root, book_id, chapter_id, contract), text, unless_in=source)
+
+
 # A character of dialogue in `_narration`: every one is replaced by it, so offsets
 # into the narration are offsets into the paragraph.
 DIALOGUE_MASK = "\x00"
@@ -12921,7 +13050,10 @@ def _bakeoff_translation(  # noqa: PLR0913 - one candidate, everything one trans
             # path gives two, so a first-attempt rule break would drop a model out of
             # the comparison entirely — and the incumbent went that way on the first
             # real bake-off, leaving nothing to compare it against.
-            problems = _translation_validation(source, {**value, "_locale": locale}, checks)
+            problems = _translation_validation(
+                source, {**value, "_locale": locale}, checks,
+                withheld=_withheld_rows_now(root, book_id, chapter_id, contract),
+            )
             translated = str(value["translated_markdown"])
             if not translated.strip():
                 raise BookForgeError("no translated_markdown")
@@ -18310,7 +18442,15 @@ def _unprintable_problem(source: str, translated: str) -> str | None:
     )
 
 
-def _translation_validation(source: str, value: dict[str, object], checks: dict[str, object] | None = None) -> list[str]:
+def _translation_validation(
+    source: str, value: dict[str, object], checks: dict[str, object] | None = None,
+    *, withheld: list[dict[str, object]] | None = None,
+) -> list[str]:
+    """What is wrong with a translator's answer, as problems the caller refuses it with.
+
+    `withheld` is the chapter's rows from `_withheld_rows_now` (M178): a word one of
+    them forbids before its reveal is a problem, unless the source writes it too.
+    """
     translated = value.get("translated_markdown")
     problems = []
     if not isinstance(translated, str) or not translated.strip():
@@ -18332,6 +18472,8 @@ def _translation_validation(source: str, value: dict[str, object], checks: dict[
     unprintable = _unprintable_problem(source, translated)
     if unprintable:
         problems.append(unprintable)
+    if withheld:
+        problems.extend(_withheld_problems(withheld, translated, source))
     source_headings = len(re.findall(r"(?m)^#{1,6}\s", source))
     translated_headings = len(re.findall(r"(?m)^#{1,6}\s", translated))
     if source_headings != translated_headings or source.count("\n***\n") != translated.count("\n***\n"):
@@ -19796,7 +19938,10 @@ def _rewrite_once(  # noqa: PLR0913 - one writer over one chapter, gated
                     reverted.append(pair)
                     break
         candidate = {**value, "translated_markdown": revised}
-        rejected = _translation_validation(source, {**candidate, "_locale": locale}, _locale_checks(locale_root))
+        rejected = _translation_validation(
+            source, {**candidate, "_locale": locale}, _locale_checks(locale_root),
+            withheld=_withheld_rows_now(root, book_id, chapter_id, contract),
+        )
         before_rows = set(_glossary_compliance(source, translated, glossary))
         rejected.extend(sorted(set(_glossary_compliance(source, revised, glossary)) - before_rows))
         applied = bool(revised.strip() != translated.strip()) and not rejected
@@ -20342,6 +20487,7 @@ def _repair_translation(
     # a pilot project's CH-0003 came back carrying a forbidden form, was rightly refused,
     # and took thirteen findings — ten of them meaning — down with it.
     refused = ""
+    withheld = _withheld_rows_now(root, book_id, chapter_id, contract)
     for attempt_number in range(1, CRITIC_ATTEMPTS + 1):
         capsule = {
             "book": book_id,
@@ -20392,7 +20538,9 @@ def _repair_translation(
             result = runner("translator", envelope, attempt_dir)
             mark_provider_accepted(root, claim["attempt"], str(result.get("session_id") or ""))
             repaired = _parse_contract_json(str(result["text"]))
-            problems = _translation_validation(source, {**repaired, "_locale": locale}, _locale_checks(locale_root))
+            problems = _translation_validation(
+                source, {**repaired, "_locale": locale}, _locale_checks(locale_root), withheld=withheld
+            )
             if problems:
                 raise BookForgeError("; ".join(problems))
         except BookForgeError as exc:
@@ -20490,6 +20638,7 @@ def _translate_one(
     last_error = ""
     calls = 0
     must_review = _is_pivotal(contract)
+    withheld = _withheld_rows_now(root, book_id, chapter_id, contract)
     # Two repairs, not one. Every other role that produces text and is judged gets
     # told what was wrong and asked again — the review's repair does, and that
     # second ask has landed twice in production on exactly these locale rules,
@@ -20568,7 +20717,9 @@ def _translate_one(
         _write_bytes_atomic(attempt_dir / "raw-output.txt", str(result["text"]).encode())
         try:
             value = _parse_contract_json(str(result["text"]))
-            problems = _translation_validation(source, {**value, "_locale": locale}, _locale_checks(locale_root))
+            problems = _translation_validation(
+                source, {**value, "_locale": locale}, _locale_checks(locale_root), withheld=withheld
+            )
             if problems:
                 raise BookForgeError("; ".join(problems))
         except BookForgeError as exc:
@@ -22060,6 +22211,7 @@ def export_epub(project: Path | str, book_id: str, language: str, draft: bool = 
     reader_open = _open_reader_warnings(root, book_id, str(assembly["language"]))
     _print_reader_open(str(assembly["language"]), reader_open)
     listed = {"reader_open": reader_open} if reader_open else {}
+    listed.update(_list_withheld_leaks(root, book_id, assembly))
     manifest = {
         "schema": 1,
         "format": "epub",
@@ -22139,6 +22291,29 @@ def _open_reader_warnings(root: Path, book_id: str, language: str) -> dict[str, 
         if standing:
             listed[path.stem] = standing
     return listed
+
+
+def _list_withheld_leaks(root: Path, book_id: str, assembly: dict[str, object]) -> dict[str, object]:
+    """The exported chapters that write a withheld word before its reveal, printed and returned (M178).
+
+    Listed, not blocking: a hand edit, or a chapter translated before its words
+    were checked, reaches the edition without passing the checks that refuse a new
+    one. Each row names the chapter, the language exported, the row and its words.
+    """
+    language = str(assembly["language"])
+    rows = [
+        {"chapter": str(chapter["id"]), "locale": language, "withheld": hit["id"],
+         "revealed_in": hit["revealed_in"], "words": hit["words"]}
+        for chapter in assembly.get("chapters", [])  # type: ignore[union-attr]
+        for hit in _withheld_on_page(root, book_id, str(chapter["id"]), str(chapter["markdown"]))
+    ]
+    for row in rows:
+        print(
+            f"[export] {language} {row['chapter']}: writes what {row['withheld']} withholds until "
+            f"{row['revealed_in']}: {', '.join(row['words'])}",
+            file=sys.stderr,
+        )
+    return {"withheld_leaks": rows} if rows else {}
 
 
 def _print_reader_open(language: str, listed: dict[str, list[dict[str, object]]]) -> None:
@@ -22296,6 +22471,7 @@ def export_pdf(
     reader_open = _open_reader_warnings(root, book_id, str(assembly["language"]))
     _print_reader_open(str(assembly["language"]), reader_open)
     listed = {"reader_open": reader_open} if reader_open else {}
+    listed.update(_list_withheld_leaks(root, book_id, assembly))
     manifest = {
         "schema": 1,
         "format": "pdf",
@@ -23773,6 +23949,13 @@ def _retranslate_passages(
                 continue
             if number in answers:
                 flagged[number] = str(row.get("what") or "")[:300]
+    # A paragraph that writes a withheld word before its reveal is asked again with
+    # the reason, and one that still writes it is not carried (M178).
+    withheld = _withheld_rows_now(root, book_id, chapter_id, contract)
+    for number, text in sorted(answers.items()):
+        leaks = _withheld_problems(withheld, text, source_text)
+        if leaks:
+            flagged[number] = "; ".join([*([flagged[number]] if flagged.get(number) else []), *leaks])[:600]
     if flagged:
         repair = _ask_for_paragraphs(
             root, f"PASSAGE-TRANSLATE-{book_id}-{chapter_id}-{locale}", "translator", "passage-translator",
@@ -23781,6 +23964,11 @@ def _retranslate_passages(
             min(ROLE_BUDGETS["translator"][1], 600 + 500 * len(flagged)), runner, chapter_order=order,
         )
         answers.update(_paragraph_answers(repair, sorted(flagged)))
+    for number, text in sorted(answers.items()):
+        leaks = _withheld_problems(withheld, text, source_text)
+        if leaks:
+            print(f"[translator] {chapter_id}: paragraph {number} is not carried: {leaks[0][:200]}", file=sys.stderr)
+            del answers[number]
     missing = [n for n in changed if n not in answers]
     new_parts = list(target_parts)
     for number, text in answers.items():
