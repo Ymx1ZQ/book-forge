@@ -160,8 +160,9 @@ why withheld rows hide their facts from it, and the check edits a breach out.
 
 A finding still open after the third round is not promoted. The findings go to
 `books/<book>/work/<ch>/sequence-rejected.json`, the revision fails without
-blocking, and the next `run` or `advance` step revises the chapter again with
-each open finding as a warning (`Q-0001`, ...) the reviser owes a disposition.
+blocking, `run` exits 3, and the next `run` or `advance` step revises the
+chapter again with each open finding as a warning (`Q-0001`, ...) the reviser
+owes a disposition.
 A finding the reviser does not accept is settled: later checks of the chapter
 drop it while the text it quotes is unchanged, also after a check that passes
 when the revision is then refused by the verifier. The file is removed when the
@@ -179,13 +180,43 @@ them, and the read is cleared when the check returns.
 - With `--next`, execute one workflow unit and return its state.
 - When the user asks to finish one chapter, invoke `run --book BOOK-ID` until
   exactly one new chapter closes, checking the result after each unit.
-- When the user asks to continue the book, repeat serially until the requested
-  boundary, a block, pause, or no work remains.
+- When the user asks to continue the book, repeat serially while `run` exits 0
+  or 3, and stop at the requested boundary or on exit 2.
 - `pause` from another shell stops `advance` once the call in flight ends: it
   returns with `halted` naming the pause and the run `paused`, and `resume`
   continues it.
 - Never retry an `outcome_unknown` call. Never exceed one validated repair call
   or two concurrent review workers.
+
+`run` exits with one of three codes, and a driver acts on the code:
+
+- `0`: the step finished. Call `run` again for the next one.
+- `3`: a task the step claimed failed without blocking, and the next `run`
+  takes it again. Call `run` again. Stderr gives the error, names the task and
+  says how many `run`s in a row have ended on it failing. A sequence check that
+  leaves a finding open ends this way.
+- `2`: stop and read stderr. This covers a bad argument, an unknown book, a
+  configuration error, no work left (`No ordinary chapter draft is ready`), a
+  failure that blocked its task, a pause, another driver on the book, a provider
+  limit, an unknown outcome, and a task that spent its retries. An unknown
+  outcome and a spent task print the halt message `advance` prints, with the
+  command that resolves them.
+
+A run of exit 3 is bounded. The third `run` in a row to end on the same task
+failing (`MAX_STAGE_ATTEMPTS`) is exit 2, as `advance` stops a stage after
+three failed attempts, and a blocked task that spent its three automatic
+retries is exit 2 with the halt message. Runs are counted, not attempts: a call
+refused for its content is asked again inside the same `run`, and those asks
+count as one run. A `run` that exits 3 marks the attempt it ended on with
+`run_again` in `plan.json`, and the count stops at the task's last attempt that
+did not fail. A driver that stops on any non-zero exit behaves as it did before
+exit 3 existed.
+
+After a failure that followed a claim, `run` recovers as `advance` does before
+it answers, so a blocked task with a recoverable failure is back at `pending`
+when `run` exits 2 on it. A provider limit stays exit 2 even when it fails a
+revision without blocking it, because calling again at once meets the same
+limit.
 
 A review, a design call, a canon audit or the pivotal judge that spends its whole
 output ceiling on reasoning and writes nothing is asked again one effort step lower, then once on

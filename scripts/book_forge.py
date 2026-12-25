@@ -13884,6 +13884,130 @@ def _refusal_behind(failure: BaseException | None) -> ProviderProducedNothing | 
     return None
 
 
+class RunAgain(BookForgeError):
+    """A `run` step failed in a way the next `run` takes up: the command exits 3 (M175)."""
+
+
+RUN_AGAIN_EXIT = 3
+
+
+def _run_cli(project: Path | str, *, book_id: str | None, task_id: str | None, provider=None) -> dict[str, object]:
+    """`run` as the command line runs it, telling its driver whether to call it again (M175).
+
+    `run` exited 2 on every error. A pilot project's loop on `run --next` stopped on
+    "Sequence check left 1 findings open": that revision fails without blocking and
+    the next `run` revises the chapter again, so a person was called for an ordinary
+    step. A failure after a claim is now recovered as `advance` recovers a stage, and
+    halts with `advance`'s message when a person is needed. It is `RunAgain` when a
+    task the step claimed failed without blocking, is ready to be claimed again, and
+    has not ended MAX_STAGE_ATTEMPTS `run`s in a row. Everything else is the error
+    as before. The driver lock is held across the recovery, so no second driver
+    claims between the failure and the verdict.
+    """
+    root = _project_root(project)
+    with contextlib.ExitStack() as held:
+        for driven in _run_driven_books(root, book_id, task_id):
+            held.enter_context(_advance_lock(root, driven))
+        before = {str(row["id"]) for row in _load_plan(root)["attempts"]}
+        try:
+            return run_next(root, book_id=book_id, task_id=task_id, provider=provider)
+        except BookForgeError as failure:
+            again = _run_failed_without_blocking(root, failure, before, task_id=task_id)
+            if again is None:
+                raise
+            raise again from failure
+
+
+def _stops_the_driver(failure: BaseException | None) -> bool:
+    """A pause, a provider limit, a busy book or a halt, or a failure a stage wrapped around one."""
+    while failure is not None:
+        if isinstance(failure, (RunPaused, ProviderLimitReached, AdvanceBusy, AdvanceHalted)):
+            return True
+        failure = failure.__cause__
+    return False
+
+
+def _runs_failed_in_a_row(plan: dict[str, object], task_id: str) -> int:
+    """How many `run` commands in a row have ended on this task failing, this one included.
+
+    Each `run` that exited 3 marked the attempt it ended on with `run_again`. The
+    marks are counted back to the task's last attempt that did not fail, so a
+    success ends the count. Attempts are not counted: `run` asks a refused call
+    again inside one command, and each refused ask leaves a failed attempt, so a
+    revision refused twice and then left open by its sequence check was three
+    attempts in its first `run`.
+    """
+    count = 1
+    for row in reversed(plan["attempts"]):
+        if str(row.get("task")) != task_id:
+            continue
+        if row.get("state") not in AUTO_RECOVERABLE_ATTEMPT_STATES:
+            break
+        if row.get("run_again"):
+            count += 1
+    return count
+
+
+def _run_failed_without_blocking(
+    root: Path, failure: BookForgeError, before: set[str], *, task_id: str | None,
+) -> RunAgain | None:
+    """`RunAgain` when the failed step left a task the next `run` claims, else None.
+
+    The signal is the pair `_set_attempt_failure(block=False)` writes: an attempt
+    this command claimed (its id was not in the plan before) is `validation_failed`,
+    and its task is `pending`. It is read before the recovery below, which writes
+    the same pair when it returns a blocked task to pending. A blocked task stays
+    exit 2: the engine settled it as a stop. A provider limit stays exit 2 although
+    a sequence read it ends fails its revision without blocking, because asking
+    again at once meets the same limit.
+    """
+    if _stops_the_driver(failure):
+        return None
+    said = str(failure).rstrip(".")
+    plan = _load_plan(root)
+    claimed: dict[str, dict[str, object]] = {}
+    for row in plan["attempts"]:
+        if str(row["id"]) not in before:
+            claimed[str(row["task"])] = row
+    if not claimed:
+        return None
+    states = {str(task["id"]): str(task["state"]) for task in plan["tasks"]}
+    unblocked = sorted(
+        task for task, row in claimed.items()
+        if row.get("state") == "validation_failed" and states.get(task) == "pending"
+    )
+    _halt_if_a_person_is_needed(recover_before_dispatch(root), context=f"run failed: {said}")
+    if not unblocked:
+        return None
+    plan = _load_plan(root)
+    streaks = {task: _runs_failed_in_a_row(plan, task) for task in unblocked}
+    streak = max(streaks.values())
+    if streak >= MAX_STAGE_ATTEMPTS:
+        # Without this a loop on exit 3 has no end: a failure without blocking is
+        # never counted by recovery, whose retry budget counts blocked tasks only.
+        spent = [task for task in unblocked if streaks[task] >= MAX_STAGE_ATTEMPTS]
+        raise AdvanceHalted(
+            f"{', '.join(spent)} failed in {streak} runs in a row: {said}. "
+            "Read the attempt's raw output before spending another call."
+        )
+    ready = {str(task["id"]) for task in ready_frontier(root)}
+    if not set(unblocked) <= ready:
+        return None
+    ended = {str(claimed[task]["id"]): streaks[task] for task in unblocked}
+    for row in plan["attempts"]:
+        if str(row["id"]) in ended:
+            row["run_again"] = ended[str(row["id"])]
+    _save_plan(root, plan)
+    render_plan(root)
+    again = f"run --task {task_id}" if task_id else "run --next"
+    one = len(unblocked) == 1
+    return RunAgain(
+        f"{said}. {', '.join(unblocked)} failed without blocking "
+        f"({streak} of {MAX_STAGE_ATTEMPTS} failed runs in a row); "
+        f"the next `{again}` takes {'it' if one else 'them'} again"
+    )
+
+
 def _run_next_step(
     root: Path,
     *,
@@ -24633,6 +24757,10 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return _run_command(args)
+    except RunAgain as exc:
+        # Only `run` raises it: 3 tells a driver to call again, 2 to stop (M175).
+        print(f"Error: {exc}", file=sys.stderr)
+        return RUN_AGAIN_EXIT
     except (BookForgeError, OSError, subprocess.SubprocessError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
@@ -24791,7 +24919,7 @@ def _run_command(args: argparse.Namespace) -> int:
             else:
                 print(json.dumps(chorus_status(args.project, book_id=args.book), sort_keys=True))
         elif args.command == "run":
-            print(json.dumps(run_next(args.project, book_id=args.book, task_id=args.task), sort_keys=True))
+            print(json.dumps(_run_cli(args.project, book_id=args.book, task_id=args.task), sort_keys=True))
         elif args.command == "translate" and args.action == "add":
             print(json.dumps(add_translation(args.project, args.book, args.locale), sort_keys=True))
         elif args.command == "translate" and args.action == "review":
