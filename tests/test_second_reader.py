@@ -240,7 +240,8 @@ class LocaleSecondReadTests(TranslationReviewFixture):
         self.assertEqual([row["translated"] for row in found], [SENTENCE, OTHER, NEW])
         self.assertEqual([row.get("read") for row in found], [None, None, "second"])
         self.assertEqual([row["id"] for row in found], ["R-01", "R-02", "R-03"])
-        self.assertEqual(runner.asked[1], ("locale-reader", MISTRAL, "high"))
+        # The two reads run side by side (M177), so either may reach the runner first.
+        self.assertIn(("locale-reader", MISTRAL, "high"), runner.asked)
         self.assertEqual(reason, [])
         report = self.bf.telemetry_report(self.project)
         self.assertEqual([row for row in report["violations"] if row["code"] in {"model_pin", "variant_pin"}], [])

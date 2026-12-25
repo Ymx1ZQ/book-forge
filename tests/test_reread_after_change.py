@@ -161,7 +161,11 @@ class ACarriedPassageIsReadTests(PassageFixture):
 
         self.assertEqual(report["carried"], {"CH-0001": [3]})
         reads = provider.of("reader")
-        self.assertEqual([task["passage"] for task in reads], ["paragraphs 2 to 4 of 4"] * 2)
+        # The chapter is one slice, so its re-read of paragraphs 2 to 4 is one run,
+        # as many as an ordinary read's slices: it reads the chapter whole (M177).
+        self.assertEqual([task.get("passage") for task in reads], [None] * 2)
+        self.assertEqual([task["asked"] for task in reads], [["stumbles", "unidentified"]] * 2)
+        self.assertEqual([len(paragraphs(task["translated_markdown"])) for task in reads], [4] * 2)
         (revision,) = provider.of("locale-reviser")
         self.assertEqual([row["sentence"] for row in revision["findings"]], [I3_NEW])
         self.assertEqual(paragraphs(self.italian())[2:], [I3_FIXED, I4])

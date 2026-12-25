@@ -7772,18 +7772,33 @@ Result:
 - `references/run.md`, `references/revise.md` and `references/lifecycle.md` describe the record, the check and its place in `run`. New `tests/test_hand_edit_facts.py`, 17 tests.
 - **Suite 1939: OK.**
 
-### M177 — A chapter's locale reads and rewrites run side by side 🔄
+### M177 — A chapter's locale reads and rewrites run side by side ✅
 
 On a pilot project the Italian pass of one 3,000-word chapter took four hours, in 146 calls made one after another. 102 of them were locale reads: each slice of 12 paragraphs is read by the locale reader and again by the second reader (M167), in the first read, in two repair rounds, after the critic's repair and in that repair's own two rounds. 35 were the locale reviser's slices. A call averaged 70 to 86 seconds, most of it spent reasoning. The reads of different slices, the two readers of one slice and the reviser's slices answer independently: each sees its own passage, and the answers are joined in paragraph order once all are in. A re-read after a rewrite that changed most of the chapter read 13 to 15 runs of changed paragraphs, where an ordinary read of the same chapter is 8 slices.
 
-- [~] The calls of one read (`_ask_locale_reader`, `_locale_reread`) run in a pool: every slice, and the second reader beside the first. The reviser's slices in `_rewrite_once` run in a pool too. Each call has its own task, so no two share a claim. The plan, claims, releases and failures stay on the calling thread, and only the provider calls run in parallel. Findings and pieces are joined in paragraph order, so a read gives the same rows, numbered the same, as when the calls ran one after another.
-- [~] `translation.call_workers` in `book-forge.yaml` sets the pool's size, 3 by default. With 1 the calls run one after another, as before. An `opencode run` holds about 600 MB, and three fit beside the rest of a 16 GB machine.
-- [~] A re-read whose runs would number at least the chapter's slices reads the chapter as an ordinary read does, which also asks about names.
-- [~] A call that fails is recorded as before, advisory and never a stop, and the other calls' answers stand.
-- [~] Tests:
+- [x] The calls of one read (`_ask_locale_reader`, `_locale_reread`) run in a pool: every slice, and the second reader beside the first. The reviser's slices in `_rewrite_once` run in a pool too. Each call has its own task, so no two share a claim. The plan, claims, releases and failures stay on the calling thread, and only the provider calls run in parallel. Findings and pieces are joined in paragraph order, so a read gives the same rows, numbered the same, as when the calls ran one after another.
+- [x] `translation.call_workers` in `book-forge.yaml` sets the pool's size, 3 by default. With 1 the calls run one after another, as before. An `opencode run` holds about 600 MB, and three fit beside the rest of a 16 GB machine.
+- [x] A re-read whose runs would number at least the chapter's slices reads the chapter as an ordinary read does, which also asks about names.
+- [x] A call that fails is recorded as before, advisory and never a stop, and the other calls' answers stand.
+- [x] Tests:
   - a chapter's reads overlap in time with a pool of 3 and do not with 1;
   - the rows and their order are the same either way;
   - each concurrent call claims its own task;
   - a failed slice leaves the other slices' findings;
   - a re-read over most of the chapter makes the ordinary read's calls;
   - the reviser's pieces are joined in order.
+
+Result:
+- **The pool.** `_pooled_calls` runs a list of jobs with their provider calls in a pool. A job is a generator: it adds or reopens its task, builds the envelope, claims, marks the call accepted, parses, and releases or records the failure, all on the calling thread, and it yields only the provider call. Results come back in the order of the jobs. With one worker each job runs to its end before the next starts, with its calls on the calling thread, as before. A job that raises starts no further job; the jobs already started finish and settle their claims, and then the exception is raised.
+  - The yielded calls are `_ask_past_empty`, `_ask_second_reader` and `_call_at`. They touch no plan or claim state: they call the runner and `_refuse_empty_answer`, and the effort ladder they step down is read by `_role_ladder` on the calling thread before the call is yielded. `run_opencode_role` writes only its attempt's directory and, when the runtime lacks a model, regenerates it with atomic writes of the same bytes, as the review and pivotal-draft pools already allow.
+  - Reads: `_ask_locale_reader` and `_locale_reread` hand their runs to `_read_slices`, one job per run and reader, and `_read_slice_once` is the job. Each run's first read comes before the second reader's rows (`_beside_first_read`), and the rows are renumbered as before. Each job keeps its own `unread_reason`, joined in run order.
+  - Rewrites: `_revise_one_slice` is the job, with its two asks. `_rewrite_once` pools the slices of a pass and puts each piece back at its slice. `_revision_moved_meaning` stays one call after them.
+- **Task ids.** `LOCREAD-<book>-<chapter>-<locale>-P<first paragraph>-R1` for the locale reader and `-R2` for the second reader. A bake-off's read derives its ids from its own `task_id` the same way (`BAKEREAD-…-P1-R1`). `LOCREV-<book>-<chapter>-<locale>-P<first paragraph>` for a reviser slice; the chain's writers run one after another and share it.
+- **The setting.** `translation.call_workers`, 3 by default. A value that is not a whole number of at least 1 is refused, and `translate next` refuses it before any call. The pool never takes more than `MAX_ACTIVE_ATTEMPTS`, the four attempts `claim_task` allows at once (now named), minus those already running. The translator holds its claim while its chapter is read, so three run. `references/translate.md` describes the pool, the setting and the task ids.
+- **Re-read.** `_locale_reread` reads the chapter through `_ask_locale_reader` when its runs would number at least `len(_paragraph_slices(text))`, and returns the whole chapter as the window, so `_merge_reread` replaces the earlier findings.
+- **Changed from the entry.**
+  - A chapter of one slice, 12 paragraphs or fewer, is now always re-read whole, because any re-read has at least one run. It makes as many calls as before, and the reader sees the whole chapter and is asked about names. Three M164 tests pinned a three-paragraph re-read of a four- or seven-paragraph chapter, and they now assert the whole read.
+  - The cap by the claims left is not in the entry. Without it a pool of 3 beside the translator's claim and one more held claim would fail `claim_task` on its third call.
+  - A misnamed second reader is printed once a read, where it was printed once a slice.
+- New `tests/test_parallel_locale_calls.py`, 11 tests: the reads overlap with a pool of 3 (three calls held at a barrier until all have started) and do not with 1; a pool of 3 with answers coming back out of order gives the serial rows and ids; each concurrent call claims its own task, and a bake-off's ids come from its own; a failed slice leaves the other slices' findings, one `unread_reason` and a `validation_failed` attempt on that slice's task alone; a re-read of six runs on a four-slice chapter makes the ordinary read's four calls, asks about names and replaces the earlier findings, while three runs are read alone and side by side; the reviser's pieces are joined in slice order when the first comes back last; the setting's default, floor and cap, and its refusal before any call. One assertion in `tests/test_second_reader.py` no longer expects the second reader to reach the runner after the first.
+- **Suite 1950: OK.**

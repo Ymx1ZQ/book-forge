@@ -2912,6 +2912,12 @@ def _refuse_stale_runtime(root: Path) -> None:
         )
 
 
+# The most attempts `claim_task` lets run at once, and the states that count. A
+# pool of provider calls (M177) is sized under it, beside the claims already held.
+MAX_ACTIVE_ATTEMPTS = 4
+ACTIVE_ATTEMPT_STATES = frozenset({"running", "promotion_pending"})
+
+
 def claim_task(
     project: Path | str,
     task_id: str,
@@ -2934,8 +2940,8 @@ def claim_task(
     if not re.fullmatch(r"[0-9a-f]{64}", request_hash):
         raise BookForgeError("request_hash must be a lowercase SHA-256")
     plan = _load_plan(root)
-    active_attempts = [row for row in plan["attempts"] if row["state"] in {"running", "promotion_pending"}]
-    if len(active_attempts) >= 4:
+    active_attempts = [row for row in plan["attempts"] if row["state"] in ACTIVE_ATTEMPT_STATES]
+    if len(active_attempts) >= MAX_ACTIVE_ATTEMPTS:
         raise BookForgeError("Maximum subagent concurrency is four")
     ready_ids = {str(task["id"]) for task in ready_frontier(root)}
     if task_id not in ready_ids:
@@ -18785,6 +18791,96 @@ def _convergence(
     }
 
 
+# How many provider calls of one locale read or rewrite run at once (M177), unless
+# `translation.call_workers` says otherwise. An `opencode run` holds about 600 MB,
+# and three fit beside the rest of a 16 GB machine.
+CALL_WORKERS_DEFAULT = 3
+
+
+def _call_workers_setting(config: dict[str, object] | None) -> int:
+    """`translation.call_workers` in book-forge.yaml, or CALL_WORKERS_DEFAULT; refused below 1."""
+    section = (config or {}).get("translation")
+    named = section.get("call_workers", CALL_WORKERS_DEFAULT) if isinstance(section, dict) else CALL_WORKERS_DEFAULT
+    if not isinstance(named, int) or isinstance(named, bool) or named < 1:
+        raise BookForgeError(
+            f"translation.call_workers in book-forge.yaml is a whole number of at least 1 (1 asks one call at a time), not {named!r}"
+        )
+    return named
+
+
+def _call_workers(root: Path) -> int:
+    """How many of one read's or one rewrite's provider calls run at once (M177).
+
+    The setting, but never more than the claims `claim_task` still allows beside the
+    ones already running: the translator holds its own while its chapter is read.
+    """
+    running = sum(1 for row in _load_plan(root)["attempts"] if row["state"] in ACTIVE_ATTEMPT_STATES)
+    return max(1, min(_call_workers_setting(_project_config(root)), MAX_ACTIVE_ATTEMPTS - running))
+
+
+def _pooled_calls(jobs: list, workers: int) -> list:
+    """Each job run to its result, its provider calls in a pool of `workers` (M177).
+
+    A job is a generator. Its plan work (the task, the envelope, the claim, the
+    release or the failure) runs on this thread; it yields each provider call as a
+    function of no arguments, is sent back `(answer, None)` or `(None, exception)`,
+    and returns its result. Results come back in the order of `jobs`, whichever
+    call finishes first. With one worker each job runs to its end before the next
+    starts, and every call is made on this thread, as before the pool. A job that
+    raises starts no other job; the jobs already started finish and settle their
+    claims, and the first exception is raised after them.
+    """
+    results: list = [None] * len(jobs)
+
+    def advance(index: int, sent: tuple | None):
+        try:
+            return jobs[index].send(sent)
+        except StopIteration as done:
+            results[index] = done.value
+            return None
+
+    if workers <= 1 or len(jobs) <= 1:
+        for index in range(len(jobs)):
+            call = advance(index, None)
+            while call is not None:
+                try:
+                    outcome = (call(), None)
+                except Exception as exc:  # noqa: BLE001 - the job settles it
+                    outcome = (None, exc)
+                call = advance(index, outcome)
+        return results
+    failures: list[Exception] = []
+    waiting = list(range(len(jobs)))
+    in_flight: dict[Future, int] = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+
+        def step(index: int, sent: tuple | None) -> None:
+            try:
+                call = advance(index, sent)
+            except Exception as exc:  # noqa: BLE001 - raised once the calls out have come back
+                failures.append(exc)
+                return
+            if call is not None:
+                in_flight[pool.submit(call)] = index
+
+        while True:
+            while not failures and waiting and len(in_flight) < workers:
+                step(waiting.pop(0), None)
+            if not in_flight:
+                break
+            done, _ = wait(list(in_flight), return_when=FIRST_COMPLETED)
+            for future in sorted(done, key=lambda row: in_flight[row]):
+                index = in_flight.pop(future)
+                try:
+                    outcome = (future.result(), None)
+                except Exception as exc:  # noqa: BLE001 - the job settles it
+                    outcome = (None, exc)
+                step(index, outcome)
+    if failures:
+        raise failures[0]
+    return results
+
+
 def _ask_locale_reader(  # noqa: PLR0913 - the reader takes what it is denied as well as what it is given
     root: Path, book_id: str, locale: str, chapter_id: str, translated: str, style: str, runner,
     unread_reason: list[str] | None = None, task_id: str | None = None, second_reader: bool = True,
@@ -18802,15 +18898,14 @@ def _ask_locale_reader(  # noqa: PLR0913 - the reader takes what it is denied as
     if unread_reason is None:
         unread_reason = []
     slices = _paragraph_slices(translated)
-    found: list[dict[str, object]] = []
-    for index, (first, last, passage) in enumerate(slices):
-        found.extend(
-            _read_one_slice(
-                root, book_id, locale, chapter_id, translated, style, runner, unread_reason,
-                passage=passage, first=first, last=last, of=len(slices),
-                whole=translated if index == 0 else "", task_id=task_id, second_reader=second_reader,
-            )
-        )
+    asks = [
+        dict(passage=passage, first=first, last=last, of=len(slices), whole=translated if index == 0 else "")
+        for index, (first, last, passage) in enumerate(slices)
+    ]
+    found = _read_slices(
+        root, book_id, locale, chapter_id, translated, style, runner, unread_reason, asks,
+        task_id=task_id, second=_second_reader_for(root, chapter_id, runner) if second_reader else None,
+    )
     # Renumbered across the chapter: each call counts its own from one, and two
     # slices both reporting `R-01` collide in the review file and in the fingerprints
     # the convergence check compares between passes.
@@ -18819,34 +18914,67 @@ def _ask_locale_reader(  # noqa: PLR0913 - the reader takes what it is denied as
     return found
 
 
-def _read_one_slice(  # noqa: PLR0913 - the reads of one run of paragraphs
+def _second_reader_for(root: Path, chapter_id: str, runner) -> dict[str, str] | None:
+    """The locale reader's second reader (M167), when the project names one and `runner` can be asked on it."""
+    if not _accepts_model(runner):
+        return None
+    try:
+        return _second_reader(_project_config(root), "locale-reader")
+    except BookForgeError as misnamed:
+        print(f"[locale-reader] {chapter_id}: the second reader is not read: {misnamed}", file=sys.stderr)
+        return None
+
+
+def _read_slices(  # noqa: PLR0913 - the reads of runs of paragraphs
     root: Path, book_id: str, locale: str, chapter_id: str, translated: str, style: str, runner,
-    unread_reason: list[str],
-    *, passage: str, first: int, last: int, of: int, whole: str, task_id: str | None = None,
-    second_reader: bool = True,
+    unread_reason: list[str], asks: list[dict[str, object]],
+    *, task_id: str | None = None, second: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
-    """The locale reader's stumbles on one run of paragraphs, and the second reader's beside them (M167).
+    """The locale reader's stumbles on each run of paragraphs in `asks`, and the second reader's beside them (M167).
+
+    Every call is its own job in one pool (M177), each on its own task: the base id,
+    the run's first paragraph, and `R1` for the locale reader or `R2` for the second
+    reader. The answers are joined in the order of `asks`, each run's first read
+    before the second reader's, as when the calls ran one after another.
 
     The second read is the same envelope on the second reader's pin. Its stumbles
     on a sentence the first read already raised are dropped (`_beside_first_read`),
     and the others carry `read: second`. It advises the first: when it fails, the
     failure is printed and left out of `unread_reason`, because the chapter was read.
     """
-    asked = dict(passage=passage, first=first, last=last, of=of, whole=whole, task_id=task_id)
-    found = _read_slice_once(root, book_id, locale, chapter_id, translated, style, runner, unread_reason, **asked)
-    second = None
-    if second_reader and _accepts_model(runner):
-        try:
-            second = _second_reader(_project_config(root), "locale-reader")
-        except BookForgeError as misnamed:
-            print(f"[locale-reader] {chapter_id}: the second reader is not read: {misnamed}", file=sys.stderr)
-    if not second:
-        return found
-    failed: list[str] = []
-    beside = _read_slice_once(root, book_id, locale, chapter_id, translated, style, runner, failed, second=second, **asked)
-    if failed:
-        print(f"[locale-reader] {chapter_id}: the second reader's read of paragraphs {first} to {last} failed: {failed[0][:160]}", file=sys.stderr)
-    return found + _beside_first_read(found, beside)
+    base = task_id or f"LOCREAD-{book_id}-{chapter_id}-{locale}"
+    jobs = []
+    unread: list[list[str]] = []
+    failed: list[list[str]] = []
+    for asked in asks:
+        unread.append([])
+        jobs.append(_read_slice_once(
+            root, book_id, locale, chapter_id, translated, style, runner, unread[-1],
+            task_id=f"{base}-P{asked['first']}-R1", **asked,
+        ))
+        if second:
+            failed.append([])
+            jobs.append(_read_slice_once(
+                root, book_id, locale, chapter_id, translated, style, runner, failed[-1],
+                task_id=f"{base}-P{asked['first']}-R2", second=second, **asked,
+            ))
+    answers = _pooled_calls(jobs, _call_workers(root) if len(jobs) > 1 else 1)
+    found: list[dict[str, object]] = []
+    per_run = 2 if second else 1
+    for number, asked in enumerate(asks):
+        unread_reason.extend(unread[number])
+        first_read = answers[number * per_run]
+        if not second:
+            found.extend(first_read)
+            continue
+        if failed[number]:
+            print(
+                f"[locale-reader] {chapter_id}: the second reader's read of paragraphs {asked['first']} to "
+                f"{asked['last']} failed: {failed[number][0][:160]}",
+                file=sys.stderr,
+            )
+        found.extend(first_read + _beside_first_read(first_read, answers[number * per_run + 1]))
+    return found
 
 
 # How long a quote must be before one that holds another is read as the same
@@ -18887,12 +19015,16 @@ def _beside_first_read(first: list[dict[str, object]], second: list[dict[str, ob
 def _read_slice_once(  # noqa: PLR0913 - one call over one run of paragraphs
     root: Path, book_id: str, locale: str, chapter_id: str, translated: str, style: str, runner,
     unread_reason: list[str],
-    *, passage: str, first: int, last: int, of: int, whole: str, task_id: str | None = None,
+    *, passage: str, first: int, last: int, of: int, whole: str, task_id: str,
     second: dict[str, str] | None = None,
-) -> list[dict[str, object]]:
-    """One call of the locale reader over one run of paragraphs, on its own pin or on `second`'s."""
+):
+    """One call of the locale reader over one run of paragraphs, on its own pin or on `second`'s.
+
+    A job for `_pooled_calls` (M177): the task, the claim, the release and the
+    failure are settled on the calling thread, and only the provider call is
+    yielded. It returns the findings, and never raises once it holds a claim.
+    """
     who = "[locale-reader]" if second is None else "[locale-reader, second reader]"
-    task_id = task_id or f"LOCREAD-{book_id}-{chapter_id}-{locale}"
     plan = _load_plan(root)
     if not any(task["id"] == task_id for task in plan["tasks"]):
         add_task(root, task_id, "locale-reader", priority=80, outputs=[])
@@ -18917,10 +19049,15 @@ def _read_slice_once(  # noqa: PLR0913 - one call over one run of paragraphs
         # One re-ask, one rung lower, on an answer that spent its ceiling and wrote
         # nothing: three of four reads of a third pilot project's CH-0001 ended that way (M59).
         if second is not None:
-            result = _ask_second_reader(runner, "locale-reader", envelope, attempt_dir, second)
+            ask = functools.partial(_ask_second_reader, runner, "locale-reader", envelope, attempt_dir, second)
         else:
-            result = _ask_past_empty(runner, "locale-reader", envelope, attempt_dir,
-                                     *_role_ladder(root, "locale-reader"), asks=2, only_lower=True)
+            ask = functools.partial(
+                _ask_past_empty, runner, "locale-reader", envelope, attempt_dir,
+                *_role_ladder(root, "locale-reader"), asks=2, only_lower=True,
+            )
+        result, raised = yield ask
+        if raised is not None:
+            raise raised
         mark_provider_accepted(root, claim["attempt"], str(result.get("session_id") or ""))
         value = _parse_contract_json(str(result["text"]))
         findings = _locale_reader_findings(value, names_asked=bool(whole))
@@ -19086,22 +19223,28 @@ def _locale_reread(  # noqa: PLR0913 - one read over the paragraphs a change tou
     """The paragraphs `changed` names, each with one neighbour on each side, read again by the locale reader.
 
     Returns the reader's findings and the paragraphs it read. Runs that cover the
-    whole chapter are the ordinary read, which also asks about names. A reader shown
-    part of a chapter is not asked about names, because the chapter may explain a
-    name in a paragraph it was not given.
+    whole chapter are the ordinary read, which also asks about names, and so are
+    runs that would number at least the chapter's slices (M177): a rewrite that
+    changed most of a pilot project's chapter was re-read in 13 to 15 runs where an
+    ordinary read of it is 8 slices. A reader shown part of a chapter is not asked
+    about names, because the chapter may explain a name in a paragraph it was not
+    given. The runs are read in one pool, as the slices of an ordinary read are.
     """
     parts = _split_paragraphs(text)
     runs = _reread_runs(changed, len(parts), LOCALE_SLICE_PARAGRAPHS)
     window = {number for first, last in runs for number in range(first, last + 1)}
-    if window == set(range(1, len(parts) + 1)):
+    whole = set(range(1, len(parts) + 1))
+    if window == whole or len(runs) >= len(_paragraph_slices(text)):
         found = _ask_locale_reader(root, book_id, locale, chapter_id, text, style, runner, unread)
-        return _mark_author_questions(found, glossary), window
-    found = []
-    for first, last in runs:
-        found.extend(_read_one_slice(
-            root, book_id, locale, chapter_id, text, style, runner, unread,
-            passage="\n\n".join(parts[first - 1:last]), first=first, last=last, of=len(parts), whole="",
-        ))
+        return _mark_author_questions(found, glossary), whole
+    asks = [
+        dict(passage="\n\n".join(parts[first - 1:last]), first=first, last=last, of=len(parts), whole="")
+        for first, last in runs
+    ]
+    found = _read_slices(
+        root, book_id, locale, chapter_id, text, style, runner, unread, asks,
+        second=_second_reader_for(root, chapter_id, runner),
+    )
     return found, window
 
 
@@ -19429,8 +19572,12 @@ def _revise_one_slice(  # noqa: PLR0913 - one rewrite over one run of paragraphs
     root: Path, book_id: str, locale: str, chapter_id: str, contract: dict[str, object],
     passage: str, style: str, glossary: str, findings: list[dict[str, object]],
     *, first: int, last: int, of: int, runner, model: str = "",
-) -> tuple[str, list[dict[str, object]], bool]:
+):
     """One passage rewritten, or handed back exactly as it came.
+
+    A job for `_pooled_calls` (M177), on its own task (`LOCREV-…-P<first>`): the
+    claims, releases and failures are settled on the calling thread, and only the
+    provider calls are yielded. It returns (passage, rewrites, revised).
 
     `model` names a catalogue pin to write with instead of the project's
     `locale-reviser` role; the chain uses it to put a second writer over the first.
@@ -19450,7 +19597,7 @@ def _revise_one_slice(  # noqa: PLR0913 - one rewrite over one run of paragraphs
     bake-off candidate in `_bakeoff_translation`.
     """
     role = _reviser_candidate_name(model) if model else "locale-reviser"
-    task_id = f"LOCREV-{book_id}-{chapter_id}-{locale}"
+    task_id = f"LOCREV-{book_id}-{chapter_id}-{locale}-P{first}"
     plan = _load_plan(root)
     if not any(task["id"] == task_id for task in plan["tasks"]):
         add_task(root, task_id, role, priority=83,
@@ -19475,7 +19622,11 @@ def _revise_one_slice(  # noqa: PLR0913 - one rewrite over one run of paragraphs
                 max_output_tokens=ROLE_BUDGETS["locale-reviser"][1],
             )
             claim = claim_task(root, task_id, request_hash=str(envelope["hash"]))
-            result = _call_at(runner, role, envelope, Path(claim["capsule"]).parent, effort, pinned)
+            result, raised = yield functools.partial(
+                _call_at, runner, role, envelope, Path(claim["capsule"]).parent, effort, pinned,
+            )
+            if raised is not None:
+                raise raised
             mark_provider_accepted(root, claim["attempt"], str(result.get("session_id") or ""))
             _refuse_empty_answer("locale-reviser", chapter_id, result)
             answer = _parse_contract_json(str(result["text"]))
@@ -19604,26 +19755,30 @@ def _rewrite_once(  # noqa: PLR0913 - one writer over one chapter, gated
                 for row in evidence
                 if str(row.get("translated") or "").strip()[:80] in passage
             }
-        pieces: list[str] = []
+        pieces = [passage for _first, _last, passage in slices]
         changed: list[dict[str, object]] = []
-        asked = 0
         unrevised: list[str] = []
+        asked_slices: list[tuple[int, int, int]] = []
+        jobs = []
         for index, (first, last, passage) in enumerate(slices):
             if wanted is not None and index not in wanted:
-                pieces.append(passage)
                 continue
             mine = [
                 row for row in (evidence or [])
                 if str(row.get("translated") or "").strip() and str(row["translated"]).strip()[:80] in passage
             ]
-            asked += 1
-            piece, rewrites, revised_here = _revise_one_slice(
+            asked_slices.append((index, first, last))
+            jobs.append(_revise_one_slice(
                 root, book_id, locale, chapter_id, contract, passage, style, glossary, mine,
                 first=first, last=last, of=len(slices), runner=runner, model=model,
-            )
+            ))
+        asked = len(jobs)
+        # Side by side (M177), and joined in slice order whichever came back first.
+        answers = _pooled_calls(jobs, _call_workers(root) if len(jobs) > 1 else 1)
+        for (index, first, last), (piece, rewrites, revised_here) in zip(asked_slices, answers):
             if not revised_here:
                 unrevised.append(f"{first}-{last}")
-            pieces.append(piece)
+            pieces[index] = piece
             changed.extend(rewrites)
         revised = "\n\n".join(pieces)
         reverted: list[dict[str, object]] = []
@@ -20611,6 +20766,8 @@ def translate_next(
     _require_locale_style(root, book_id, canonical)
     if not (locale_root / "locale.yaml").is_file():
         raise BookForgeError("Translation workspace does not exist; run translate add explicitly")
+    # Refused before any call is paid for, not inside the advisory reads (M177).
+    _call_workers_setting(_project_config(root))
     _ensure_locale_artifacts(root, book_id, canonical)
     # A source edited since its facts were read is read again before it is
     # translated, so a fix that opened a new contradiction is caught here.

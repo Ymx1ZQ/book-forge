@@ -108,15 +108,18 @@ class OpenWarningsGoToTheReviserTests(ReaderFixture):
             "locale-reviser", "locale-reader", "locale-reviser", "locale-reader",
             "translation-critic",
         ])
-        # The reviser is handed what the last read found; each re-read is the paragraph
-        # the rewrite changed with one on each side, not the chapter.
+        # The reviser is handed what the last read found. The chapter is one slice, so
+        # a re-read of the paragraph the rewrite changed, with one on each side, is one
+        # run, as many as an ordinary read's slices: it reads the chapter whole (M177).
         self.assertEqual([[row["sentence"] for row in task["findings"]] for task in provider.revisions()],
                          [[], [CALQUE], [CALQUE_AGAIN]])
         first, *again = provider.reads()
         self.assertNotIn("passage", first)
+        self.assertEqual(len(again), 2)
         for task in again:
-            self.assertEqual(task["passage"], "paragraphs 3 to 5 of 7")
-            self.assertEqual(task["translated_markdown"].split("\n\n")[0], SECOND)
+            self.assertNotIn("passage", task)
+            self.assertEqual(task["asked"], ["stumbles", "unidentified"])
+            self.assertEqual(len(task["translated_markdown"].split("\n\n")), 7)
         self.assertIn(FIXED, self.text())
         self.assertNotIn(CALQUE_AGAIN, self.text())
         self.assertEqual(self.review()["reader_open"], [])
@@ -176,7 +179,9 @@ class ARepairAfterTheLastReadTests(ReaderFixture):
             "translator", "locale-reader", "locale-reviser", "locale-reader",
         ])
         after_repair = provider.reads()[1:]
-        self.assertEqual([task["passage"] for task in after_repair], ["paragraphs 5 to 7 of 7"] * 2)
+        # One slice: the re-read of paragraphs 5 to 7 reads the chapter whole (M177).
+        self.assertEqual([task.get("passage") for task in after_repair], [None] * 2)
+        self.assertEqual([len(task["translated_markdown"].split("\n\n")) for task in after_repair], [7] * 2)
         self.assertIn(FIFTH_FIXED, self.text())
         self.assertNotIn(REPAIRED_FIFTH, self.text())
         self.assertEqual(self.review()["reader_open"], [])
