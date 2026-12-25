@@ -7771,3 +7771,19 @@ Result:
 - **Cost.** The pilot project's seven `revise --facts-only` calls, on DeepSeek V4.1 Flash 1214 at `medium`, give the shape of a whole-chapter check. For the three chapters of 2,957 to 3,406 words, with 9 to 13 facts: 13,400 to 13,750 estimated input tokens, 11,000 to 11,700 billed, 62 to 124 output tokens and 351 to 1,021 reasoning tokens, $0.0002 to $0.0011 a call. The engine's whole-chapter note is 106 estimated tokens, about what a person's note costs; the diff note adds each changed passage twice. The pilot's 22 closed chapters have no record, average 2,146 words and carry 2 to 14 facts each, so the backlog is 22 such calls.
 - `references/run.md`, `references/revise.md` and `references/lifecycle.md` describe the record, the check and its place in `run`. New `tests/test_hand_edit_facts.py`, 17 tests.
 - **Suite 1939: OK.**
+
+### M177 — A chapter's locale reads and rewrites run side by side 🔄
+
+On a pilot project the Italian pass of one 3,000-word chapter took four hours, in 146 calls made one after another. 102 of them were locale reads: each slice of 12 paragraphs is read by the locale reader and again by the second reader (M167), in the first read, in two repair rounds, after the critic's repair and in that repair's own two rounds. 35 were the locale reviser's slices. A call averaged 70 to 86 seconds, most of it spent reasoning. The reads of different slices, the two readers of one slice and the reviser's slices answer independently: each sees its own passage, and the answers are joined in paragraph order once all are in. A re-read after a rewrite that changed most of the chapter read 13 to 15 runs of changed paragraphs, where an ordinary read of the same chapter is 8 slices.
+
+- [~] The calls of one read (`_ask_locale_reader`, `_locale_reread`) run in a pool: every slice, and the second reader beside the first. The reviser's slices in `_rewrite_once` run in a pool too. Each call has its own task, so no two share a claim. The plan, claims, releases and failures stay on the calling thread, and only the provider calls run in parallel. Findings and pieces are joined in paragraph order, so a read gives the same rows, numbered the same, as when the calls ran one after another.
+- [~] `translation.call_workers` in `book-forge.yaml` sets the pool's size, 3 by default. With 1 the calls run one after another, as before. An `opencode run` holds about 600 MB, and three fit beside the rest of a 16 GB machine.
+- [~] A re-read whose runs would number at least the chapter's slices reads the chapter as an ordinary read does, which also asks about names.
+- [~] A call that fails is recorded as before, advisory and never a stop, and the other calls' answers stand.
+- [~] Tests:
+  - a chapter's reads overlap in time with a pool of 3 and do not with 1;
+  - the rows and their order are the same either way;
+  - each concurrent call claims its own task;
+  - a failed slice leaves the other slices' findings;
+  - a re-read over most of the chapter makes the ordinary read's calls;
+  - the reviser's pieces are joined in order.
