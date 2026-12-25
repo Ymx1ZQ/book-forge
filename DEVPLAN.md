@@ -7660,3 +7660,12 @@ Result:
 - The lock refuses a second driver. It does not make two drivers on one book safe: the plan still has no lock between processes.
 
 **Suite 1873: OK.**
+
+### M173 — A hand adopt counts as a carry only when it carries every changed source paragraph 🔄
+
+In a pilot project, a continuity repair changed one paragraph of a closed source chapter and adopted it. That left the chapter's Italian translation stale. A person then edited a different paragraph of that translation, for an unrelated fix, and adopted it. Because the translation's text had changed and the source had been adopted at its present text, M169 moved the translation's source pin. `_stale_translations` (M152) counted the adopt as a carry too. The translation read current, but it did not hold the engine's edit. Only a person reading the diff caught it.
+
+- [~] Adopting a translation moves its source pin only when, for every source paragraph changed since the pin, the paragraph at the same position in the translation changed since the translation was last pinned to that source. Paragraphs pair by position, as `_unpaired_translations` assumes. When they do not pair, or the earlier texts cannot be found, the pin stays and the adopt says why.
+- [~] An adopt that leaves the pin names the source paragraphs it did not carry, in its result and in its journal row. `_stale_translations` reads that row and keeps the chapter stale, so `state.yaml` and the registry agree. The next adopt that carries the rest is checked from the same starting text, so a carry made in two adopts counts.
+- [~] The earlier texts come from `.book-forge/source-text/`, which now keeps translations as well as sources, or else from the project's git history.
+- [~] Tests: a carry of a different paragraph leaves the pin stale and names the paragraph; a full carry moves it; a carry made in two adopts counts; unpaired paragraphs leave the pin; M169's own tests still pass.
