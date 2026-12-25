@@ -7617,13 +7617,24 @@ Result:
 - **Before the fix.** The pilot project needed a second source adopt with `--keep-translations` to clear the rows. It needs nothing now.
 - **Suite 1867: OK.**
 
-### M170 — A chapter's writer and checks see how the characters on its page look 🔄
+### M170 — A chapter's writer and checks see how the characters on its page look ✅
 
 A pilot project's canon gives a character "hair cut short against the wind" in her `appearance` block. Two chapters wrote "her hair tied back", and none of the three sequence reads of either caught it. No contract in that book imports an `#appearance` block. The designer imports `#summary` and `#voice` for the characters on the page, and the engine requires `#voice` for the point of view only. Neither the writer nor any check is shown how anyone looks.
 
-- [~] Every chapter that imports a character's `#summary` also reads that character's `#appearance` block, when it exists. This covers the writer, the reviser and the sequence check. Chapters already closed do not turn stale for it. Chapters already designed but not yet written get it without a redesign.
-- [~] Measured with real calls before install, on the pilot chapter that broke the line. The sequence reader shown the appearance block flags "tied back", and it adds no false appearance findings on the chapters around it.
-- [~] Tests: the appearance block reaches each of those envelopes; a character without one adds nothing; a closed chapter stays current.
+- [x] Every chapter that imports a character's `#summary` also reads that character's `#appearance` block, when it exists. This covers the writer, the reviser and the sequence check. Chapters already closed do not turn stale for it. Chapters already designed but not yet written get it without a redesign.
+- [x] Measured with real calls before install, on the pilot chapter that broke the line. The sequence reader shown the appearance block flags "tied back", and it adds no false appearance findings on the chapters around it.
+- [x] Tests: the appearance block reaches each of those envelopes; a character without one adds nothing; a closed chapter stays current.
+
+Result:
+- **The fix.** `_chapter_imports` returns a chapter's imports plus the `#appearance` block of each character whose `#summary` it imports, when canon has one. Every chapter role that read the contract's imports now builds its envelope through it: the writer, the bakeoff and pivotal writers, the technical editor's canon half, the style reviewers, the reviser (style-only too), the verifier and the judge. The sequence check is shown those blocks and no other canon (`_appearance_imports`). Both of its prompts report a look against the block as a contradiction, quoting the block in `conflicts_with`.
+- **Why closed chapters stay current.** The block is added when the envelope is built and never written into the contract. A chapter's registry row (`_source_chapter_artifact`) and each translation's canon pins (`input_hashes`) are made from the contract's `imports`, and both stay as they were. A block added to a closed contract would read its translations stale in `translation_impact`, which finds no hash for it, and a restore would drop its pin from the source row. A contract designed and not yet written gets the block without a redesign.
+- **What it leaves out.** An edit to an `appearance` block makes no chapter stale, as before. The translator still reads the contract's imports only.
+- **Measured before install** on a copy of the pilot project: one round-1 read set per chapter (two primary reads and the second reader), on the texts the checks had passed.
+  - The chapter that broke the line: with the blocks, all 3 reads flag "her hair tied back"; without them, none of 3 does.
+  - The chapter that repeated it: the 2 primary reads flag it and the second reader does not; none without. Both primary reads also flag "Her hair was loose", which the hand fix left in place. Against hair cut short it is a real finding.
+  - The three chapters around them: no appearance finding with the blocks (0, 1 and 10 findings in all) and none without.
+  - A read set cost $0.13 to $0.64. The ten cost $3.56: $1.73 with the blocks and $1.82 without. The blocks and prompt lines add 270 to 553 estimated tokens to a sequence envelope.
+- **Suite 1880: OK.**
 
 ### M171 — A chapter does not state what a later chapter reveals 🔄
 

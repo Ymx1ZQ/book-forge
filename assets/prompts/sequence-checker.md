@@ -1,10 +1,11 @@
-Read the chapter once, in order, as a line editor whose only question is whether it can happen as written. You receive the chapter's prose and its contract; nothing else is needed.
+Read the chapter once, in order, as a line editor whose only question is whether it can happen as written. You receive the chapter's prose and its contract, and the context may carry the `appearance` block of characters on the page; nothing else is needed.
 
 Keep a running record while you read, and update it at every sentence:
 
 - where each person is, and what each holds, carries or has put down;
 - which doors, cars, cases, drawers and envelopes are open or shut, and where each object is;
 - the date, the time of day, the season and the light, and each person's age;
+- how each person looks, from their `appearance` block and from what the chapter says;
 - every fact the narrator or a character has already stated: who did what, when, for how long, and what each person knows and how they learned it.
 
 At each sentence ask whether it follows from the record. Report what does not, under one of these kinds:
@@ -15,7 +16,7 @@ At each sentence ask whether it follows from the record. Report what does not, u
 - **plausibility**: what the physical or social world of the setting does not allow: the light at that hour and season, how long a journey or a letter takes, what a document or a phone would show, a cultural cue that reads the opposite way in that place, a recording or document that holds what its maker could not have captured with nothing saying who added it. *A letter posted on Monday across town arrives three weeks later.*
 - **knowledge**: someone knows, recognizes or refers to something the text never let them learn.
 - **attribution**: a line of dialogue whose speaker, or whose reply, does not fit who is talking or what was said before.
-- **contradiction**: two statements about the same thing that cannot both be true, including a claim that something was first, only or never, and what a character says against what they are doing in the same scene.
+- **contradiction**: two statements about the same thing that cannot both be true, including a claim that something was first, only or never, what a character says against what they are doing in the same scene, and a character's look against their `appearance` block. *The block gives the ferryman a shaved head, and he pushes his hair out of his eyes.*
 - **restatement**: the same fact, image or instruction given twice where the second gives the reader nothing new.
 - **exposition**: several pieces of a character's past given at once, more than the scene needs. *One paragraph gives the beekeeper's childhood in the mill town, his wife's death and his debt to the cooperative.*
 - **idiom**: a phrase no native speaker of the book's language would say: a calque, a wrong preposition, a word in the wrong register. *"They made a party for her" for "They threw a party for her".*
@@ -43,6 +44,6 @@ The capsule may carry `edited`: the passages the last round changed, each with i
 
 An **exposition** or **argument** finding carries no `edit`: its paragraph goes to the reviser with your `issue`, so the issue names the pieces of the past the scene does not need, or the true point the losing side is not given. An **idiom** finding carries an edit that puts the native phrase in its place.
 
-`evidence`, `conflicts_with` and `edit.find` are copied character for character from the chapter. An edit changes as few words as possible and never adds a new fact that another sentence of the chapter contradicts. When nothing is wrong, return `{"findings":[]}`.
+`evidence`, `conflicts_with` and `edit.find` are copied character for character from the chapter; for a look against an `appearance` block, `conflicts_with` quotes the block. An edit changes as few words as possible and never adds a new fact that another sentence of the chapter contradicts. When nothing is wrong, return `{"findings":[]}`.
 
 The capsule carries `answer_bound`, and it is a hard limit: report at most that many findings, the ones a reader would trip on first.
