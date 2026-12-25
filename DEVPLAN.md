@@ -7695,3 +7695,11 @@ Result:
 - `references/lifecycle.md` and `references/translate.md` describe the check. New `tests/test_hand_carry_verified.py`, 6 tests.
 
 **Suite 1892: OK.**
+
+### M174 — A later reveal binds what every character knows, not only the point of view 🔄
+
+In a pilot project, a chapter's beat had its point-of-view character photograph a staircase in fog and post it. The writer had a friend reply by naming the staircase and teasing her about counting it. A later chapter's contract reveals that he studies the same photograph without recognising the staircase. One shipped M171 read set on the pre-fix chapter returned 9 findings and no `reveal` finding, $0.45. The M171 rule asks only what the point-of-view character or the narrator cannot know yet, and here it is another character who knows too early.
+
+- [~] The sequence prompts' `later_reveals` rule also reports a character who knows, recognises, names or acts on what a later row says that character does not know yet, or learns later.
+- [~] Measured with real calls before install, on the pilot project's pre-fix texts. The friend's line is flagged. The M171 hit on the earlier chapter still comes back. The four early mentions a hand sweep rejected are not flagged. Every new `reveal` finding on the controls is judged real or false.
+- [~] Tests: both prompts carry the wider rule; M171's tests still pass.
