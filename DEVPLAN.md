@@ -7896,18 +7896,36 @@ Result:
 - New `tests/test_credit_refusal.py`, 7 tests: the in-flight 402, the same words without a status, and a 402 in words no mark knows raise `ProviderLimitReached` naming the account; a 429 stays a call asked again; a run ending on a credit refusal exits 2, counts no failed run and leaves the revision pending; earlier marks on credit refusals are not counted, and marks on other failures still are. Five of the seven fail on the engine before the change.
 - **Suite 1984: OK.**
 
-### M182 — A continuity repair that changes a number other chapters state is held for a person 🔄
+### M182 — A continuity repair that changes a number other chapters state is held for a person ✅
 
-On a pilot project the ledger flagged two chapters that agree. In chapter A a recurring dream breaks off one short of a count. In chapter B a character asks for that count and is given it. The flag's reason was that the two numbers cannot both hold. The reviser saw only the two chapters. It lowered the number in A by one, and the engine applied the edit, adopted the chapter and marked its translations stale. Five other chapters' ledger facts state the number as it was. The re-read raised no new flag, because the extractor had not listed A's sentence as a fact. A person found the edit by reading and reverted it by hand. The prompt already tells the reviser to keep "a number the plot adds up", but the reviser cannot see the chapters that add it up.
+On a pilot project the ledger flagged two chapters that agree. In chapter A a recurring scene breaks off one short of a count. In chapter B a character asks for that count and is given it. The flag's reason was that the two numbers cannot both hold. The reviser saw only the two chapters. It lowered the number in A by one, and the engine applied the edit, adopted the chapter and marked its translations stale. Five other chapters' ledger facts state the number as it was. The re-read raised no new flag, because the extractor had not listed A's sentence as a fact. A person found the edit by reading and reverted it by hand. The prompt already tells the reviser to keep "a number the plot adds up", but the reviser cannot see the chapters that add it up.
 
-- [~] The reviser is given `elsewhere`: the ledger facts of the book's other chapters that share a number and a content word with the flag's quotes, capped at `CONTINUITY_ELSEWHERE_MAX`, and only facts whose chapter source is unchanged since they were read. Its prompt says those chapters cannot be edited. The edit must leave the book agreeing with them. When the only edit that removes the flag would contradict them, the reviser answers no edit.
-- [~] Before an edit is applied, the engine takes the numbers in `old` that `new` no longer contains. When a fact of another chapter that shares one of those numbers and a content word with `old` states it, the flag's whole answer is held and nothing is written. The flag stays open with a `held` record: which number, which chapters state it, and the proposed edits. The repair loop does not ask a held flag again. A flag raised fresh, after either chapter changes, is asked again.
-- [~] Numbers are read from digits and from English number words ("a hundred and forty", "twenty-four", "thirty-second"). "one" and "first" standing alone are not read as numbers, because they are more often words.
-- [~] `_repair_continuity` returns the held flags. The `translate` gate's message names why a held flag's repair was held.
-- [~] `references/continuity.md` says what is held and why.
-- [~] Tests:
+- [x] The reviser is given `elsewhere`: the ledger facts of the book's other chapters that share a number and a content word with the flag's quotes, capped at `CONTINUITY_ELSEWHERE_MAX`, and only facts whose chapter source is unchanged since they were read. Its prompt says those chapters cannot be edited. The edit must leave the book agreeing with them. When the only edit that removes the flag would contradict them, the reviser answers no edit.
+- [x] Before an edit is applied, the engine takes the numbers in `old` that `new` no longer contains. When a fact of another chapter that shares one of those numbers and a content word with `old` states it, the flag's whole answer is held and nothing is written. The flag stays open with a `held` record: which number, which chapters state it, and the proposed edits. The repair loop does not ask a held flag again. A flag raised fresh, after either chapter changes, is asked again.
+- [x] Numbers are read from digits and from English number words ("a hundred and forty", "twenty-four", "thirty-second"). "one" and "first" standing alone are not read as numbers, because they are more often words.
+- [x] `_repair_continuity` returns the held flags. The `translate` gate's message names why a held flag's repair was held.
+- [x] `references/continuity.md` says what is held and why.
+- [x] Tests:
   - number values from digits and words;
   - a repair that removes a number two other chapters state is held: nothing written, nothing adopted, a `held` record on the flag, not asked again;
   - a repair that removes a number no other chapter states with a shared word is applied;
   - the reviser's capsule carries `elsewhere` when other chapters share a number with the quotes, and not otherwise;
   - a fact whose chapter changed since it was read is not a witness.
+
+Result:
+- `_number_values` reads digits and English number words into values. "a hundred and forty", "140" and "the hundred-and-fortieth" are the same value. "seven eight" is two numbers. "one" and "first" alone are left out. `_context_stems` gives the content words of a passage, with a plural's "s" dropped and cut to five letters. `_facts_elsewhere` returns the ledger facts of the other chapters that state one of the values and share a content word, most shared words first. A facts file counts only while its `source_hash` matches the chapter on disk.
+- The reviser's capsule carries `elsewhere`, capped at `CONTINUITY_ELSEWHERE_MAX` (24), when any fact shares a number and a word with the flag's quotes. The prompt tells it to change the side that disagrees with them, and to answer no edit when both sides agree with them or the edit would contradict them.
+- `_edit_against_elsewhere` runs after the kept-sentence check. An edit that takes a number out of `old` is held when another chapter's fact states that number and shares a word with `old` or with the flag's quote from the same chapter. The quote is read because `old` may be the number alone. Nothing is written, adopted or journalled. `_hold_flag` records `held` on the open flag: `why`, `number`, `chapters`, `witnesses` and the proposed `edits`. The loop skips held flags, and a flag raised afresh after either chapter changes has no `held`. `_repair_continuity` and `_auto_ledger` report `held`. The `translate` gate adds "its repair was held because …".
+- On the pilot's real ledger the rule holds the edit that caused this item: it takes out the number, and four other chapters state it. It also holds the same edit made on the number alone in the other chapter. Of the four other numeric repairs in the pilot's journal, three still apply. One is held because three chapters mention the same duration about other things, which is a false alarm a person clears.
+- `references/continuity.md` says what is given to the reviser, what is held, how it is shown and how a person clears it.
+- New `tests/test_continuity_hold.py`, 14 tests:
+  - number values from digits, words, ordinals and thousands; "one" and "first" alone; two numbers in a row; plurals meeting;
+  - an edit that takes out a number two other chapters state is held: no write, no adoption, no journal, a `held` record, and it is not asked again;
+  - an edit of the number alone is held through the flag's quote;
+  - an edit whose number no other chapter states, or that keeps every number, is applied;
+  - a fact whose chapter changed is no witness;
+  - the reviser gets `elsewhere` without the flag's own chapters, and gets none when no fact shares a number;
+  - the gate names why the repair was held;
+  - the prompt carries the rule.
+  Thirteen of the fourteen fail on the engine before the change. `test_continuity_repair` expects `held` in the outcome.
+- **Suite 1998: OK.**

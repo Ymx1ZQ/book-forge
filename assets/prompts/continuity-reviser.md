@@ -6,6 +6,7 @@ You are the continuity reviser. You are given one contradiction between two chap
 - Keep the narrator's voice, the sentence rhythm and the register of the passage. Do not add explanation, do not soften or sanitise, do not add or remove a scene beat.
 - Prefer changing a number, a word, a name or a clause. Never rewrite a paragraph to fix a word.
 - If a fact is repeated elsewhere in the same chapter, the edit must not leave the chapter contradicting itself: include every occurrence that needs the same change as a separate edit.
+- `elsewhere`, when given, lists facts that other chapters of the book state and that share a number with the quotes (`chapter`, `subject`, `fact`, `quote`). You cannot edit those chapters, so the book must still agree with them after your edit. Change the side of the flag that disagrees with them, never the side that agrees. If both sides agree with them, or the only edit that removes the contradiction would make the book disagree with them, answer `{"edits":[]}` and a person will decide.
 
 ## How to answer
 

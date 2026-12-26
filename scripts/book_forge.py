@@ -24898,6 +24898,146 @@ def continuity_ledger(project: Path | str, book_id: str, *, provider=None) -> di
 
 CONTINUITY_REPAIR_ROUNDS = 2
 CONTINUITY_EDIT_GROWTH = 3  # an edit may be this many times longer than the text it replaces, plus slack
+CONTINUITY_ELSEWHERE_MAX = 24
+
+# A number in the prose is read from digits and from English number words, so that
+# "a hundred and forty", "140" and "the hundred-and-fortieth" are the same value.
+# "one" and "first" standing alone are left out: "no one", "the first time" are words.
+_NUMBER_SMALL = {
+    **{word: value for value, word in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+        "fifteen sixteen seventeen eighteen nineteen".split())},
+    **{word: 10 * value for value, word in enumerate("_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()) if word != "_"},
+    **{word: value for value, word in enumerate(
+        "_ first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth "
+        "fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth".split()) if word != "_"},
+    **{word: 10 * value for value, word in enumerate(
+        "_ _ twentieth thirtieth fortieth fiftieth sixtieth seventieth eightieth ninetieth".split()) if word != "_"},
+}
+_NUMBER_TENS = {word for word, value in _NUMBER_SMALL.items() if value >= 20 and value % 10 == 0}
+_NUMBER_SCALE = {"hundred": 100, "hundredth": 100, "thousand": 1000, "thousandth": 1000, "million": 10**6, "millionth": 10**6}
+_NUMBER_ALONE_IS_A_WORD = {"one", "first"}
+_CONTEXT_STOPWORDS = frozenset(
+    "that this with from they them their there then than have been were what when where which while about after "
+    "before into onto over under again also just only very much more most some such each other would could should "
+    "said says told tell like still even back down upon here your yours ours mine shall will".split()
+)
+
+
+def _number_values(text: str) -> set[int]:
+    """The numbers a passage states, from digits and from English number words."""
+    found = {int(digits.replace(",", "")) for digits in re.findall(r"\d[\d,]*", text) if digits.replace(",", "")}
+    words = re.findall(r"[a-z]+", unicodedata.normalize("NFC", text).lower())
+    run: list[str] = []
+    total = current = 0
+
+    def close() -> None:
+        nonlocal total, current
+        if run and not (len(run) == 1 and run[0] in _NUMBER_ALONE_IS_A_WORD):
+            found.add(total + current)
+        run.clear()
+        total = current = 0
+
+    for index, word in enumerate(words):
+        following = words[index + 1] if index + 1 < len(words) else ""
+        last = run[-1] if run else ""
+        if word in _NUMBER_SMALL:
+            if last in _NUMBER_SMALL and not (last in _NUMBER_TENS and _NUMBER_SMALL[word] < 10):
+                close()  # "seven eight" is two numbers, "twenty four" is one
+            current += _NUMBER_SMALL[word]
+            run.append(word)
+        elif word in _NUMBER_SCALE:
+            if _NUMBER_SCALE[word] == 100:
+                current = max(current, 1) * 100
+            else:
+                total, current = total + max(current, 1) * _NUMBER_SCALE[word], 0
+            run.append(word)
+        elif word == "and" and last in _NUMBER_SCALE and following in _NUMBER_SMALL:
+            continue  # "a hundred and forty"
+        elif word in ("a", "an") and not run and following in _NUMBER_SCALE:
+            continue  # "a hundred", counted by the scale word
+        else:
+            close()
+    close()
+    return found
+
+
+def _context_stems(text: str) -> set[str]:
+    """The content words of a passage: a plural's "s" dropped, then cut to five letters,
+    so "bells" meets "bell" and "ringing" meets "ringer"."""
+    return {
+        (word[:-1] if word.endswith("s") and not word.endswith("ss") else word)[:5]
+        for word in re.findall(r"[a-z]+", unicodedata.normalize("NFC", text).lower())
+        if len(word) >= 4 and word not in _CONTEXT_STOPWORDS and word not in _NUMBER_SMALL and word not in _NUMBER_SCALE
+    }
+
+
+def _facts_elsewhere(root: Path, book_id: str, pair: set[str], text: str, values: set[int] | None = None) -> list[dict[str, str]]:
+    """The ledger facts of other chapters that state one of `values` (default: the numbers of `text`)
+    and share a content word with `text`, most shared words first.
+
+    Only a chapter whose source is unchanged since its facts were read counts: a
+    fact the chapter no longer states is not one the book has to agree with.
+    """
+    values = _number_values(text) if values is None else values
+    stems = _context_stems(text)
+    if not values or not stems:
+        return []
+    manuscript = root / "books" / book_id / "manuscript" / "chapters"
+    rows: list[tuple[int, dict[str, str]]] = []
+    for path in sorted((_ledger_dir(root, book_id) / "facts").glob("*.json")):
+        chapter = path.stem
+        source = manuscript / f"{chapter}.md"
+        if chapter in pair or not source.is_file():
+            continue
+        stored = _read_json(path)
+        if stored.get("source_hash") != _sha256_bytes(source.read_bytes()):
+            continue
+        for fact in stored.get("facts", []):
+            said = " ".join(str(fact.get(key) or "") for key in ("subject", "fact", "quote"))
+            shared = _context_stems(said) & stems
+            if shared and _number_values(said) & values:
+                rows.append((len(shared), {"chapter": chapter, **{key: str(fact.get(key) or "") for key in ("subject", "fact", "quote")}}))
+    rows.sort(key=lambda row: (-row[0], row[1]["chapter"]))
+    return [row for _, row in rows]
+
+
+def _edit_against_elsewhere(root: Path, book_id: str, flag: dict[str, object], edits: list[dict[str, str]]) -> dict[str, object] | None:
+    """Why an answer must wait for a person: an edit takes out a number other chapters state.
+
+    The reviser reads two chapters. A number it lowers in one of them may be the one
+    five others count from, and the re-read cannot be relied on to notice, since it
+    sees only the facts the extractor happened to list. So the engine looks: a
+    number in `old` that `new` no longer has, stated by a fact of another chapter that
+    shares a content word with `old` or with the flag's quote from the same chapter,
+    holds the whole answer. The quote is read too because `old` may be the number alone.
+    """
+    pair = {str(flag["chapter"]), str(flag["earlier_chapter"])}
+    for edit in edits:
+        removed = _number_values(edit["old"]) - _number_values(edit["new"])
+        if not removed:
+            continue
+        quotes = [str(quote.get("quote") or "") for quote in flag.get("quotes") or [] if isinstance(quote, dict) and quote.get("chapter") == edit["chapter"]]  # type: ignore[union-attr]
+        witnesses = _facts_elsewhere(root, book_id, pair, "\n".join([edit["old"], *quotes]), removed)
+        if witnesses:
+            chapters = sorted({row["chapter"] for row in witnesses})
+            stated = set().union(*(_number_values(" ".join(row[key] for key in ("subject", "fact", "quote"))) for row in witnesses))
+            number = ", ".join(str(value) for value in sorted(removed & stated))
+            return {
+                "why": f"the edit to {edit['chapter']} takes out {number}, which {', '.join(chapters)} also {'states' if len(chapters) == 1 else 'state'}",
+                "number": number, "chapters": chapters, "witnesses": witnesses[:CONTINUITY_ELSEWHERE_MAX],
+                "edits": edits, "when": time.time(),
+            }
+    return None
+
+
+def _hold_flag(root: Path, book_id: str, flag_id: str, held: dict[str, object]) -> None:
+    ledger = _load_flags(root, book_id)
+    for flag in ledger["flags"]:  # type: ignore[union-attr]
+        if flag["id"] == flag_id and flag["state"] == "open":
+            flag["held"] = held
+            _write_json(_flags_path(root, book_id), ledger)
+            return
 
 
 def _validated_edits(flag: dict[str, object], texts: dict[str, str], value: dict[str, object]) -> list[dict[str, str]] | None:
@@ -24936,14 +25076,17 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
     translations is adopted without `--keep-translations`, which marks them stale.
     Each edit is journalled with its old and new text. A flag whose answer is not
     safe, or touches a kept sentence (M114), stays open, and the gate on `translate`
-    is what stops the book.
+    is what stops the book. So does one whose answer takes out a number other
+    chapters state (M182): it is held for a person, with the proposed edits on the
+    flag, and not asked again until the flag is raised afresh.
     """
     manuscript = root / "books" / book_id / "manuscript" / "chapters"
     journal = root / ".book-forge" / "continuity-repairs.jsonl"
     done: list[str] = []
+    held_flags: list[str] = []
     stale: set[str] = set()
     for number in range(1, rounds + 1):
-        flags = [flag for flag in _open_flags(root, book_id)]
+        flags = [flag for flag in _open_flags(root, book_id) if not flag.get("held")]
         if not flags:
             break
         touched: set[str] = set()
@@ -24955,11 +25098,12 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
             texts = {name: (manuscript / f"{name}.md").read_text(encoding="utf-8") for name in pair if (manuscript / f"{name}.md").is_file()}
             if len(texts) != len(pair):
                 continue
+            capsule: dict[str, object] = {"flag": {key: flag[key] for key in ("id", "reason", "quotes")}, "chapters": texts}
+            elsewhere = _facts_elsewhere(root, book_id, pair, "\n".join(str(quote.get("quote") or "") for quote in flag["quotes"]))  # type: ignore[union-attr]
+            if elsewhere:
+                capsule["elsewhere"] = elsewhere[:CONTINUITY_ELSEWHERE_MAX]
             try:
-                value = _ledger_call(
-                    root, f"LEDGERFIX-{book_id}-{flag['id']}-{number}", "continuity-reviser",
-                    {"flag": {key: flag[key] for key in ("id", "reason", "quotes")}, "chapters": texts}, runner,
-                )
+                value = _ledger_call(root, f"LEDGERFIX-{book_id}-{flag['id']}-{number}", "continuity-reviser", capsule, runner)
             except Exception as failed:
                 print(f"[continuity-reviser] {flag['id']} was not repaired: {str(failed)[:160]}", file=sys.stderr)
                 continue
@@ -24974,6 +25118,15 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
             ), None)
             if held is not None:
                 print(f"[continuity-reviser] {flag['id']}: an edit touches a kept sentence of {held[0]}: \"{_quoted(held[1])[:80]}\"; the flag stays open", file=sys.stderr)
+                continue
+            against = _edit_against_elsewhere(root, book_id, flag, edits)
+            if against is not None:
+                _hold_flag(root, book_id, str(flag["id"]), against)
+                held_flags.append(str(flag["id"]))
+                print(
+                    f"[continuity-reviser] {flag['id']}: {against['why']}; nothing written, the flag is held for a person "
+                    f"with the proposed edit: see `continuity flags {book_id}`", file=sys.stderr,
+                )
                 continue
             for edit in edits:
                 path = manuscript / f"{edit['chapter']}.md"
@@ -24994,7 +25147,7 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
         _ledger_pass(root, book_id, runner)
     if stale:
         print(f"[continuity-reviser] translations now stale: {', '.join(sorted(stale))}", file=sys.stderr)
-    return {"repaired": done, "open_flags": len(_open_flags(root, book_id)), "stale": sorted(stale)}
+    return {"repaired": done, "held": held_flags, "open_flags": len(_open_flags(root, book_id)), "stale": sorted(stale)}
 
 
 def repair_continuity(project: Path | str, book_id: str, *, provider=None) -> dict[str, object]:
@@ -25125,7 +25278,7 @@ def _auto_ledger(root: Path, book_id: str, provider, why: str) -> dict[str, obje
     if report["open_flags"] and not (isinstance(settings, dict) and settings.get("repair") is False):
         try:
             outcome = _repair_continuity(root, book_id, provider or run_opencode_role)
-            report = {**report, "repaired": outcome["repaired"], "open_flags": outcome["open_flags"]}
+            report = {**report, "repaired": outcome["repaired"], "held": outcome.get("held", []), "open_flags": outcome["open_flags"]}
         except Exception as failed:
             print(f"[continuity] repair not run ({why}): {str(failed)[:160]}", file=sys.stderr)
     if report["open_flags"]:
@@ -25285,7 +25438,12 @@ def _refuse_flagged_chapter(root: Path, book_id: str, chapter_id: str, *, accept
     held = [flag for flag in _open_flags(root, book_id) if str(flag["chapter"]) <= chapter_id]
     if not held:
         return
-    listing = "; ".join(f"{flag['id']} ({flag['earlier_chapter']} against {flag['chapter']}: {flag['reason']})" for flag in held)
+    listing = "; ".join(
+        f"{flag['id']} ({flag['earlier_chapter']} against {flag['chapter']}: {flag['reason']}"
+        + (f"; its repair was held because {flag['held']['why']}" if isinstance(flag.get("held"), dict) else "")  # type: ignore[index]
+        + ")"
+        for flag in held
+    )
     if accept_flags:
         print(f"[translator] {chapter_id} goes ahead with {len(held)} open continuity flag(s) accepted: {listing}", file=sys.stderr)
         return
