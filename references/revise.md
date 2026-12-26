@@ -115,7 +115,8 @@ facts checked at the next `run`, before it drafts or moves past the chapter
 --sequence`, a continuity repair, a restore, and a chapter closed before the
 check existed. The engine runs `revise --facts-only` with a note it writes. The
 note gives the paragraphs that changed, as they read before and as they read
-now, or asks for the whole chapter when the earlier text cannot be read. It
+now, or asks for the whole chapter when the earlier text cannot be read or the
+changed paragraphs are too long to quote in one attachment of the call. It
 asks for each recorded fact the change made untrue: one the paragraphs now
 contradict or that only their earlier text stated, or, on the whole chapter,
 one it contradicts or that says something happens which it does not show. A

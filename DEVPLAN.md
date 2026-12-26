@@ -7855,3 +7855,22 @@ Result:
 - `references/design.md` says the fix is kept, how it is read, that the same issue with another fix updates the row, and that a row recorded without it reads it from its source.
 - New `tests/test_correction_fix.py`, 10 tests: a finding's fix is recorded and one without records none; the same issue and rows with a new fix updates the row and adds none, and one without a fix leaves it; a row without a fix reads it from its source findings file, writes nothing on reading and is persisted by the next recording; it keeps none when the source has no fix, names other rows or another issue, is missing or lies outside the project; a source changed on disk is read again; a `--findings` run records the fix, and the second repair round and the re-audit read it with the rule; a chapter's corrections carry the fix when there is one; a chapter a fix cites comes into the repair neighbourhood; every reader's instructions and the four prompts carry the rule.
 - **Suite 1973: OK.**
+
+### M180 — A facts check of a large change reads the whole chapter ✅
+
+On a pilot project a chapter of about 4,900 words closed, then took six review fixes by hand and was adopted. Its facts check (M176) was due against the changed passages. `_facts_check_note` writes every changed passage into the note twice, as it read before and as it reads now. Here that came to 36.6 KB in one note. The wire splits a string held under a dict key, but not a list element: `notes[0]` cannot be cut, so `_wire_attachments` refused the envelope ("a single value of 37474 bytes … shorten it at the source"). The step failed three runs in a row and `run --next` stopped. The text as it reads now is already in the envelope, in `paragraphs`.
+
+- [x] `_facts_due` checks the whole chapter (`changes` None) when the note for its changed passages, as the wire renders it, would run past `FACTS_DELTA_NOTE_MAX`, three quarters of the wire's attachment limit. The whole-chapter note is short and reads the text in `paragraphs`, which the wire splits. `status` and the check then agree on what is read.
+- [x] The facts check's line says why it reads the whole chapter.
+- [x] `references/revise.md` says a change too large to quote is checked against the whole chapter.
+- [x] Tests:
+  - a change whose note fits is checked against the changed passages;
+  - a change whose note would not fit is checked against the whole chapter, and its envelope goes through the wire;
+  - `facts_due` reports the whole chapter for it.
+
+Result:
+- `_facts_due` renders the note `_facts_check_note(changes)` would send and, when `_facts_note_fits` finds it past `FACTS_DELTA_NOTE_MAX` (three quarters of `WIRE_MAX_ATTACHMENT`, measured as the wire renders `{"task": {"notes": [{"note": …}]}}`, escapes and chunks included), returns `changes` None with `too_large`. The check then sends M176's whole-chapter note, which reads `paragraphs`; `facts_due` and `status` report "whole chapter"; the line reads "checking its N recorded fact(s) against the whole chapter (its changed passages are too long to quote)". A character cap was tried first and failed on text dense in newlines and quotes, each of which costs two characters on the wire.
+- On a copy of the refused envelope, the quoting note does not fit, the envelope is refused as before, and the same envelope with the whole-chapter note goes through the wire in two parts (18 KB and 28 KB).
+- `references/revise.md` says a change too long to quote in one attachment is checked against the whole chapter.
+- New `tests/test_facts_check_large_change.py`, 4 tests: a change whose note fits is checked against its passages; a change too large to quote is checked against the whole chapter, reported so by `status` and the line, its envelope renders for the wire and the text is recorded as checked; the quoting note for such a change is what the wire refuses; a note at the limit goes through the wire however densely it escapes, and one past it does not fit.
+- **Suite 1977: OK.**

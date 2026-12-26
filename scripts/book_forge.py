@@ -15271,7 +15271,8 @@ def _facts_due(root: Path, book_id: str, chapter_id: str, state: dict[str, objec
     """The facts check a closed chapter has due, or None when its facts are true to its text.
 
     `changes` holds the runs of paragraphs that differ from the text the facts were
-    true to, or None when that text cannot be read and the whole chapter is checked.
+    true to, or None when the whole chapter is checked: that text cannot be read,
+    or the note quoting the runs would not fit one wire attachment (`too_large`, M180).
     A chapter with no recorded facts, or whose text differs only between its
     paragraphs, needs no call: `call` is False, and recording `data` settles it.
     """
@@ -15299,7 +15300,25 @@ def _facts_due(root: Path, book_id: str, chapter_id: str, state: dict[str, objec
         for i1, i2, j1, j2 in _paragraph_edits(before, now)
     ]
     changes = [row for row in changes if row["before"] or row["now"]]
+    if changes and not _facts_note_fits(_facts_check_note(changes)):
+        # Too large to quote (M180): the note is one list element, which the wire
+        # cannot split, and the text as it reads now is in `paragraphs` anyway.
+        return {"data": data, "call": True, "changes": None, "facts": facts, "too_large": True}
     return {"data": data, "call": bool(changes), "changes": changes, "facts": facts}
+
+
+# The most wire bytes a facts check's note may take when it quotes the changed
+# passages (M180). A chapter of about 4,900 words took six hand fixes across most of
+# its text, and the note, which quotes each passage as it read and as it reads, came
+# to 36.6 KB: one element of the `notes` list, which the wire cannot cut, so the
+# envelope was refused. A quarter of an attachment is left for the note's row.
+FACTS_DELTA_NOTE_MAX = WIRE_MAX_ATTACHMENT * 3 // 4
+
+
+def _facts_note_fits(note: str) -> bool:
+    """Whether a facts check's note, as the wire renders it, fits one attachment with room to spare (M180)."""
+    wired = json.loads(_wire_bytes({"task": {"notes": [{"note": note}]}}).decode())
+    return _wire_size(wired) <= FACTS_DELTA_NOTE_MAX
 
 
 # What a facts check keeps (M176). Measured on a pilot project's 22 closed chapters,
@@ -15363,7 +15382,8 @@ def _check_facts(root: Path, book_id: str, chapter_id: str, runner) -> dict[str,
     against = "the whole chapter" if changes is None else (
         f"{len(changes)} changed passage" + ("" if len(changes) == 1 else "s")  # type: ignore[arg-type]
     )
-    print(f"[facts] {chapter_id}: checking its {due['facts']} recorded fact(s) against {against}", file=sys.stderr)
+    why = " (its changed passages are too long to quote)" if due.get("too_large") else ""
+    print(f"[facts] {chapter_id}: checking its {due['facts']} recorded fact(s) against {against}{why}", file=sys.stderr)
     report = revise_passages(
         root, book_id, chapter_id, [{"note": _facts_check_note(changes)}], runner,  # type: ignore[arg-type]
         origin="facts-check", facts_only=True,
