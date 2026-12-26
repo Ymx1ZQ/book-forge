@@ -709,6 +709,23 @@ PROVIDER_LIMIT_MARKS = (
     # now asked again (M110); without a mark each would wait out every retry.
     "requires more credits",
     "insufficient balance",
+    # OpenRouter's 402 when the requests already in flight hold what is left (M181).
+    "exceed your available credits",
+)
+
+# The status a provider refuses with when the money is not there. OpenRouter answers
+# it both when the account is empty and when the requests in flight on it hold what
+# is left. The account is shared by every key, so a key well under its own limit is
+# refused all the same: a pilot project's key showed 73 USD under its limit while the
+# account held 0.36, and three runs were spent on asking again (M181).
+CREDIT_REFUSAL_STATUS = 402
+CREDIT_REFUSAL_MARKS = (
+    "exceed your available credits",
+    "requires more credits",
+    "insufficient credit",
+    "insufficient balance",
+    "credit balance is too low",
+    "payment required",
 )
 
 
@@ -738,6 +755,21 @@ def _provider_errors_in(events: list[dict[str, object]]) -> list[str]:
 
 def _is_provider_limit(said: list[str]) -> bool:
     return any(mark in one.lower() for one in said for mark in PROVIDER_LIMIT_MARKS)
+
+
+def _is_credit_refusal(events: list[dict[str, object]], said: list[str]) -> bool:
+    """Whether the provider refused the call for credit, by its status or its words (M181)."""
+    if CREDIT_REFUSAL_STATUS in _provider_statuses_in(events):
+        return True
+    return any(mark in one.lower() for one in said for mark in CREDIT_REFUSAL_MARKS)
+
+
+def _credit_refusal_note(told: str) -> str:
+    return (
+        f"The provider refused the call for credit: {told.rstrip('. ')}. The credit is the account's, which every key "
+        "shares, as well as this key's own limit, so a key under its limit is refused when the account is "
+        "empty. Run again once the account is topped up or the other requests on it have finished"
+    )
 
 
 def _provider_statuses_in(events: list[dict[str, object]]) -> list[int]:
@@ -12620,6 +12652,8 @@ def run_opencode_role(
         # reason is in the event stream already parsed above.
         said = _provider_errors_in(events)
         told = "; ".join(said)
+        if _is_credit_refusal(events, said):
+            raise ProviderLimitReached(_credit_refusal_note(told))
         if _is_provider_limit(said):
             raise ProviderLimitReached(f"The provider refused the call and asking again will not clear it: {told}")
         if _refused_before_answering(events):
@@ -14185,7 +14219,10 @@ def _runs_failed_in_a_row(plan: dict[str, object], task_id: str) -> int:
             continue
         if row.get("state") not in AUTO_RECOVERABLE_ATTEMPT_STATES:
             break
-        if row.get("run_again"):
+        # A run that ended on a provider limit failed for money, not for the task.
+        # Such a run now stops with exit 2 and leaves no mark; an earlier engine
+        # marked them, and those marks would halt the next run after one failure (M181).
+        if row.get("run_again") and not _is_provider_limit([str(row.get("failure") or "")]):
             count += 1
     return count
 

@@ -252,6 +252,14 @@ and `run` exits 3 on it, within the three automatic retries recovery allows. A p
 revision without blocking it, because calling again at once meets the same
 limit.
 
+A refusal for credit is a provider limit: a 402, or a message saying the call
+would exceed the available credits or needs more. OpenRouter checks the account's
+credit, which every key shares, as well as the key's own limit, so a key under its
+limit is refused when the account is empty or the requests in flight on it hold
+what is left. `run` exits 2 on the first one, quoting the provider, and counts no
+failed run; run again once the account is topped up or those requests have
+finished.
+
 A review, a design call, a canon audit or the pivotal judge that spends its whole
 output ceiling on reasoning and writes nothing is asked again one effort step lower, then once on
 the role's fallback model. So is one cut at the ceiling after a few characters of JSON, when its

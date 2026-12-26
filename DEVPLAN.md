@@ -7875,16 +7875,23 @@ Result:
 - New `tests/test_facts_check_large_change.py`, 4 tests: a change whose note fits is checked against its passages; a change too large to quote is checked against the whole chapter, reported so by `status` and the line, its envelope renders for the wire and the text is recorded as checked; the quoting note for such a change is what the wire refuses; a note at the limit goes through the wire however densely it escapes, and one past it does not fit.
 - **Suite 1977: OK.**
 
-### M181 — A refusal for credit stops the run and names the account's credit 🔄
+### M181 — A refusal for credit stops the run and names the account's credit ✅
 
 On a pilot project `run --next` stopped after the same task failed three runs in a row, each time with OpenRouter's 402 "This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits." The account behind every key was down to 0.36 USD, while the key showed 73 USD under its limit. None of `PROVIDER_LIMIT_MARKS` matched, so the refusal was handled as a call that produced nothing: two asks per run, a `run_again` mark on each run, and the streak guard's "Read the attempt's raw output before spending another call". The streak marks it left stay on the task and would halt the next run after one more failure of any kind.
 
-- [~] A refusal with status 402, or one whose message says it would exceed the available credits, is a provider limit: the call raises `ProviderLimitReached` at once and the driver stops with exit 2, without a failed run counted.
-- [~] Its message quotes the provider and says the credit is the account's as well as the key's: run again once the account is topped up or the other requests on it have finished.
-- [~] `_runs_failed_in_a_row` does not count a `run_again` mark on an attempt that failed on a provider limit, so the marks an earlier engine left on such refusals do not halt the next run.
-- [~] `references/run.md` says what a credit refusal does.
-- [~] Tests:
+- [x] A refusal with status 402, or one whose message says it would exceed the available credits, is a provider limit: the call raises `ProviderLimitReached` at once and the driver stops with exit 2, without a failed run counted.
+- [x] Its message quotes the provider and says the credit is the account's as well as the key's: run again once the account is topped up or the other requests on it have finished.
+- [x] `_runs_failed_in_a_row` does not count a `run_again` mark on an attempt that failed on a provider limit, so the marks an earlier engine left on such refusals do not halt the next run.
+- [x] `references/run.md` says what a credit refusal does.
+- [x] Tests:
   - the in-flight 402 and a 402 with an unknown message raise `ProviderLimitReached`, naming the account's credit;
   - a 429 or 503 refusal stays retryable;
   - a run ending on a credit refusal leaves no `run_again` mark and exits 2;
   - an earlier mark on a credit refusal is not counted in the streak.
+
+Result:
+- `run_opencode_role` checks `_is_credit_refusal` before the other limit marks: status 402 (`CREDIT_REFUSAL_STATUS`) or a message carrying one of `CREDIT_REFUSAL_MARKS`, the in-flight wording among them. It raises `ProviderLimitReached` with `_credit_refusal_note`, which quotes the provider, says the credit is the account's, shared by every key, as well as the key's limit, and says to run again once the account is topped up or the requests in flight on it have finished. `run` exits 2 on it with no `run_again` mark. "exceed your available credits" joins `PROVIDER_LIMIT_MARKS`.
+- `_runs_failed_in_a_row` skips a `run_again` mark on an attempt whose failure is a provider limit. On the pilot's plan, the two marks the earlier engine left on 402 refusals no longer count: the streak a next failure would start is 1, not 3. The pilot's own refusal event reads as a credit refusal.
+- `references/run.md` says what a credit refusal does and why a key under its limit can be refused.
+- New `tests/test_credit_refusal.py`, 7 tests: the in-flight 402, the same words without a status, and a 402 in words no mark knows raise `ProviderLimitReached` naming the account; a 429 stays a call asked again; a run ending on a credit refusal exits 2, counts no failed run and leaves the revision pending; earlier marks on credit refusals are not counted, and marks on other failures still are. Five of the seven fail on the engine before the change.
+- **Suite 1984: OK.**
