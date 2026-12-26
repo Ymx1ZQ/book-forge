@@ -8496,6 +8496,15 @@ def _briefs_hash(root: Path) -> str:
 # What a book audit window reads of the book brief (M140): where the facts of the
 # story are. The characters are the universe audit's to compare (M136).
 BOOK_BRIEF_AUDIT_FIELDS = ("premise", "plot", "reader_knowledge")
+# How a correction is read (M179). An issue says what was wrong ("the evenings at
+# the bar are not in the book"); read alone, an audit took it for an exclusion and
+# had the scene its fix asked for removed.
+CORRECTION_FIX_READS = (
+    "A correction's `fix`, when it has one, is what the author asked for, and it is the decision; its `issue` "
+    "says what was wrong when the author wrote it. Whatever does what the fix asks follows the correction, even "
+    "where the issue read alone would seem to forbid it, and whatever undoes it contradicts the correction. A "
+    "correction without a fix asks for what its issue says"
+)
 BOOK_BRIEF_CHECK = (
     "`brief` holds the author's brief for this book (cite it by the path in `brief_path`). "
     "`author_corrections`, when present, are the author's notes on this design, each naming the rows it concerns "
@@ -8513,13 +8522,14 @@ BOOK_BRIEF_CHECK = (
     "`BOOK-0001#arc` (this book's id), in `repair_scope`, never a chapter the field describes. A chapter in "
     "`closed_chapters` is written, and its contract records the prose the reader has: name it only when that "
     "chapter itself contradicts the brief or a correction (M158). Detail the brief leaves unstated is not a "
-    "finding."
+    "finding. " + CORRECTION_FIX_READS + "."
 )
 AUTHOR_CORRECTIONS_FILE = "author-corrections.json"
 AUTHOR_CORRECTIONS_STAND = (
     "author_corrections are the author's notes on these chapters and stand like the brief: the rewrite keeps "
     "what each one asks for. An audit finding that asks to undo a correction is answered by keeping the "
-    "correction and recording that choice under decisions, never by restoring what the author corrected"
+    "correction and recording that choice under decisions, never by restoring what the author corrected. "
+    + CORRECTION_FIX_READS
 )
 
 
@@ -8537,8 +8547,14 @@ def _book_brief_for_audit(root: Path, book_id: str) -> dict[str, object]:
     return {key: brief[key] for key in BOOK_BRIEF_AUDIT_FIELDS if brief.get(key)}
 
 
-def _author_corrections(root: Path, book_id: str, rows: list[str] | set[str] | None = None) -> list[dict[str, object]]:
-    """The author's corrections recorded for a book; with `rows`, those naming one of them (M140)."""
+def _author_corrections(
+    root: Path, book_id: str, rows: list[str] | set[str] | None = None, *, restore: bool = True,
+) -> list[dict[str, object]]:
+    """The author's corrections recorded for a book; with `rows`, those naming one of them (M140).
+
+    A row recorded without its fix comes with the one its source file holds (M179),
+    unless `restore` is false.
+    """
     path = root / "books" / book_id / AUTHOR_CORRECTIONS_FILE
     if not path.is_file():
         return []
@@ -8548,10 +8564,58 @@ def _author_corrections(root: Path, book_id: str, rows: list[str] | set[str] | N
         return []
     found = value.get("corrections") if isinstance(value, dict) else value
     corrections = [row for row in found or [] if isinstance(row, dict) and str(row.get("issue") or "").strip()]
+    if restore:
+        corrections = [_with_source_fix(root, row) for row in corrections]
     if rows is None:
         return corrections
     wanted = {str(value) for value in rows}
     return [row for row in corrections if {str(value) for value in row.get("rows") or []} & wanted]
+
+
+def _correction_key(issue: object, rows: object) -> tuple[str, tuple[str, ...]]:
+    """What makes two corrections the same: the issue and the rows it names."""
+    return str(issue or "").strip(), tuple(sorted(str(value) for value in rows or []))
+
+
+_SOURCE_FIXES: dict[tuple[str, int, int], dict[tuple[str, tuple[str, ...]], str]] = {}
+
+
+def _source_fixes(path: Path) -> dict[tuple[str, tuple[str, ...]], str]:
+    """The fix of each finding in a review file, by issue and scope, or {} (M179)."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return {}
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if key not in _SOURCE_FIXES:
+        fixes: dict[tuple[str, tuple[str, ...]], str] = {}
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            value = None
+        rows = value.get("findings") if isinstance(value, dict) else value
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or not isinstance(row.get("fix"), str) or not row["fix"].strip():
+                continue
+            fixes[_correction_key(row.get("issue"), _review_row_scope(row)[1])] = row["fix"].strip()
+        _SOURCE_FIXES[key] = fixes
+    return _SOURCE_FIXES[key]
+
+
+def _with_source_fix(root: Path, row: dict[str, object]) -> dict[str, object]:
+    """A correction recorded without its fix, given the fix its source file holds (M179).
+
+    Before M179 a correction kept only the finding's issue. An issue says what was
+    wrong ("the evenings at the bar are not in the book"), and read alone, an
+    audit took it for an exclusion and had the scene the fix asked for removed.
+    """
+    if str(row.get("fix") or "").strip() or not str(row.get("source") or "").strip():
+        return row
+    source = Path(str(row["source"]))
+    if source.is_absolute() or ".." in source.parts or source.suffix != ".json":
+        return row
+    fix = _source_fixes(root / source).get(_correction_key(row.get("issue"), row.get("rows")))
+    return {**row, "fix": fix} if fix else row
 
 
 # What the prose roles read beside a chapter's corrections (M150). The writer has no
@@ -8560,12 +8624,12 @@ WRITER_CORRECTIONS_STAND = (
     "author_corrections are the author's notes on this chapter, given on its design or on an earlier draft. "
     "What each one says about the story binds this draft as the contract does, and outranks a canon block, a "
     "summary or the book state that says otherwise. A note about the wording of an earlier draft asks for what "
-    "it describes, not for those words"
+    "it describes, not for those words. " + CORRECTION_FIX_READS
 )
 CORRECTIONS_CHECK = (
     "author_corrections are the author's notes on this chapter and bind as the contract does. Prose that "
     "contradicts one, saying, naming or showing what the correction says it must not, is a blocking finding in "
-    "the contract dimension: quote the prose and name the correction's id"
+    "the contract dimension: quote the prose and name the correction's id. " + CORRECTION_FIX_READS
 )
 
 
@@ -8580,7 +8644,13 @@ def _chapter_corrections(root: Path, book_id: str, chapter_id: str, stand: str) 
     found: dict[str, object] = {}
     if rows:
         found = {
-            "author_corrections": [{"id": str(row.get("id") or ""), "issue": str(row["issue"]).strip()} for row in rows],
+            "author_corrections": [
+                {
+                    "id": str(row.get("id") or ""), "issue": str(row["issue"]).strip(),
+                    **({"fix": str(row["fix"]).strip()} if str(row.get("fix") or "").strip() else {}),
+                }
+                for row in rows
+            ],
             "corrections_stand": stand,
         }
     retired = _retired_names(root, book_id)
@@ -8797,23 +8867,39 @@ def _record_author_corrections(root: Path, book_id: str, findings: list[dict[str
     chapter against the canon. When the canon says otherwise, the auditor calls the
     correction unsupported and the next round undoes it. Recorded, the note is read
     by every later audit and repair of the chapters it names, as the brief is.
+
+    The finding's `fix` is kept with it (M179): the issue says what was wrong, the
+    fix what the author asked for. The same issue on the same rows given again
+    with another fix is the author's latest word, and the row takes that fix.
+    Returns how many rows were added or given a new fix.
     """
     existing = _author_corrections(root, book_id)
-    seen = {(str(row["issue"]).strip(), tuple(sorted(str(v) for v in row.get("rows") or []))) for row in existing}
+    known = {_correction_key(row["issue"], row.get("rows")): row for row in existing}
     added: list[dict[str, object]] = []
+    changed = 0
     for finding in findings:
-        key = (str(finding.get("issue") or "").strip(), tuple(sorted(str(v) for v in finding.get("repair_scope") or [])))
-        if not key[0] or key in seen:
+        key = _correction_key(finding.get("issue"), finding.get("repair_scope"))
+        fix = finding["fix"].strip() if isinstance(finding.get("fix"), str) else ""
+        if not key[0]:
             continue
-        seen.add(key)
-        added.append({
+        if key in known:
+            if fix and str(known[key].get("fix") or "").strip() != fix:
+                known[key]["fix"] = fix
+                changed += 1
+            continue
+        row = {
             "id": f"AC-{len(existing) + len(added) + 1:03d}", "issue": key[0], "rows": list(key[1]), "source": source,
-        })
-    if added:
+        }
+        if fix:
+            row["fix"] = fix
+        added.append(row)
+        known[key] = row
+    # A row that read its fix back from its source (M179) is written with it.
+    if added or changed or existing != _author_corrections(root, book_id, restore=False):
         _write_json(
             root / "books" / book_id / AUTHOR_CORRECTIONS_FILE, {"schema": 1, "corrections": [*existing, *added]},
         )
-    return len(added)
+    return len(added) + changed
 
 
 def _book_audit_inputs(root: Path, book_id: str) -> dict[str, object]:
@@ -10188,6 +10274,16 @@ def _book_review_check(root: Path, book_id: str, proposal: dict[str, object]):
     return check
 
 
+def _review_row_scope(row: dict[str, object]) -> tuple[list[str], list[str]]:
+    """The ids a review finding names, and the scope its repair takes (M138, M158)."""
+    named = row.get("repair_scope", row.get("rows"))
+    named = [named] if isinstance(named, str) else named if isinstance(named, list) else []
+    ids = sorted({str(item).split("#", 1)[0].strip() for item in named} - {""})
+    # A book's field stays named, so `BOOK-0001#premise` asks for the premise alone (M158).
+    fields = {str(item).strip() for item in named if str(item).startswith("BOOK-") and "#" in str(item)}
+    return ids, sorted((set(ids) - {value.split("#", 1)[0] for value in fields}) | fields)
+
+
 def _review_findings(path: Path | str, check=_universe_review_check) -> list[dict[str, object]]:
     """Findings from a review made outside the engine, shaped as the repair rounds take them (M135, M138).
 
@@ -10210,12 +10306,7 @@ def _review_findings(path: Path | str, check=_universe_review_check) -> list[dic
         if not isinstance(row, dict):
             refused.append(f"{label} is not an object")
             continue
-        named = row.get("repair_scope", row.get("rows"))
-        named = [named] if isinstance(named, str) else named if isinstance(named, list) else []
-        ids = sorted({str(item).split("#", 1)[0].strip() for item in named} - {""})
-        # A book's field stays named, so `BOOK-0001#premise` asks for the premise alone (M158).
-        fields = {str(item).strip() for item in named if str(item).startswith("BOOK-") and "#" in str(item)}
-        scope = sorted((set(ids) - {value.split("#", 1)[0] for value in fields}) | fields)
+        ids, scope = _review_row_scope(row)
         reason = check(ids)
         if reason:
             refused.append(f"{label} {reason}")
@@ -10979,8 +11070,9 @@ def _repair_neighbourhood(
         for item in finding.get("evidence") or []:
             location = str(item.get("location") if isinstance(item, dict) else item)
             wanted.update(re.findall(r"\bCH-\d{4}\b", location))
-        # A chapter the text cites as the fact to agree with (M140).
-        wanted.update(re.findall(r"\bCH-\d{4}\b", str(finding.get("issue") or "")))
+        # A chapter the text cites as the fact to agree with (M140), in the issue or the fix (M179).
+        for field in ("issue", "fix"):
+            wanted.update(re.findall(r"\bCH-\d{4}\b", str(finding.get(field) or "")))
     for value in ids:
         centre = orders.get(value)
         if centre is None:

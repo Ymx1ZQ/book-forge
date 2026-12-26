@@ -116,10 +116,18 @@ Use this route only for `design`.
   as an audit finding of that kind is. Use `design reshape` to add, drop or
   merge chapters.
   Each finding is also kept in `books/BOOK-ID/author-corrections.json` with the
-  rows it names and the file it came from. Every later audit pass and repair
+  rows it names, its `fix` and the file it came from. Every later audit pass and repair
   slice reads the corrections that name its chapters, and every audit pass
   reads those that name a withheld fact. A repair keeps them, and
-  an audit finding that asks to undo one is answered by keeping it. Delete a
+  an audit finding that asks to undo one is answered by keeping it. The `fix`
+  is what the author asked for, and the `issue` what was wrong when the author
+  wrote it: every reader is told that a chapter doing what the fix asks follows
+  the correction, even where the issue read alone would seem to forbid it, so
+  write the issue as what is wrong and the fix as what to do. A correction
+  without a fix asks for what its issue says. The same issue on the same rows
+  sent again with another fix gives the recorded row that fix. A row recorded
+  without its fix reads it from the file it came from while that file is in
+  the project, and the next recording writes it to the row. Delete a
   row from that file to withdraw a correction. To show the repair a chapter it
   must agree with, cite that chapter's id in the finding's text (`… as in
   CH-0020`). The repair then reads its beats. Name it in `repair_scope` only
