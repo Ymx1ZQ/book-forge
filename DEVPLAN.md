@@ -8001,3 +8001,21 @@ Result:
   - the sequence check reports the same way.
   All nine fail on the engine before the change. `tests/test_continuity_repair.py` expects the two new keys.
 - **Suite 2018: OK.**
+
+### M185 — Once every chapter of a book is closed, a continuity repair is held for a person 🔄
+
+On a pilot project every chapter was closed and reviewed by a person, and the translation was under way. The ledger pass that runs before `translate` applied ten repairs over three calls in three and a half hours, and no new chapter was translated. Each repair changed a source. The next call read that chapter again, and compared again every chapter after it, because each chapter is compared with all the chapters before it. Those comparisons raised new flags, which were repaired in turn. Two of the ten repairs broke the lines that followed them. One changed a character's excuse while the next line still answered the old one. The other had a character say aloud what the book keeps back for later, and two lines of dialogue after it no longer made sense. An earlier repair the same day had merged two separate days into one. A person reverted all three by hand.
+
+The automatic repair exists so that a slip is fixed before the next chapter is drafted from it, or before it is translated. Once every chapter is closed, nothing more is drafted from the text, and every chapter has been through its review. A repair then rewrites reviewed prose, and the translation with it.
+
+- [~] `_book_closed` says whether every chapter the book plans (its outline rows and contracts) is closed.
+- [~] When it is, `_repair_continuity` still asks the reviser and checks the answer. A safe answer is then held on the flag, as M182 holds a number, with the proposed edits and the reason. Nothing is written, so the book is not read again and no translation is carried. `continuity flags` shows the proposal, and the `translate` gate says why the repair was held. A person applies the edit by hand or closes the flag.
+- [~] The reviser's prompt says that an edit must leave the lines around it making sense. A reply, an excuse or a reflection that answers the old words must still answer the new ones, and a line of dialogue must not say what the chapter keeps unsaid. When no such edit exists, it answers no edit.
+- [~] `references/continuity.md` says so. It also corrects the cost of a pass: an edit to a chapter compares that chapter and every closed chapter after it again.
+- [~] Tests:
+  - `_book_closed` is false while a planned chapter is open and true when all are closed;
+  - in a closed book a safe answer is held with its edits, nothing is written, no source is adopted and the book is not read again;
+  - in a book still being drafted the same answer is applied;
+  - a held flag is not asked again;
+  - the gate names the reason;
+  - the prompt carries the rule.
