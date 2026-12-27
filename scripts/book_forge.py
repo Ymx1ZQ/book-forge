@@ -25120,6 +25120,20 @@ def _edit_against_elsewhere(root: Path, book_id: str, flag: dict[str, object], e
     return None
 
 
+CLOSED_BOOK_HOLD = "every chapter of the book is closed, so the edit would rewrite reviewed prose"
+
+
+def _book_closed(root: Path, book_id: str) -> bool:
+    """Whether every chapter the book plans, by its outline and its contracts, is closed (M185)."""
+    book = root / "books" / book_id
+    outline = _read_json(book / "outline.yaml") if (book / "outline.yaml").is_file() else {}
+    planned = {str(row.get("id")) for row in outline.get("chapters") or [] if isinstance(row, dict) and row.get("id")}
+    planned |= {path.stem for path in (book / "chapters").glob("CH-*.json")}
+    state = _read_json(book / "state.yaml") if (book / "state.yaml").is_file() else {}
+    closed = {str(value) for value in state.get("closed_chapters") or []}
+    return bool(planned) and planned <= closed
+
+
 def _hold_flag(root: Path, book_id: str, flag_id: str, held: dict[str, object]) -> None:
     ledger = _load_flags(root, book_id)
     for flag in ledger["flags"]:  # type: ignore[union-attr]
@@ -25170,6 +25184,12 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
     flag, and not asked again until the flag is raised afresh. Each translation an
     edit left behind is returned under `carry` with the source paragraphs it needs,
     and the later ones stale only through it under `through` (M184).
+
+    Once every chapter of the book is closed, a safe answer is held the same way and
+    nothing is written (M185). Nothing more is drafted from the text then, and each
+    chapter has been reviewed: a repair would rewrite reviewed prose and its
+    translations, and each edit would set the whole book after it to be compared
+    again, which raised new flags to repair.
     """
     manuscript = root / "books" / book_id / "manuscript" / "chapters"
     journal = root / ".book-forge" / "continuity-repairs.jsonl"
@@ -25177,6 +25197,7 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
     held_flags: list[str] = []
     stale: set[str] = set()
     sources_edited: set[str] = set()
+    closed_book = _book_closed(root, book_id)
     for number in range(1, rounds + 1):
         flags = [flag for flag in _open_flags(root, book_id) if not flag.get("held")]
         if not flags:
@@ -25221,6 +25242,14 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
                 held_flags.append(str(flag["id"]))
                 print(
                     f"[continuity-reviser] {flag['id']}: {against['why']}; nothing written, the flag is held for a person "
+                    f"with the proposed edit: see `continuity flags {book_id}`", file=sys.stderr,
+                )
+                continue
+            if closed_book:
+                _hold_flag(root, book_id, str(flag["id"]), {"why": CLOSED_BOOK_HOLD, "edits": edits, "when": time.time()})
+                held_flags.append(str(flag["id"]))
+                print(
+                    f"[continuity-reviser] {flag['id']}: {CLOSED_BOOK_HOLD}; nothing written, the flag is held for a person "
                     f"with the proposed edit: see `continuity flags {book_id}`", file=sys.stderr,
                 )
                 continue
