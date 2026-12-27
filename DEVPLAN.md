@@ -7930,14 +7930,14 @@ Result:
   Thirteen of the fourteen fail on the engine before the change. `test_continuity_repair` expects `held` in the outcome.
 - **Suite 1998: OK.**
 
-### M183 — The continuity reviser reads each quote's whole sentence 🔄
+### M183 — The continuity reviser reads each quote's whole sentence ✅
 
-On a pilot project a flag set an earlier chapter against a later one. In the earlier chapter a character is certain that a recurring scene "had taken the shape of" one place "and would take the shape of" whichever such place comes next. The flag quoted the sentence only up to "of" that place, and its reason was written from that half. The reviser had both chapters in full, but it followed the reason. It rewrote the later chapter to say the character believed the scene was that one place, which neither chapter says. A person caught the edit and rewrote it. The quote comes from the fact extractor, which may cut a sentence anywhere. Facts that share content words with the quotes, offered as more context, were measured on the same flag: 22 facts from other chapters, none about the belief.
+On a pilot project a flag set an earlier chapter against a later one. In the earlier chapter one sentence says a character believes something about a recurring scene, together with a general rule about it. The flag's quote stopped halfway through the sentence, before the rule, and its reason was written from that half. The reviser had both chapters in full, but it followed the reason. It rewrote the later chapter to give the character a belief that neither chapter states. A person caught the edit and rewrote it. The quote comes from the fact extractor, which may cut a sentence anywhere. Facts that share content words with the quotes, offered as more context, were measured on the same flag: 22 facts from other chapters, none about the belief.
 
-- [~] Each quote in the reviser's capsule carries `sentence`: the whole sentence or sentences of its chapter that the quote was cut from, when they are longer than the quote and under `CONTINUITY_SENTENCE_MAX` characters. The flag's own quotes and signature are unchanged.
-- [~] The reviser's prompt says a quote may be cut short and the flag's reason was written from it. It says to read each chapter from the whole sentence and its paragraph, and to go by the sentence when it shows that the reason misreads the chapter. When one side is brought into line with the other, the edit says what the other side says. It adds no fact, time, place or belief that neither chapter states.
-- [~] `references/continuity.md` says so.
-- [~] Tests:
+- [x] Each quote in the reviser's capsule carries `sentence`: the whole sentence or sentences of its chapter that the quote was cut from, when they are longer than the quote and under `CONTINUITY_SENTENCE_MAX` characters. The flag's own quotes and signature are unchanged.
+- [x] The reviser's prompt says a quote may be cut short and the flag's reason was written from it. It says to read each chapter from the whole sentence and its paragraph, and to go by the sentence when it shows that the reason misreads the chapter. When one side is brought into line with the other, the edit says what the other side says. It adds no fact, time, place or belief that neither chapter states.
+- [x] `references/continuity.md` says so.
+- [x] Tests:
   - a quote cut mid-sentence gets its whole sentence;
   - a quote across two paragraphs of dialogue gets both sentences;
   - a whole-sentence quote gets no `sentence`;
@@ -7945,3 +7945,24 @@ On a pilot project a flag set an earlier chapter against a later one. In the ear
   - a sentence longer than the cap is not added;
   - the reviser's capsule carries the sentences, and the flag on disk keeps its quotes;
   - the prompt carries the rule.
+
+Result:
+- `_quote_sentence` finds the quote in its chapter, ignoring case and runs of whitespace, as `_quote_in` does. It widens the match back to the previous sentence end or paragraph break, and forward to the next sentence end inside the paragraph. A quote that already ends on its full stop and closing mark ends there. Emphasis marks around the result are dropped. It returns None when the quote is already whole, is not in the chapter, or the sentence runs past `CONTINUITY_SENTENCE_MAX` (800).
+- `_repair_continuity` adds `sentence` to each quote in the reviser's capsule when there is one. The flag on disk keeps its quotes and signature, and the M182 hold reads the stored quotes.
+- The prompt has a section "Read the chapters, not the flag". A quote may be cut short and comes with its sentence. The reason was written from the quotes; go by the sentence where it shows the reason misreads a chapter. An edit that brings one side into line says what the other side says and adds nothing neither chapter states.
+- On the pilot's chapters, the quote of the flag behind this item gets the rest of its sentence, with the general rule the reason had missed. The quote of M182's flag gets the clause that settles that case too. A whole dialogue quote across two paragraphs, and a whole sentence, get nothing.
+- `references/continuity.md` says what the reviser is given and why.
+- New `tests/test_continuity_sentence.py`, 11 tests:
+  - a quote cut mid-sentence gets its sentence;
+  - an emphasised paragraph's first sentence loses the mark;
+  - matching ignores case and line breaks;
+  - a whole dialogue quote across paragraphs, and a whole sentence, get nothing;
+  - a dialogue quote cut before its closing mark gets the mark;
+  - an absent or blank quote gets nothing;
+  - a sentence stays inside its paragraph;
+  - one past the cap is not added;
+  - the reviser's capsule carries the sentence while the flag on disk keeps its quote and signature;
+  - the prompt carries the rule.
+  All eleven fail on the engine before the change.
+- **Suite 2009: OK.**
+

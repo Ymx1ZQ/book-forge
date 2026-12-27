@@ -1,5 +1,10 @@
 You are the continuity reviser. You are given one contradiction between two chapters of the same book (`flag`: its `reason` and the two verbatim `quotes`) and the full text of both chapters (`chapters`, keyed by chapter id). You make the smallest edit to the text that removes the contradiction, and nothing else.
 
+## Read the chapters, not the flag
+
+- A quote may be cut short. When it is, it comes with `sentence`, the whole sentence it was cut from. The flag's `reason` was written from the quotes. Read what each chapter says from the whole sentence and its paragraph. Where the sentence shows that the reason misreads a chapter, go by the sentence.
+- When you bring one side into line with the other, make it say what the other side says, in that side's terms. Do not add a fact, a time, a place or a belief that neither chapter states.
+
 ## What to change
 
 - Change the passage whose edit is cheapest and least disturbing to the story: usually the later chapter, but the earlier one when the later one is relied on by what follows (a number the plot adds up, a name used again and again, a date other scenes count from).

@@ -24899,6 +24899,40 @@ def continuity_ledger(project: Path | str, book_id: str, *, provider=None) -> di
 CONTINUITY_REPAIR_ROUNDS = 2
 CONTINUITY_EDIT_GROWTH = 3  # an edit may be this many times longer than the text it replaces, plus slack
 CONTINUITY_ELSEWHERE_MAX = 24
+CONTINUITY_SENTENCE_MAX = 800
+_SENTENCE_CLOSERS = "\"”’»)]*_"
+_SENTENCE_END = re.compile(r"[.!?…][\"”’»)\]*_]*(?=\s|$)")
+_SENTENCE_BREAK = re.compile(r"[.!?…][\"”’»)\]*_]*\s+|\n\s*\n")
+
+
+def _quote_sentence(text: str, quote: str) -> str | None:
+    """The whole sentence, or sentences, of `text` that `quote` was cut from.
+
+    The extractor may cut a quote anywhere, and a sentence cut short can say less
+    than the chapter does: "the letters came from her mother" where the chapter
+    goes on "and, after the funeral, from her aunt". None when the
+    quote is already whole, is not in the text, or the sentence runs past
+    `CONTINUITY_SENTENCE_MAX`.
+    """
+    words = re.findall(r"\S+", unicodedata.normalize("NFC", quote))
+    if not words:
+        return None
+    body = unicodedata.normalize("NFC", text)
+    found = re.search(r"\s+".join(re.escape(word) for word in words), body, flags=re.IGNORECASE)
+    if not found:
+        return None
+    start, end = found.span()
+    begin = max((match.end() for match in _SENTENCE_BREAK.finditer(body, 0, start)), default=0)
+    paragraph = re.compile(r"\n\s*\n").search(body, end)
+    limit = paragraph.start() if paragraph else len(body)
+    back = end
+    while back > start and body[back - 1] in _SENTENCE_CLOSERS:
+        back -= 1  # a quote that ends on its full stop and closing mark ends its sentence there
+    stop = _SENTENCE_END.search(body, max(start, back - 1), limit)
+    sentence = body[begin:stop.end() if stop else limit].strip().strip("*_").strip()
+    if len(sentence) > CONTINUITY_SENTENCE_MAX or _squash(sentence) == _squash(quote.strip().strip("*_")):
+        return None
+    return sentence
 
 # A number in the prose is read from digits and from English number words, so that
 # "a hundred and forty", "140" and "the hundred-and-fortieth" are the same value.
@@ -25098,7 +25132,11 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
             texts = {name: (manuscript / f"{name}.md").read_text(encoding="utf-8") for name in pair if (manuscript / f"{name}.md").is_file()}
             if len(texts) != len(pair):
                 continue
-            capsule: dict[str, object] = {"flag": {key: flag[key] for key in ("id", "reason", "quotes")}, "chapters": texts}
+            quotes = []
+            for quote in flag["quotes"]:  # type: ignore[union-attr]
+                sentence = _quote_sentence(texts.get(str(quote.get("chapter")), ""), str(quote.get("quote") or ""))
+                quotes.append({**quote, "sentence": sentence} if sentence else dict(quote))
+            capsule: dict[str, object] = {"flag": {"id": flag["id"], "reason": flag["reason"], "quotes": quotes}, "chapters": texts}
             elsewhere = _facts_elsewhere(root, book_id, pair, "\n".join(str(quote.get("quote") or "") for quote in flag["quotes"]))  # type: ignore[union-attr]
             if elsewhere:
                 capsule["elsewhere"] = elsewhere[:CONTINUITY_ELSEWHERE_MAX]
