@@ -4689,6 +4689,61 @@ def _source_carry_gap(
     return {"paragraphs": missing} if missing else None
 
 
+def _carry_needed(root: Path, sources: set[str]) -> dict[str, dict[str, object]]:
+    """Translations of these source chapters pinned to an earlier text, with the source paragraphs changed since (M184).
+
+    An engine edit (a continuity repair, a sequence check) adopts its source
+    without `--keep-translations`, so each translation keeps its pin to the text it
+    was made from. Paragraphs are numbered in the present source as `adopt`
+    numbers them under `not_carried`. `paragraphs` is None when the source as it
+    stood at the pin is not on record.
+    """
+    if not (root / ".book-forge" / "artifact-deps.json").is_file():
+        return {}
+    artifacts = _artifact_registry(root).get("artifacts") or {}
+    needed: dict[str, dict[str, object]] = {}
+    for translation_id, artifact in sorted(artifacts.items()):
+        if artifact.get("kind") != "translation-chapter":
+            continue
+        for source_id in artifact.get("dependencies", []):
+            source = artifacts.get(source_id) or {}
+            if source_id not in sources or source.get("kind") != "source-chapter":
+                continue
+            target = root / str(source.get("path", ""))
+            pinned = (artifact.get("dependency_hashes") or {}).get(source_id)
+            if not target.is_file() or pinned == _file_hash(target):
+                continue
+            before = _text_at_hash(root, str(source.get("path", "")), pinned)
+            paragraphs: list[int] | None = None
+            if before is not None:
+                was, now = _split_paragraphs(before.strip()), _split_paragraphs(target.read_text(encoding="utf-8").strip())
+                paragraphs = sorted({
+                    number for _i1, _i2, j1, j2 in _paragraph_edits(was, now)
+                    for number in (range(j1 + 1, j2 + 1) or [max(j1, 1)])
+                })
+            needed[str(translation_id)] = {"source": str(source_id), "paragraphs": paragraphs}
+    return needed
+
+
+def _report_carry(role: str, carry: dict[str, dict[str, object]], stale: list[str]) -> list[str]:
+    """Print what each translation an engine edit left behind needs; return the ones stale only through them (M184)."""
+    for name, need in sorted(carry.items()):
+        numbers = need.get("paragraphs")
+        said = "the source as it was translated is not on record" if numbers is None else (
+            ("source paragraph " if len(numbers) == 1 else "source paragraphs ")  # type: ignore[arg-type]
+            + ", ".join(str(number) for number in numbers)  # type: ignore[union-attr]
+        )
+        print(f"[{role}] {name} needs {said} carried from {need['source']}", file=sys.stderr)
+    through = sorted(name for name in stale if name.startswith("TRANSLATION-") and name not in carry)
+    if through:
+        print(
+            f"[{role}] {len(through)} more translation(s) read stale only because they follow these; "
+            f"their own sources did not change: {through[0]}" + (f" .. {through[-1]}" if len(through) > 1 else ""),
+            file=sys.stderr,
+        )
+    return through
+
+
 def adopt_artifact(
     project: Path | str, artifact_id: str, reason: str = "", keep_dependents: bool = False, *, accept_canon: bool = False
 ) -> dict[str, object]:
@@ -25112,13 +25167,16 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
     safe, or touches a kept sentence (M114), stays open, and the gate on `translate`
     is what stops the book. So does one whose answer takes out a number other
     chapters state (M182): it is held for a person, with the proposed edits on the
-    flag, and not asked again until the flag is raised afresh.
+    flag, and not asked again until the flag is raised afresh. Each translation an
+    edit left behind is returned under `carry` with the source paragraphs it needs,
+    and the later ones stale only through it under `through` (M184).
     """
     manuscript = root / "books" / book_id / "manuscript" / "chapters"
     journal = root / ".book-forge" / "continuity-repairs.jsonl"
     done: list[str] = []
     held_flags: list[str] = []
     stale: set[str] = set()
+    sources_edited: set[str] = set()
     for number in range(1, rounds + 1):
         flags = [flag for flag in _open_flags(root, book_id) if not flag.get("held")]
         if not flags:
@@ -25172,6 +25230,7 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
                 _note_written(path)
                 _append_journal(journal, [{"flag": flag["id"], "book": book_id, **edit, "when": time.time()}])
                 touched.add(edit["chapter"])
+                sources_edited.add(f"SOURCE-{book_id}-{edit['chapter']}")
                 try:
                     outcome = adopt_artifact(root, f"SOURCE-{book_id}-{edit['chapter']}", reason=f"continuity repair {flag['id']}")
                     stale.update(str(item) for item in outcome.get("stale", []))
@@ -25183,9 +25242,12 @@ def _repair_continuity(root: Path, book_id: str, runner, *, rounds: int = CONTIN
         if not edited:
             break
         _ledger_pass(root, book_id, runner)
-    if stale:
-        print(f"[continuity-reviser] translations now stale: {', '.join(sorted(stale))}", file=sys.stderr)
-    return {"repaired": done, "held": held_flags, "open_flags": len(_open_flags(root, book_id)), "stale": sorted(stale)}
+    carry = _carry_needed(root, sources_edited) if sources_edited else {}
+    through = _report_carry("continuity-reviser", carry, sorted(stale))
+    return {
+        "repaired": done, "held": held_flags, "open_flags": len(_open_flags(root, book_id)),
+        "stale": sorted(stale), "carry": carry, "through": through,
+    }
 
 
 def repair_continuity(project: Path | str, book_id: str, *, provider=None) -> dict[str, object]:
@@ -25283,12 +25345,13 @@ def _sequence_check_closed(
     ]
     for row in open_findings:
         print(f"[sequence-checker] {chapter_id}: {row['id']} stays open ({row['why']}): {row['issue']}", file=sys.stderr)
-    if stale:
-        print(f"[sequence-checker] translations now stale: {', '.join(stale)}", file=sys.stderr)
+    carry = _carry_needed(root, {artifact_id}) if applied else {}
+    through = _report_carry("sequence-checker", carry, stale)
     skipped = [f"{row['round']}:{identifier}" for row in record["rounds"] for identifier in row.get("kept") or []]  # type: ignore[union-attr]
     return {
         "book": book_id, "chapter": chapter_id, "rounds": len(record["rounds"]),  # type: ignore[arg-type]
         "applied": applied, "open": open_findings, "skipped": skipped, "stale": stale, "passages": passages,
+        "carry": carry, "through": through,
     }
 
 
@@ -25316,7 +25379,10 @@ def _auto_ledger(root: Path, book_id: str, provider, why: str) -> dict[str, obje
     if report["open_flags"] and not (isinstance(settings, dict) and settings.get("repair") is False):
         try:
             outcome = _repair_continuity(root, book_id, provider or run_opencode_role)
-            report = {**report, "repaired": outcome["repaired"], "held": outcome.get("held", []), "open_flags": outcome["open_flags"]}
+            report = {
+                **report, "repaired": outcome["repaired"], "held": outcome.get("held", []), "open_flags": outcome["open_flags"],
+                "carry": outcome.get("carry", {}),
+            }
         except Exception as failed:
             print(f"[continuity] repair not run ({why}): {str(failed)[:160]}", file=sys.stderr)
     if report["open_flags"]:

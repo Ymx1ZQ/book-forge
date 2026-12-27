@@ -87,7 +87,10 @@ class RepairLoopTests(unittest.TestCase):
         self.bf._ledger_call = self.ledger_call({"edits": [{"chapter": "CH-0002", "old": "for a month", "new": "for weeks", "why": "two weeks in CH-0001"}]})
         outcome = self.bf._repair_continuity(self.root, "B", None)
         self.assertEqual((self.root / "books/B/manuscript/chapters/CH-0002.md").read_text(), "I have watched you for weeks.")
-        self.assertEqual(outcome, {"repaired": ["CF-B-0001"], "held": [], "open_flags": 0, "stale": ["TRANSLATION-B-CH-0002-it"]})
+        self.assertEqual(outcome, {
+            "repaired": ["CF-B-0001"], "held": [], "open_flags": 0, "stale": ["TRANSLATION-B-CH-0002-it"],
+            "carry": {}, "through": ["TRANSLATION-B-CH-0002-it"],
+        })
         self.assertEqual(self.adopted, ["SOURCE-B-CH-0002"])
         row = json.loads((self.root / ".book-forge/continuity-repairs.jsonl").read_text().splitlines()[0])
         self.assertEqual((row["flag"], row["old"], row["new"]), ("CF-B-0001", "for a month", "for weeks"))

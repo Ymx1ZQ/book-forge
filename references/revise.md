@@ -202,7 +202,9 @@ promoted: up to three rounds, each edit applied only when its text occurs once
 in the chapter, changes something and stays small. The manuscript is edited in place, each
 edit is recorded with its old and new text in `.book-forge/sequence-repairs.jsonl`,
 and the chapter is adopted as its current version, which marks its translations
-stale. An `exposition` or `argument` finding carries no edit: its paragraph then
+stale. The report's `carry` names each of them with the source paragraphs it needs,
+and `through` the later translations that read stale only because they follow it,
+as a continuity repair reports them. An `exposition` or `argument` finding carries no edit: its paragraph then
 goes to the passage reviser with the finding as its note (origin `sequence`),
 and the report's `passages` is that revision's report. A note on a paragraph an
 author's note revised is not sent: the author's note outranks the line read, so

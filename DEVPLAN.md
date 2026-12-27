@@ -7967,15 +7967,15 @@ Result:
 - **Suite 2009: OK.**
 
 
-### M184 — A repair that edits a translated chapter names the paragraphs each translation needs 🔄
+### M184 — A repair that edits a translated chapter names the paragraphs each translation needs ✅
 
 On a pilot project a continuity pass repaired three chapters that were already translated. It printed every translation in the book as stale, one list of twenty-five names. Three of them needed a source change carried. The other twenty-two were stale only because each translation follows the one before it. The person had to find out which was which, and which paragraphs had changed, from the journal and the registry. `translate status` already names stale chapters; the repair said nothing about the prose.
 
-- [~] `_carry_needed` takes the source chapters an engine edit changed. For each translation of those chapters whose source pin no longer matches the source, it returns the numbers of the source paragraphs that changed since the pin. Paragraphs are counted as `adopt` counts them in `not_carried`, so the two reports agree. It returns `None` for the numbers when the source text at the pin is not on record.
-- [~] The continuity repair and the sequence check return `carry`, mapping each such translation to its source and paragraph numbers, and `through`, the other stale translations. The `stale` list stays.
-- [~] Each prints one line per translation that needs a carry, naming the source paragraphs, and one line counting the translations that are stale only through those. The single long list goes. `_auto_ledger` passes `carry` on in its report.
-- [~] `references/continuity.md` and `references/lifecycle.md` say so.
-- [~] Tests:
+- [x] `_carry_needed` takes the source chapters an engine edit changed. For each translation of those chapters whose source pin no longer matches the source, it returns the numbers of the source paragraphs that changed since the pin. Paragraphs are counted as `adopt` counts them in `not_carried`, so the two reports agree. It returns `None` for the numbers when the source text at the pin is not on record.
+- [x] The continuity repair and the sequence check return `carry`, mapping each such translation to its source and paragraph numbers, and `through`, the other stale translations. The `stale` list stays.
+- [x] Each prints one line per translation that needs a carry, naming the source paragraphs, and one line counting the translations that are stale only through those. The single long list goes. `_auto_ledger` passes `carry` on in its report.
+- [x] `references/continuity.md` and `references/lifecycle.md` say so.
+- [x] Tests:
   - a repair of one translated chapter reports that chapter's translation with the changed paragraph's number;
   - the later translations are reported under `through`, not under `carry`;
   - an edit of two paragraphs names both;
@@ -7983,3 +7983,21 @@ On a pilot project a continuity pass repaired three chapters that were already t
   - an untranslated chapter gives no `carry`;
   - the sequence check reports the same way;
   - the printed lines name the paragraphs and count the rest.
+
+Result:
+- `_carry_needed` reads the registry. For each translation of an edited source whose pin no longer matches the source file, it compares the source text at the pin (from the snapshots, else from git) with the present one. It numbers the changed paragraphs of the present source as `_uncarried_paragraphs` does. It gives `None` when the text at the pin is not on record.
+- `_repair_continuity` collects the sources its edits wrote. `_sequence_check_closed` uses its own chapter. Both return `carry` and `through` beside `stale`. `_report_carry` prints one line per translation that needs a carry, naming the paragraphs and the source, and one line counting the translations stale only because they follow these, with the first and last named. The old one-line list of every stale translation is gone. `_auto_ledger` passes `carry` on.
+- On a copy of the pilot's state right after the pass that prompted this item, the report names three translations, one changed paragraph each. The paragraph numbers match the journalled edits. The other twenty-two are counted as stale only through them.
+- `references/continuity.md` now says what a repair of a translated chapter leaves and reports. The sentence that said no translation ever has to be patched is gone. `references/revise.md` and `references/lifecycle.md` say the same for the sequence check and the engine's adopts.
+- New `tests/test_repair_carry.py`, 9 tests:
+  - the repaired chapter's translation is named with the changed paragraph;
+  - the later translation is under `through` and not `carry`;
+  - an edit of two paragraphs names both;
+  - the printed lines name the paragraph and count the rest, and the old list is gone;
+  - `_auto_ledger` passes `carry` on;
+  - a source with no text on record at the pin gives `None`, printed as such;
+  - an untranslated chapter needs no carry;
+  - a translation moved with `--keep-translations` needs none;
+  - the sequence check reports the same way.
+  All nine fail on the engine before the change. `tests/test_continuity_repair.py` expects the two new keys.
+- **Suite 2018: OK.**
