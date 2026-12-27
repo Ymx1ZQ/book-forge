@@ -7929,3 +7929,19 @@ Result:
   - the prompt carries the rule.
   Thirteen of the fourteen fail on the engine before the change. `test_continuity_repair` expects `held` in the outcome.
 - **Suite 1998: OK.**
+
+### M183 — The continuity reviser reads each quote's whole sentence 🔄
+
+On a pilot project a flag set an earlier chapter against a later one. In the earlier chapter a character is certain that a recurring scene "had taken the shape of" one place "and would take the shape of" whichever such place comes next. The flag quoted the sentence only up to "of" that place, and its reason was written from that half. The reviser had both chapters in full, but it followed the reason. It rewrote the later chapter to say the character believed the scene was that one place, which neither chapter says. A person caught the edit and rewrote it. The quote comes from the fact extractor, which may cut a sentence anywhere. Facts that share content words with the quotes, offered as more context, were measured on the same flag: 22 facts from other chapters, none about the belief.
+
+- [~] Each quote in the reviser's capsule carries `sentence`: the whole sentence or sentences of its chapter that the quote was cut from, when they are longer than the quote and under `CONTINUITY_SENTENCE_MAX` characters. The flag's own quotes and signature are unchanged.
+- [~] The reviser's prompt says a quote may be cut short and the flag's reason was written from it. It says to read each chapter from the whole sentence and its paragraph, and to go by the sentence when it shows that the reason misreads the chapter. When one side is brought into line with the other, the edit says what the other side says. It adds no fact, time, place or belief that neither chapter states.
+- [~] `references/continuity.md` says so.
+- [~] Tests:
+  - a quote cut mid-sentence gets its whole sentence;
+  - a quote across two paragraphs of dialogue gets both sentences;
+  - a whole-sentence quote gets no `sentence`;
+  - a quote the chapter does not contain gets none;
+  - a sentence longer than the cap is not added;
+  - the reviser's capsule carries the sentences, and the flag on disk keeps its quotes;
+  - the prompt carries the rule.
