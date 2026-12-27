@@ -7966,3 +7966,20 @@ Result:
   All eleven fail on the engine before the change.
 - **Suite 2009: OK.**
 
+
+### M184 — A repair that edits a translated chapter names the paragraphs each translation needs 🔄
+
+On a pilot project a continuity pass repaired three chapters that were already translated. It printed every translation in the book as stale, one list of twenty-five names. Three of them needed a source change carried. The other twenty-two were stale only because each translation follows the one before it. The person had to find out which was which, and which paragraphs had changed, from the journal and the registry. `translate status` already names stale chapters; the repair said nothing about the prose.
+
+- [~] `_carry_needed` takes the source chapters an engine edit changed. For each translation of those chapters whose source pin no longer matches the source, it returns the numbers of the source paragraphs that changed since the pin. Paragraphs are counted as `adopt` counts them in `not_carried`, so the two reports agree. It returns `None` for the numbers when the source text at the pin is not on record.
+- [~] The continuity repair and the sequence check return `carry`, mapping each such translation to its source and paragraph numbers, and `through`, the other stale translations. The `stale` list stays.
+- [~] Each prints one line per translation that needs a carry, naming the source paragraphs, and one line counting the translations that are stale only through those. The single long list goes. `_auto_ledger` passes `carry` on in its report.
+- [~] `references/continuity.md` and `references/lifecycle.md` say so.
+- [~] Tests:
+  - a repair of one translated chapter reports that chapter's translation with the changed paragraph's number;
+  - the later translations are reported under `through`, not under `carry`;
+  - an edit of two paragraphs names both;
+  - a source with no text on record at the pin gives `None` for the numbers;
+  - an untranslated chapter gives no `carry`;
+  - the sequence check reports the same way;
+  - the printed lines name the paragraphs and count the rest.
