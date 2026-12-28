@@ -14,11 +14,16 @@ Use this route only when the user explicitly requests a target locale.
 
 Each chapter receives source prose, its contract, explicit canon, prior
 translated boundary, locale style, glossary, and localized metadata. The normal
-path is one low-reasoning translator call; validation permits at most one repair.
+path is one low-reasoning translator call; validation permits at most two repairs.
 Source prose remains authoritative. The translation keeps the source's
 paragraphing, one paragraph for each of its paragraphs, because a revision of
 the source is carried into the translation by paragraph position; validation
-refuses a translation with a different count, and the repair ask names both.
+refuses a translation with a different count. The refusal, which the repair
+ask carries, names both counts and the source paragraphs where they part: one
+the translation split in two, two it joined, one it dropped, or a paragraph it
+added. Each is given by number and opening words, at most three, so the repair
+knows where to look. `unpaired` in `translate status` and a revision that cannot
+carry its paragraphs name the same paragraphs.
 The locale style decides punctuation, never where a paragraph ends: the edition
 sets each speech apart in every language.
 

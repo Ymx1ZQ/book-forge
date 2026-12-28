@@ -8038,15 +8038,15 @@ Result:
   Eight fail on the engine before the change. The drafted-book test passes on both, because it guards the behaviour that stays.
 - **Suite 2027: OK.**
 
-### M186 — A translation refused for its paragraph count names the source paragraph it split or joined 🔄
+### M186 — A translation refused for its paragraph count names the source paragraph it split or joined ✅
 
 On a pilot project the first translation of a chapter was refused after two repairs, with one paragraph more than the source. Several of the chapter's paragraphs are short lines joined by single newlines. In all four refused answers the translator had put a blank line between the two lines of the same paragraph, the ninth. The refusal gave only the two counts, so each repair rewrote the whole chapter without being told where the extra paragraph was. The fifth answer passed.
 
-- [~] `_paragraph_departures(source, translated)` aligns the paragraphs of the two texts. A source paragraph can pair with one translated paragraph, with two, or with none, and two source paragraphs can pair with one. Each pairing is scored by its length against the chapter's length ratio, by its line count, and by whether a heading or scene break pairs with prose. It returns the source paragraphs that were split, joined to the next, or left without a counterpart, and the translated paragraphs that have no source. Each comes with its number and its opening words.
-- [~] When the counts differ, the validation problem names those paragraphs, at most three, for example "source paragraph 9 («…») is 2 paragraphs in the translation, split where its lines are joined by a single newline". The translator's repair already carries the problem as its `reason`, so it is told where to look.
-- [~] `_unpaired_translations` and the refused carry of a revision name the same paragraphs, so a person repairing by hand knows where to look.
-- [~] `references/translate.md` says so.
-- [~] Tests:
+- [x] `_paragraph_departures(source, translated)` aligns the paragraphs of the two texts. A source paragraph can pair with one translated paragraph, with two, or with none, and two source paragraphs can pair with one. Each pairing is scored by its length against the chapter's length ratio, by its line count, and by whether a heading or scene break pairs with prose. It returns the source paragraphs that were split, joined to the next, or left without a counterpart, and the translated paragraphs that have no source. Each comes with its number and its opening words.
+- [x] When the counts differ, the validation problem names those paragraphs, at most three, for example "source paragraph 9 («…») is 2 paragraphs in the translation, split where its lines are joined by a single newline". The translator's repair already carries the problem as its `reason`, so it is told where to look.
+- [x] `_unpaired_translations` and the refused carry of a revision name the same paragraphs, so a person repairing by hand knows where to look.
+- [x] `references/translate.md` says so.
+- [x] Tests:
   - a two-line paragraph split at its single newline is named by number, with the newline;
   - two source paragraphs joined into one are named;
   - a split among many short multi-line paragraphs of similar length is found at the right one;
@@ -8056,3 +8056,26 @@ On a pilot project the first translation of a chapter was refused after two repa
   - equal counts give no departures;
   - the translator's repair carries the named paragraph in its reason;
   - `_unpaired_translations` names it.
+
+Result:
+- `_paragraph_departures` aligns the paragraphs of the source and the translation by dynamic programming over five pairings: one to one, one to two, two to one, and a paragraph alone on either side. A pairing costs the log of its length against the chapter's length ratio, smoothed by 40 characters. It costs 1 more when its line counts differ, and 3 more when a heading or scene break meets prose. A split or join adds 0.5, and a paragraph alone costs 2. The search stays within a band around the diagonal, so the slowest chapter of the pilot, 142 paragraphs, takes 0.16 s. The check runs only when the counts differ.
+- `_paragraph_count_mismatch` gives the two counts and up to three departures. Each departure names the source paragraph by number and its first ten words, and the translated paragraphs it became. A split at the source's single newline says so. `_translation_validation`, `_unpaired_translations` and the refused carry of a revision use it. The translator's repair carries the problem as its `reason`, as before.
+- Calibration on the pilot's 36 chapter pairs: the departure was simulated in the correct Italian and the aligner had to find it. A paragraph split at a sentence was named exactly in 95.5% of 1,689 cases, and within one paragraph in 98.9%. Two paragraphs joined were named exactly in 98.5% of 2,771 cases. Splits at a single newline were named in all 20 cases. A dropped paragraph is mostly read as a join with its neighbour: 22.6% exact, 85.3% within one paragraph. A lower cost for a paragraph alone (1.5) finds 73.5% of drops but costs four points on splits. It would also name some split halves as added paragraphs, which a repair might delete, so the cost stays at 2. A variance-scaled length cost, as in Gale-Church, did far worse on these paragraph lengths.
+- The four refused answers of the pilot's chapter are each named at source paragraph 9, split at its single newline, which is the paragraph they split.
+- `references/translate.md` says what the refusal names. Its "at most one repair" was stale: there are two.
+- New `tests/test_paragraph_departures.py`, 12 tests:
+  - a two-line paragraph split at its newline is named, with the newline and the translated paragraphs;
+  - the refusal keeps both counts and names it;
+  - each multi-line paragraph of a chapter shaped like the pilot's, split in turn, is found at the right one;
+  - a long paragraph split at a sentence is found, without the newline;
+  - two joined paragraphs are named;
+  - a dropped paragraph and an added one are named;
+  - a split after the heading is not put on the heading;
+  - more than three departures are cut to three and counted;
+  - equal counts give none;
+  - the translator's repair is told which paragraph it split;
+  - `translate status` names it under `unpaired`;
+  - a refused carry names it.
+  All twelve fail on the engine before the change.
+
+- **Suite 2039: OK.**

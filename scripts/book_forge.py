@@ -12,6 +12,7 @@ import functools
 import inspect
 import copy
 import json
+import math
 import os
 import re
 import shutil
@@ -18684,12 +18685,12 @@ def _translation_validation(
         problems.append("scene or heading structure differs")
     # A revision carries into the translation by paragraph position (M151): one
     # translated with its speeches split apart cannot take a revision of its source.
-    source_count, translated_count = _paragraph_count(source), _paragraph_count(translated)
-    if source_count != translated_count:
+    # M186: the problem names the paragraphs that part, so the repair knows where to look.
+    mismatch = _paragraph_count_mismatch(source, translated)
+    if mismatch:
         problems.append(
-            f"{translated_count} paragraphs against {source_count} in the source: keep the source's paragraphing, "
-            "one paragraph for each of its paragraphs, a blank line exactly where it has one and a single newline "
-            "where it has one"
+            f"{mismatch}. Keep the source's paragraphing, one paragraph for each of its paragraphs, "
+            "a blank line exactly where it has one and a single newline where it has one"
         )
     source_words = re.findall(r"\b[\w’'-]+\b", source, re.UNICODE)
     translated_words = re.findall(r"\b[\w’'-]+\b", translated, re.UNICODE)
@@ -23612,6 +23613,149 @@ def _paragraph_count(text: str) -> int:
     return len(_split_paragraphs(text.strip()))
 
 
+# Where a translation's paragraphing departs from its source's (M186). A pilot
+# project's chapter was refused four times for one paragraph too many, and every
+# refusal gave only the two counts: the translator kept putting a blank line
+# between the two lines of one paragraph, and each repair rewrote the whole
+# chapter without being told which. The two texts are aligned the way sentence
+# aligners pair a text with its translation, by length, with the lines of a
+# paragraph and its kind as the other signals. A pairing is one source paragraph
+# to one, one to two, two to one, or a paragraph on either side alone.
+PARAGRAPH_SPLIT_COST = 0.5
+PARAGRAPH_ALONE_COST = 2.0
+PARAGRAPH_LINES_COST = 1.0
+PARAGRAPH_KIND_COST = 3.0
+# Characters added to both lengths, so two short lines a word apart still pair.
+PARAGRAPH_LENGTH_SMOOTHING = 40
+PARAGRAPH_DEPARTURES_SHOWN = 3
+PARAGRAPH_OPENING_WORDS = 10
+
+
+def _paragraph_departures(source: str, translated: str) -> list[dict[str, object]]:
+    """The source paragraphs the translation split, joined or dropped, and the ones it added.
+
+    Empty when the counts agree. Each departure has `kind` (`split`, `joined`,
+    `dropped`, `added`), `source` (the source paragraph, numbered as
+    `_paragraph_count` counts; for `added`, the one it follows, 0 before the
+    first), `translation` (the translated paragraphs it became), `newline`
+    (a split made where the source joins its lines with a single newline) and
+    `text` (the opening words of the source paragraph; for `added`, of the
+    translated one).
+    """
+    ours = _split_paragraphs(source.strip())
+    theirs = _split_paragraphs(translated.strip())
+    if len(ours) == len(theirs):
+        return []
+
+    def kind(block: str) -> str:
+        stripped = block.strip()
+        if stripped.startswith("#"):
+            return "heading"
+        return "break" if stripped in {"***", "* * *", "---"} else "prose"
+
+    def shape(blocks: list[str]) -> list[tuple[int, int, str]]:
+        return [(len(block), block.count("\n") + 1, kind(block)) for block in blocks]
+
+    our_shape, their_shape = shape(ours), shape(theirs)
+    ratio = max(1, sum(row[0] for row in their_shape)) / max(1, sum(row[0] for row in our_shape))
+
+    def cost(left: list[tuple[int, int, str]], right: list[tuple[int, int, str]]) -> float:
+        if not left or not right:
+            return PARAGRAPH_ALONE_COST
+        expected = sum(row[0] for row in left) * ratio + PARAGRAPH_LENGTH_SMOOTHING
+        score = abs(math.log((sum(row[0] for row in right) + PARAGRAPH_LENGTH_SMOOTHING) / expected))
+        if sum(row[1] for row in left) != sum(row[1] for row in right):
+            score += PARAGRAPH_LINES_COST
+        if {row[2] for row in left} != {row[2] for row in right}:
+            score += PARAGRAPH_KIND_COST
+        if len(left) + len(right) > 2:
+            score += PARAGRAPH_SPLIT_COST
+        return score
+
+    n, m = len(ours), len(theirs)
+    # Pairings stay near the diagonal; the band keeps a long chapter linear.
+    band = abs(n - m) + 20
+    best: dict[tuple[int, int], tuple[float, tuple[int, int] | None]] = {(0, 0): (0.0, None)}
+    for i in range(n + 1):
+        for j in range(max(0, round(i * m / n) - band), min(m, round(i * m / n) + band) + 1):
+            if (i, j) not in best:
+                continue
+            here = best[(i, j)][0]
+            for step_i, step_j in ((1, 1), (1, 2), (2, 1), (1, 0), (0, 1)):
+                a, b = i + step_i, j + step_j
+                if a > n or b > m:
+                    continue
+                total = here + cost(our_shape[i:a], their_shape[j:b])
+                if (a, b) not in best or total < best[(a, b)][0]:
+                    best[(a, b)] = (total, (i, j))
+    if (n, m) not in best:
+        return []
+    path = []
+    cell: tuple[int, int] | None = (n, m)
+    while cell is not None and best[cell][1] is not None:
+        previous = best[cell][1]
+        path.append((previous, cell))
+        cell = previous
+    path.reverse()
+
+    def opening(block: str) -> str:
+        line = block.strip().split("\n", 1)[0]
+        words = re.sub(r"^[#>\s]+", "", line).replace("*", "").replace("_", " ").split()
+        cut = words[:PARAGRAPH_OPENING_WORDS]
+        return " ".join(cut) + ("\u2026" if len(words) > len(cut) else "")
+
+    departures: list[dict[str, object]] = []
+    for (i, j), (a, b) in path:
+        move = (a - i, b - j)
+        if move == (1, 1):
+            continue
+        translation = list(range(j + 1, b + 1))
+        if move == (1, 2):
+            departures.append({
+                "kind": "split", "source": i + 1, "translation": translation,
+                "newline": our_shape[i][1] > 1 and our_shape[i][1] == their_shape[j][1] + their_shape[j + 1][1],
+                "text": opening(ours[i]),
+            })
+        elif move == (2, 1):
+            departures.append({"kind": "joined", "source": i + 1, "translation": translation, "newline": False, "text": opening(ours[i])})
+        elif move == (1, 0):
+            departures.append({"kind": "dropped", "source": i + 1, "translation": [], "newline": False, "text": opening(ours[i])})
+        else:
+            departures.append({"kind": "added", "source": i, "translation": translation, "newline": False, "text": opening(theirs[j])})
+    return departures
+
+
+def _paragraph_count_mismatch(source: str, translated: str) -> str | None:
+    """The two paragraph counts and where they part, or None when they agree (M186)."""
+    ours, theirs = _paragraph_count(source), _paragraph_count(translated)
+    if ours == theirs:
+        return None
+    said = []
+    departures = _paragraph_departures(source, translated)
+    for row in departures[:PARAGRAPH_DEPARTURES_SHOWN]:
+        n, text, where = row["source"], row["text"], row["translation"]
+        if row["kind"] == "split":
+            said.append(
+                f"source paragraph {n} («{text}») is {len(where)} paragraphs in the translation "
+                f"(its paragraphs {where[0]} and {where[-1]})"
+                + (", split where its lines are joined by a single newline" if row["newline"] else "")
+            )
+        elif row["kind"] == "joined":
+            said.append(
+                f"source paragraphs {n} and {n + 1} («{text}») are one paragraph in the translation "
+                f"(its paragraph {where[0]})"
+            )
+        elif row["kind"] == "dropped":
+            said.append(f"source paragraph {n} («{text}») has no paragraph in the translation")
+        else:
+            after = f"after source paragraph {n}" if n else "before source paragraph 1"
+            said.append(f"the translation's paragraph {where[0]} («{text}») has no paragraph in the source, {after}")
+    more = len(departures) - PARAGRAPH_DEPARTURES_SHOWN
+    if more > 0:
+        said.append(f"and {more} more")
+    return f"{theirs} paragraphs against {ours} in the source" + (f": {'; '.join(said)}" if said else "")
+
+
 def _stale_translations(root: Path, book_id: str, locale: str) -> dict[str, str]:
     """Translated chapters whose source changed after they were translated, each with its cause (M151).
 
@@ -23685,12 +23829,9 @@ def _unpaired_translations(root: Path, book_id: str, locale: str, skip: dict[str
         source = root / "books" / book_id / "manuscript" / "chapters" / path.name
         if path.stem in skip or not source.is_file():
             continue
-        ours = _paragraph_count(source.read_text(encoding="utf-8"))
-        theirs = _paragraph_count(path.read_text(encoding="utf-8"))
-        if ours != theirs:
-            unpaired[path.stem] = (
-                f"{theirs} paragraphs against {ours} in the source: a revision of the chapter translates it whole again"
-            )
+        mismatch = _paragraph_count_mismatch(source.read_text(encoding="utf-8"), path.read_text(encoding="utf-8"))
+        if mismatch:
+            unpaired[path.stem] = f"{mismatch}. A revision of the chapter translates it whole again"
     return unpaired
 
 
@@ -24103,15 +24244,15 @@ def _retranslate_passages(
     state_rel = f"books/{book_id}/translations/{locale}/state.yaml"
     translated = (root / target_rel).read_text(encoding="utf-8")
     source_parts, target_parts = _split_paragraphs(source_text), _split_paragraphs(translated)
-    if _paragraph_count(source_text) != _paragraph_count(translated):
+    mismatch = _paragraph_count_mismatch(source_text, translated)
+    if mismatch:
         # The source hash this translation was made from stays recorded, so the
         # chapter reads as stale and `translate next` translates it whole (M151).
         return {
             "locale": locale, "state": "stale",
             "why": (
-                f"{_paragraph_count(translated)} paragraphs against {_paragraph_count(source_text)} in the source, so "
-                f"the changed paragraphs cannot be carried by position; `translate next {book_id} {locale}` "
-                "translates the chapter again"
+                f"{mismatch}. The changed paragraphs cannot be carried by position; "
+                f"`translate next {book_id} {locale}` translates the chapter again"
             ),
         }
     order = int(contract.get("order", 0))
