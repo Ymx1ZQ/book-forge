@@ -8037,3 +8037,22 @@ Result:
   - the prompt carries the rule.
   Eight fail on the engine before the change. The drafted-book test passes on both, because it guards the behaviour that stays.
 - **Suite 2027: OK.**
+
+### M186 — A translation refused for its paragraph count names the source paragraph it split or joined 🔄
+
+On a pilot project the first translation of a chapter was refused after two repairs, with one paragraph more than the source. Several of the chapter's paragraphs are short lines joined by single newlines. In all four refused answers the translator had put a blank line between the two lines of the same paragraph, the ninth. The refusal gave only the two counts, so each repair rewrote the whole chapter without being told where the extra paragraph was. The fifth answer passed.
+
+- [~] `_paragraph_departures(source, translated)` aligns the paragraphs of the two texts. A source paragraph can pair with one translated paragraph, with two, or with none, and two source paragraphs can pair with one. Each pairing is scored by its length against the chapter's length ratio, by its line count, and by whether a heading or scene break pairs with prose. It returns the source paragraphs that were split, joined to the next, or left without a counterpart, and the translated paragraphs that have no source. Each comes with its number and its opening words.
+- [~] When the counts differ, the validation problem names those paragraphs, at most three, for example "source paragraph 9 («…») is 2 paragraphs in the translation, split where its lines are joined by a single newline". The translator's repair already carries the problem as its `reason`, so it is told where to look.
+- [~] `_unpaired_translations` and the refused carry of a revision name the same paragraphs, so a person repairing by hand knows where to look.
+- [~] `references/translate.md` says so.
+- [~] Tests:
+  - a two-line paragraph split at its single newline is named by number, with the newline;
+  - two source paragraphs joined into one are named;
+  - a split among many short multi-line paragraphs of similar length is found at the right one;
+  - a source paragraph with no counterpart, and a translated paragraph with no source, are named;
+  - a split heading is not confused with prose;
+  - more than three departures are cut to three and counted;
+  - equal counts give no departures;
+  - the translator's repair carries the named paragraph in its reason;
+  - `_unpaired_translations` names it.
