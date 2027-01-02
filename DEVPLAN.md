@@ -8248,17 +8248,21 @@ Result:
 
 - **Suite 2089: OK.**
 
-### M189 — The plan is clean before drafting, and a repair changes the plan
+### M189 — The plan is clean before drafting, and a repair changes the plan 🔄
 
-- [ ] `execute_book_design` runs `plan check` after a clean design audit. A `breaks-logic` finding goes to the book design repair (`_repair_book_against_review`). The repair changes beats, `holds` or order, not the wording. Then the plan is checked again, for up to three rounds.
-- [ ] Drafting refuses while the plan has an open `breaks-logic` finding on a chapter still to be written, or while its check is older than the contracts. The refusal names the finding and the command that clears it.
-- [ ] `status` shows the plan check and its open findings.
-- [ ] `references/` say so.
-- [ ] Tests:
+- [~] `execute_book_design` runs `plan check` after a clean design audit. A `breaks-logic` finding on a chapter not yet closed goes to the book design repair (`_repair_book_against_review`), with the events' chapters, the plan's text and the reason. The repair changes beats, `holds` or order, not the wording. The design audit must stand again, then the plan is checked again, for up to three rounds. Findings left open are reported in the design result. An unchanged book whose audit and plan check are clean costs no call.
+- [~] The designer prompt asks for `holds`: the facts true when a chapter opens that the plan fixes, such as where someone lives, what they know and what they have. A beat that moves someone, brings in an object, or has someone act on what they know agrees with the chapters before it or states where that comes from.
+- [~] Drafting refuses while the plan has an open `breaks-logic` finding on a chapter still to be written, or while its check is missing or older than the contracts. Staleness is computed without a model call, from the story plan's per-chapter keys and the plan hash. The refusal names the findings and the command that clears them. `run` runs the plan check itself when it is stale or missing, applies the design repair rounds to open findings, and stops for a person when any remain. A book whose chapters are all closed is not gated. `plan: {gate: false}` in `book-forge.yaml` turns the gate off.
+- [~] `status` shows the plan check (`clean`, `stale`, `missing`, or the open `breaks-logic` findings).
+- [~] `references/` say so.
+- [~] Tests:
   - a blocking finding is repaired in the plan and checked again;
   - one left after three rounds stops drafting;
   - a waiver lets drafting go on;
-  - a contract edited after the check makes the check stale.
+  - a contract edited after the check makes the check stale;
+  - a book with every chapter closed is not gated, and `plan.gate: false` turns the gate off;
+  - `status` shows the state;
+  - an unchanged clean book makes no plan call in the design stage.
 
 ### M190 — The writer writes from the state at its point in the plan
 
