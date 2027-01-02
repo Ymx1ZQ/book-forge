@@ -4763,8 +4763,29 @@ def _report_carry(role: str, carry: dict[str, dict[str, object]], stale: list[st
     return through
 
 
+def _not_carried_line(artifact_id: str, source_id: str, gap: dict[str, object]) -> str:
+    """The line an adopt prints for a source change its translation does not show (M173), with the way through (M194).
+
+    A source paragraph that changed one word can leave a translated paragraph that
+    already fits, and the person left it as it was: adopting the source again with
+    `--keep-translations` moves the pin of every translation still pinned to the
+    earlier text, this one included.
+    """
+    numbers = [str(number) for number in gap.get("paragraphs") or []]
+    if gap.get("unverified") or not numbers:
+        said, fits = str(gap.get("unverified") or "the change cannot be checked"), "the translation already says what the source says now"
+    else:
+        plural = len(numbers) > 1
+        said = ("source paragraphs " if plural else "source paragraph ") + ", ".join(numbers) + " changed and the translation's did not"
+        fits = ("the translation's paragraphs " if plural else "the translation's paragraph ") + ", ".join(numbers) + (" already say it" if plural else " already says it")
+    return (
+        f"[adopt] {artifact_id}: {source_id} is not carried: {said}; it stays stale. "
+        f"If {fits}, `book-forge adopt {source_id} --keep-translations --reason TEXT` moves the pin of every translation of that chapter"
+    )
+
+
 def adopt_artifact(
-    project: Path | str, artifact_id: str, reason: str = "", keep_dependents: bool = False, *, accept_canon: bool = False
+    project: Path | str, artifact_id: str, reason: str = "", keep_dependents: bool = False, *, accept_canon: bool = False, pending_ok: bool = False
 ) -> dict[str, object]:
     """Accept a hand edit of a source chapter or a translation as its current version.
 
@@ -4794,6 +4815,12 @@ def adopt_artifact(
     importing a changed row stale for good. Only the command sets it: a person
     adopting a chapter accepts it under the present canon, while a restore keeps the
     pins its commit held and an engine edit says nothing about the canon.
+
+    With `pending_ok` the final reconcile lists other source chapters and
+    translations still edited directly under `pending_adopt` instead of raising
+    (M194): this adopt has taken effect, and a person adopting a sweep one file at
+    a time is told which files wait. Only the command sets it; an engine edit that
+    adopts keeps refusing while another file is edited directly.
     """
     root = _project_root(project)
     registry = _artifact_registry(root)
@@ -4868,7 +4895,12 @@ def adopt_artifact(
                 carries.append({"at": row["at"], "source": artifact_id, "translation": name, "old_hash": was or old_hash, "new_hash": new_hash, "reason": reason, "changes": changes[was]})
             _write_json(_carries_path(root), {"schema": 1, "carries": carries})
         _append_journal(root / ".book-forge" / "adopted.jsonl", [row])
-    stale = reconcile_artifacts(root)
+    # Printed before the reconcile, which raises when another file is edited
+    # directly and no `pending_ok` was given: the adopt has taken effect (M194).
+    for name, gap in sorted(not_carried.items()):
+        print(_not_carried_line(artifact_id, name, gap), file=sys.stderr)  # type: ignore[arg-type]
+    pending: list[str] | None = [] if pending_ok else None
+    stale = reconcile_artifacts(root, pending_adopt=pending)
     result: dict[str, object] = {"artifact": artifact_id, "old_hash": old_hash, "new_hash": new_hash, "stale": stale}
     if keep_dependents:
         result["kept"] = [name for name, _ in moved]
@@ -4876,21 +4908,32 @@ def adopt_artifact(
         result["repinned"] = repinned
     if not_carried:
         result["not_carried"] = not_carried
-        for name, gap in sorted(not_carried.items()):
-            said = gap.get("unverified") if isinstance(gap, dict) and gap.get("unverified") else (
-                ("source paragraph " if len(gap["paragraphs"]) == 1 else "source paragraphs ")  # type: ignore[index]
-                + ", ".join(str(number) for number in gap["paragraphs"]) + " changed and the translation's did not"  # type: ignore[index]
-            )
-            print(f"[adopt] {artifact_id}: {name} is not carried: {said}; it stays stale", file=sys.stderr)
+    if pending:
+        result["pending_adopt"] = pending
+        print(
+            f"[adopt] {artifact_id} is adopted; {len(pending)} other file(s) edited directly wait to be adopted: "
+            + "; ".join(f"{name}: `book-forge adopt {name} --reason TEXT`" for name in pending),
+            file=sys.stderr,
+        )
     return result
 
 
-def reconcile_artifacts(project: Path | str) -> list[str]:
+def reconcile_artifacts(project: Path | str, *, pending_adopt: list[str] | None = None) -> list[str]:
+    """Record each artifact's present hash and which rows read stale; refuse a derived file edited directly.
+
+    Given a `pending_adopt` list, a source chapter or translation edited directly
+    is appended to it instead of refused (M194): only `adopt` passes one, after it
+    has written its own records. Such a file keeps the hash the registry holds, so
+    the next command still finds it edited directly; its row in currentness.json
+    says `pending_adopt`, and its dependents compare against the file as it is, as
+    they always do (`_dependency_hash`).
+    """
     root = _project_root(project)
     index = rebuild_indexes(root)
     registry = _artifact_registry(root)
     direct_stale: set[str] = set()
     moved: dict[str, list[str]] = {}
+    waiting: set[str] = set()
     promoted_hashes: dict[str, set[str]] | None = None
     for artifact_id, artifact in registry["artifacts"].items():
         target = root / artifact["path"]
@@ -4902,14 +4945,15 @@ def reconcile_artifacts(project: Path | str) -> list[str]:
                 if promoted_hashes is None:
                     promoted_hashes = _promoted_path_hashes(root)
                 if current_hash not in promoted_hashes.get(str(artifact["path"]), set()):
-                    hint = (
-                        f"; if the edit is intended, accept it with `book-forge adopt {artifact_id} --reason TEXT`"
-                        if artifact.get("kind") in ADOPTABLE_KINDS
-                        else ""
-                    )
-                    raise BookForgeError(f"Derived artifact was edited directly: {artifact_id}{hint}")
-            artifact["hash"] = current_hash
-        if artifact.get("kind") in ADOPTABLE_KINDS:
+                    adoptable = artifact.get("kind") in ADOPTABLE_KINDS
+                    if adoptable and current_hash is not None and pending_adopt is not None:
+                        waiting.add(str(artifact_id))
+                    else:
+                        hint = f"; if the edit is intended, accept it with `book-forge adopt {artifact_id} --reason TEXT`" if adoptable else ""
+                        raise BookForgeError(f"Derived artifact was edited directly: {artifact_id}{hint}")
+            if str(artifact_id) not in waiting:
+                artifact["hash"] = current_hash
+        if artifact.get("kind") in ADOPTABLE_KINDS and str(artifact_id) not in waiting:
             # Translations too: a hand adopt is checked against the text it was pinned at (M173).
             _snapshot_source(root, target)
         for dependency in artifact.get("dependencies", []):
@@ -4939,8 +4983,12 @@ def reconcile_artifacts(project: Path | str) -> list[str]:
         row: dict[str, object] = {"current": artifact_id not in stale, "causes": sorted(through.get(artifact_id, set()))}
         if artifact_id in moved:
             row["moved"] = sorted(set(moved[artifact_id]))
+        if artifact_id in waiting:
+            row["pending_adopt"] = True
         rows[artifact_id] = row
     _write_json(root / ".book-forge" / "currentness.json", {"schema": 1, "artifacts": rows})
+    if pending_adopt is not None:
+        pending_adopt.extend(sorted(waiting))
     return sorted(stale)
 
 
@@ -27334,7 +27382,7 @@ def _run_command(args: argparse.Namespace) -> int:
                 blocked[task] = resolution
             print(json.dumps(resume_run(args.project, run_id=args.run, resolutions=resolutions, blocked_resolutions=blocked), sort_keys=True))
         elif args.command == "adopt":
-            print(json.dumps(adopt_artifact(args.project, args.artifact, reason=args.reason, keep_dependents=args.keep_translations, accept_canon=True), sort_keys=True))
+            print(json.dumps(adopt_artifact(args.project, args.artifact, reason=args.reason, keep_dependents=args.keep_translations, accept_canon=True, pending_ok=True), sort_keys=True))
         elif args.command == "status":
             if args.repair_view:
                 repair_plan_view(args.project)

@@ -41,7 +41,8 @@ Publication of the locale, a draft included, is refused until they have. A trans
 `adopt --keep-translations` stays current, and so does one carried by hand: a
 source edit adopted, then written into the translation and adopted there. The hand carry counts only when every source paragraph the edit changed has its paragraph
 at the same position changed in the translation; otherwise the adopt names the paragraphs not carried
-and the chapter stays stale. A
+and the chapter stays stale. When the translated paragraph already says what the new source says,
+`adopt SOURCE-… --keep-translations` moves the pin, and the adopt's line names that command. A
 change to canon, glossary, style or metadata regenerates nothing.
 
 The registry ties each translated chapter to the style, glossary and metadata

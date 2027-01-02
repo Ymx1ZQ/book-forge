@@ -8080,21 +8080,47 @@ Result:
 
 - **Suite 2039: OK.**
 
-### M194 — An adopt that took effect exits 0 while other hand edits wait, and says what to do when a translation already fits 🔄
+### M194 — An adopt that took effect exits 0 while other hand edits wait, and says what to do when a translation already fits ✅
 
 On a pilot project a person adopted 35 hand-edited chapters in both languages, one at a time in book order. Two behaviours got in the way.
 - `adopt` writes the registry hash, the journal row and the carry, then reconciles the whole registry. While any other hand-edited file is still unadopted, the reconcile raises "Derived artifact was edited directly: <that file>". The command exits 2 and commits "(stopped)", but the adopt has taken effect. The carry's `not_carried` lines are printed after the reconcile, so they never appear. A person reads the exit 2 as a failure.
 - A source paragraph changed one word, and its translated paragraph already fitted and was left as it was. The translation adopt reported the paragraph as not carried, and the translation and every later one stayed stale. The documented way through, `adopt SOURCE-… --keep-translations`, worked, but the message does not name it.
 
-- [~] After an adopt has written its records, the reconcile reports other hand-edited files that are not yet adopted as `pending_adopt`, instead of raising. The command exits 0, commits as a finished adopt, and prints one line naming the pending files and the command that adopts each. Every other command keeps refusing to run while a derived file is edited directly.
-- [~] The `not_carried` lines are printed in every case, pending files or not.
-- [~] A `not_carried` line names the way through when the translated paragraph already says what the new source says: adopt the source again with `--keep-translations`. A per-paragraph confirmation is added instead if it fits the adopt command simply.
-- [~] Tests:
+- [x] After an adopt has written its records, the reconcile reports other hand-edited files that are not yet adopted as `pending_adopt`, instead of raising. The command exits 0, commits as a finished adopt, and prints one line naming the pending files and the command that adopts each. Every other command keeps refusing to run while a derived file is edited directly.
+- [x] The `not_carried` lines are printed in every case, pending files or not.
+- [x] A `not_carried` line names the way through when the translated paragraph already says what the new source says: adopt the source again with `--keep-translations`. A per-paragraph confirmation is added instead if it fits the adopt command simply.
+- [x] Tests:
   - two hand-edited chapters, adopting the first exits 0, names the second as pending, and records the first as adopted;
   - adopting the second then reconciles clean;
   - `not_carried` is printed while another file is pending;
   - the `not_carried` line names the way through;
   - a command other than adopt still refuses while a file is edited directly.
+
+Result:
+- `reconcile_artifacts` takes a keyword `pending_adopt` list. Given one, a source chapter or translation edited directly is appended to it instead of refused. A deleted file and a derived file of another kind are still refused. The pending file keeps the hash the registry held and takes no snapshot, so the next command still finds it edited directly. Its row in `currentness.json` says `pending_adopt`. Its dependents compare against the file as it is, as `_dependency_hash` always does, so the translations of a pending source read stale through it until it is adopted, with `--keep-translations` or without.
+- `adopt_artifact` takes `pending_ok`, which only the `adopt` command sets, as it sets `accept_canon`. The restore, the continuity repair and the sequence check adopt without it and refuse as before. With it the result carries `pending_adopt`, and the command exits 0 and commits as `book-forge: adopt <id>`, not "(stopped)".
+- The `not_carried` lines are printed before the final reconcile, so a reconcile that raises no longer hides them. `_not_carried_line` writes each one with the way through.
+- What the person sees, for two chapters fixed by hand and the first adopted:
+  > [adopt] SOURCE-B-CH-0001 is adopted; 1 other file(s) edited directly wait to be adopted: SOURCE-B-CH-0002: `book-forge adopt SOURCE-B-CH-0002 --reason TEXT`
+
+  and for a translation adopted without the source change at paragraph 3:
+
+  > [adopt] TRANSLATION-B-CH-0001-it: SOURCE-B-CH-0001 is not carried: source paragraph 3 changed and the translation's did not; it stays stale. If the translation's paragraph 3 already says it, `book-forge adopt SOURCE-B-CH-0001 --keep-translations --reason TEXT` moves the pin of every translation of that chapter
+
+  A per-paragraph confirmation was not added: the flag already moves the pin, and a second way to say the same thing would need its own check of which paragraphs fit.
+- `references/lifecycle.md` says an adopt exits 0 while other hand edits wait, and that every other command still refuses. It and `references/translate.md` name `--keep-translations` as the way through for a translated paragraph that already fits.
+- New `tests/test_adopt_pending.py`, 9 tests:
+  - two chapters fixed by hand: adopting the first by command exits 0, names the second under `pending_adopt` with its command, records the first in the registry and the journal, and commits without "(stopped)";
+  - the second keeps its registry hash and its `currentness.json` row says `pending_adopt`;
+  - adopting the second then reconciles clean;
+  - the function returns `pending_adopt` when asked;
+  - `reconcile_artifacts`, and an engine adopt without `pending_ok`, still refuse while the second is edited directly;
+  - `not_carried` is printed while another file is pending;
+  - the line names `--keep-translations`, and following it leaves the translation current;
+  - a gap that cannot be checked, and two paragraphs, are worded with the way through.
+  All nine fail on the engine before the change.
+
+- **Suite 2098: OK.**
 
 ## Phase M — Story logic: a plan whose events hold, and chapters that tell only the planned events 🔄
 
