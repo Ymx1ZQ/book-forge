@@ -8155,9 +8155,9 @@ Result:
 
 - **Suite 2059: OK.**
 
-### M188 — A validator replays the plan and flags the events that do not hold
+### M188 — A validator replays the plan and flags the events that do not hold 🔄
 
-- [ ] A deterministic replay applies the events in book order. It flags:
+- [~] A deterministic replay applies the events in book order. It flags:
   - `precondition`: a `requires` fact that the state before it contradicts;
   - `state-gap`: an `unstated` fact, or a character on stage with no `lives` fact at that date;
   - `planned-twice`: an effect that is already true, such as a second arrival, a first meeting again, or learning what is already known;
@@ -8165,16 +8165,16 @@ Result:
   - `knowledge`: a character acting on a `K-…` they have not learned yet;
   - `motive`: an acting event with no motive;
   - `timeline`: an event dated before the one it follows, when the chapter does not declare itself a flashback.
-- [ ] A `plan-judge` model pass reads the replayed plan with the canon rows for age, place, class and era. It flags what code cannot see:
+- [~] A `plan-judge` model pass reads the replayed plan with the canon rows for age, place, class and era. It flags what code cannot see:
   - the same scene planned twice in different words;
   - an origin that is possible but implausible;
   - a motive that does not fit the person;
   - behaviour no one of that age, place, class and era shows;
   - a timeline that holds on dates but not in sense.
   Its findings quote the plan's own text.
-- [ ] Findings carry a severity: `breaks-logic`, `strains`, or `note`. They are stored in `books/<B>/plan-logic.json` with the events and facts they name. A finding that names only closed chapters is a warning, as M158 does for the book design.
-- [ ] Commands: `plan check BOOK` runs the planner if its plan is stale, then the replay, then the judge. `plan findings BOOK` lists the findings, and `plan waive PL-… --reason` records a person's waiver.
-- [ ] Tests on a fictional plan with each defect planted: an arrival planned twice, an object with no origin, a name used before it is learned, a standing arrangement contradicted, an event with no motive, and a date that runs backwards. Each is found by the replay. A clean plan gives no finding. The judge's answer is parsed, anchored to the plan, and its severities respected.
+- [~] Findings carry a severity: `breaks-logic`, `strains`, or `note`. They are stored in `books/<B>/plan-logic.json` with the events and facts they name. A finding that names only closed chapters is a warning, as M158 does for the book design.
+- [~] Commands: `plan check BOOK` runs the planner if its plan is stale, then the replay, then the judge. `plan findings BOOK` lists the findings, and `plan waive PL-… --reason` records a person's waiver.
+- [~] Tests on a fictional plan with each defect planted: an arrival planned twice, an object with no origin, a name used before it is learned, a standing arrangement contradicted, an event with no motive, and a date that runs backwards. Each is found by the replay. A clean plan gives no finding. The judge's answer is parsed, anchored to the plan, and its severities respected.
 
 ### M189 — The plan is clean before drafting, and a repair changes the plan
 
