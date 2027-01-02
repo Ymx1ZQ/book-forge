@@ -8155,9 +8155,9 @@ Result:
 
 - **Suite 2059: OK.**
 
-### M188 — A validator replays the plan and flags the events that do not hold 🔄
+### M188 — A validator replays the plan and flags the events that do not hold ✅
 
-- [~] A deterministic replay applies the events in book order. It flags:
+- [x] A deterministic replay applies the events in book order. It flags:
   - `precondition`: a `requires` fact that the state before it contradicts;
   - `state-gap`: an `unstated` fact, or a character on stage with no `lives` fact at that date;
   - `planned-twice`: an effect that is already true, such as a second arrival, a first meeting again, or learning what is already known;
@@ -8165,16 +8165,46 @@ Result:
   - `knowledge`: a character acting on a `K-…` they have not learned yet;
   - `motive`: an acting event with no motive;
   - `timeline`: an event dated before the one it follows, when the chapter does not declare itself a flashback.
-- [~] A `plan-judge` model pass reads the replayed plan with the canon rows for age, place, class and era. It flags what code cannot see:
+- [x] A `plan-judge` model pass reads the replayed plan with the canon rows for age, place, class and era. It flags what code cannot see:
   - the same scene planned twice in different words;
   - an origin that is possible but implausible;
   - a motive that does not fit the person;
   - behaviour no one of that age, place, class and era shows;
   - a timeline that holds on dates but not in sense.
   Its findings quote the plan's own text.
-- [~] Findings carry a severity: `breaks-logic`, `strains`, or `note`. They are stored in `books/<B>/plan-logic.json` with the events and facts they name. A finding that names only closed chapters is a warning, as M158 does for the book design.
-- [~] Commands: `plan check BOOK` runs the planner if its plan is stale, then the replay, then the judge. `plan findings BOOK` lists the findings, and `plan waive PL-… --reason` records a person's waiver.
-- [~] Tests on a fictional plan with each defect planted: an arrival planned twice, an object with no origin, a name used before it is learned, a standing arrangement contradicted, an event with no motive, and a date that runs backwards. Each is found by the replay. A clean plan gives no finding. The judge's answer is parsed, anchored to the plan, and its severities respected.
+- [x] Findings carry a severity: `breaks-logic`, `strains`, or `note`. They are stored in `books/<B>/plan-logic.json` with the events and facts they name. A finding that names only closed chapters is a warning, as M158 does for the book design.
+- [x] Commands: `plan check BOOK` runs the planner if its plan is stale, then the replay, then the judge. `plan findings BOOK` lists the findings, and `plan waive PL-… --reason` records a person's waiver.
+- [x] Tests on a fictional plan with each defect planted: an arrival planned twice, an object with no origin, a name used before it is learned, a standing arrangement contradicted, an event with no motive, and a date that runs backwards. Each is found by the replay. A clean plan gives no finding. The judge's answer is parsed, anchored to the plan, and its severities respected.
+
+Result:
+- `_story_plan_findings(plan, names=, contracts=)` walks the events in book order (`_story_plan_walk`). The state holds the effects of the events before, plus an "assumed" overlay: a required fact the state lacks is taken as true from then on, so one gap gives one finding. Categories and severities:
+  - `precondition`, `breaks-logic`: a required value that does not agree with the state;
+  - `knowledge`, `breaks-logic`: a required `knows` not yet learned, unless the source is `holds`, canon or the timeline; the reason names the later event that teaches it;
+  - `object-origin`: held before its origin or given a second, different origin (`breaks-logic`), or held with no origin anywhere (`strains`, once per object);
+  - `planned-twice`: an effect equal to a value set by an earlier effect or stated by `holds`, canon or the timeline. `lives`, `knows`, `relation` and `origin` are `breaks-logic`; `has` and `habit` are `strains`;
+  - `state-gap`: an `unstated` requirement the state does not establish is `strains` (`note` for `at`). A CHR on stage with no `lives` fact is reported once per person per chapter: `strains` for the chapter's POV, `note` for anyone else;
+  - `motive`, `strains`: people on stage and an effect on `lives`, `has`, `relation` or `habit` with an empty motive;
+  - `timeline`: a backwards date within a chapter is `breaks-logic` when both dates carry a month or a season, and `strains` when they carry only a year. A chapter that opens before the previous one ends is one `strains` finding. Prologues, interludes and epilogues are not compared across chapters. No contract field marks a flashback.
+- Normalization (`_story_words`, `_story_values_agree`): CHR ids become canon names, accents are stripped, case is folded, punctuation is dropped, and en/it/fr/es articles are removed. Values agree when equal, when one is a contiguous word run inside the other, or when either is empty. `at` is never compared. Dates (`_story_when`): a 4-digit year narrowed by a month (en/it/fr/es/de) or a season; winter runs from January to February of the next year. Two dates clash only when the later one ends before the earlier one starts.
+- A finding is `{id, category, severity, chapter, events, facts, reason, source, signature, state}`, plus `quote` from the judge. The signature is sha256 of source, category, event ids and fact keys (`_plan_finding`).
+- `plan-judge` is in `ROLE_SPECS` at `("all", "high", 4)`, pinned by `ROLE_DEFAULT_MODELS` to `PLAN_JUDGE_MODEL = openrouter/google/gemini-4-hydrogen`, the sequence-checker's model. It is another family than the deepseek planner and already in the catalogue. `ROLE_BUDGETS` (60,000, 10,000), `REASONING_ROOM` 64,000, prompt `assets/prompts/plan-judge.md`. `_plan_judge_capsule` sends each event with the state before it, the replay's findings and the timeline. The context is the `summary`, `appearance` and `past` blocks of each person on stage, and every era's `summary`, `when` and `material`. Over `context.plan_judge_max_input_tokens` the events become one line each, then overlapping chapter windows (`_plan_judge_windows`). `_check_plan_judge` refuses an answer with no `findings` list; `_ask_checked`, shared with the story planner, asks again once. `_anchor_judge_finding` drops a finding with an unknown event, a quote not in those events (`_quote_in`), or a category or severity outside the lists.
+- `plan_check` takes the advance lock. It runs `_story_plan_pass`, the replay, then the judge. The judge is skipped when `checked.plan_hash` and `checked.judge_key` (prompt, pin, canon blocks, timeline) are unchanged, or while chapters are unplanned. A refused judge keeps its earlier findings that still anchor and sets `judge_key` to null. `_settle_plan_findings` reuses ids by signature and keeps waivers. It marks absent findings `gone` and keeps them, so an id is never reused. A finding on closed chapters only gets `closed: true`, and `breaks-logic` becomes `strains` with `found_severity`.
+- CLI: `plan check BOOK`, `plan findings BOOK [--all]`, `plan waive PL-<book>-NNNN --reason TEXT`. The id carries the book, as `continuity resolve` does. `references/plan.md` and `SKILL.md` document them. The story-planner prompt now says a required value is written as the state writes it.
+- New `tests/test_plan_check.py`, 30 tests, on the lighthouse apprentice fixture written as a plan:
+  - a clean plan gives no finding;
+  - each planted defect is found with its category and severity: the arrival planned twice, an object with no origin or held before it, knowledge used before it is learned, a standing arrangement contradicted, a missing motive, backward dates, an `unstated` fact, a person on stage with nowhere to live;
+  - the judge's answer is anchored, with unknown ids, bad quotes, categories and severities dropped;
+  - a malformed answer is asked again, and two refusals leave the replay's findings;
+  - an unchanged plan makes no judge call;
+  - closed-only findings are downgraded;
+  - a waiver survives a re-run, and a fixed finding is gone;
+  - `plan check` runs the planner when stale;
+  - windows overlap by one chapter;
+  - the CLI parses and prints;
+  - the role is registered.
+- `tests/test_roles.py`, `test_reasoning_room.py`, `test_writer_pin.py` and `test_release_surface.py` list the new role and commands.
+
+- **Suite 2089: OK.**
 
 ### M189 — The plan is clean before drafting, and a repair changes the plan
 

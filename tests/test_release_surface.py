@@ -33,6 +33,12 @@ class ReleaseSurfaceTests(unittest.TestCase):
             set(subcommands),
             {"init", "runtime", "migrate", "continuity", "add-book", "relate", "collection", "design", "plan", "run", "pause", "resume", "status", "reset", "restore", "adopt", "advance", "artifacts", "translate", "audit", "chorus", "export", "bakeoff", "revise", "humanize"},
         )
+        plan = next(action for action in subcommands["plan"]._actions if action.dest == "plan_command").choices
+        self.assertEqual(set(plan), {"state", "check", "findings", "waive"})
+        routes = (ROOT / "references" / "plan.md").read_text()
+        for name in plan:
+            self.assertIn(f"book-forge plan {name}", skill)
+            self.assertIn(f"`plan {name}", routes)
 
     def test_fresh_project_has_agent_config_but_no_claude_or_project_shell_dependency(self):
         bf = load_module()

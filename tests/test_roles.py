@@ -91,7 +91,7 @@ class RoleTopologyTests(unittest.TestCase):
         # a translation reread by the model that wrote it is approved, not audited.
         self.assertEqual(
             set(files),
-            set(expected) | expected_chorus | expected_writers | expected_translators | expected_revisers | {"translation-critic", "locale-reader", "locale-reviser", "continuity-extractor", "continuity-checker", "continuity-reviser", "sequence-checker", "story-planner"},
+            set(expected) | expected_chorus | expected_writers | expected_translators | expected_revisers | {"translation-critic", "locale-reader", "locale-reviser", "continuity-extractor", "continuity-checker", "continuity-reviser", "sequence-checker", "story-planner", "plan-judge"},
         )
         critic = files["translation-critic"]
         self.assertIn(f"model: {self.bf.CHORUS_SYNTHESIZER}", critic)
@@ -120,6 +120,7 @@ class RoleTopologyTests(unittest.TestCase):
         catalogue = _project_catalogue(self.bf) + [self.bf.SEQUENCE_CHECKER_MODEL]
         self.assertEqual(set(config["provider"]["openrouter"]["models"]), {m.split("/", 1)[1] for m in catalogue})
         self.assertIn(f"model: {self.bf.SEQUENCE_CHECKER_MODEL}\n", files["sequence-checker"])
+        self.assertIn(f"model: {self.bf.PLAN_JUDGE_MODEL}\n", files["plan-judge"])
 
     def test_local_runtime_has_required_model_and_json_sessions(self):
         report = self.bf.verify_runtime(self.project)

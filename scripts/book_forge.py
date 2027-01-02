@@ -123,6 +123,12 @@ ROLE_SPECS = {
     # and the facts it changes (M187). It writes no prose. On the project model at
     # `high`, the effort the roles that reason over a whole chapter run at.
     "story-planner": ("all", "high", 4),
+    # It reads the whole replayed story plan with the canon rows of the people on
+    # stage and the eras, and flags what a replay of facts cannot see: a scene
+    # planned twice in other words, an implausible origin, a motive or behaviour that
+    # does not fit the person, a sequence that holds on dates and not in sense
+    # (M188). Pinned to PLAN_JUDGE_MODEL, another family than the planner's.
+    "plan-judge": ("all", "high", 4),
     "judge": ("all", "max", 6),
     "book-forge-smoke": ("primary", "low", 3),
 }
@@ -276,9 +282,16 @@ CHORUS_MODEL_CONFIGS: dict[str, dict[str, object]] = {
         "limit": {"context": 1048576, "output": 262144},
     },
 }
-# The one role whose default pin is not MODEL by its own measurement, not by a
+# The sequence-checker's default pin, chosen by its own measurement, not by a
 # project's choice: `roles.sequence-checker` in book-forge.yaml still overrides it.
 SEQUENCE_CHECKER_MODEL = "openrouter/google/gemini-4-hydrogen"
+# The plan judge's pin (M188). It reads the whole plan for order, repetition and
+# plausibility, the defects the sequence-checker's bench chose this model for, and
+# it is of another family than the project model that writes the plan, so it does
+# not share the planner's blind spots. `roles.plan-judge` still overrides it.
+PLAN_JUDGE_MODEL = SEQUENCE_CHECKER_MODEL
+# The roles whose default pin is a model of their own rather than the project's.
+ROLE_DEFAULT_MODELS = {"sequence-checker": SEQUENCE_CHECKER_MODEL, "plan-judge": PLAN_JUDGE_MODEL}
 # The reads a second model makes beside a role's own, with the role's prompt (M167).
 # On a pilot project's 207 reviewed records, one read of each model together found
 # 16 of 46 English items where the sequence-checker's read found 11, and 26 of 147
@@ -512,7 +525,7 @@ def _role_pin(config: dict[str, object] | None, role: str) -> tuple[str, str]:
         raise BookForgeError(f"Role cannot run headlessly: {role}")
     if role == "translation-critic":
         return _translation_critic_pin(config, _role_pin(config, "translator")[0])
-    model, variant = (SEQUENCE_CHECKER_MODEL if role == "sequence-checker" else _project_model(config)), ROLE_SPECS[role][1]
+    model, variant = ROLE_DEFAULT_MODELS.get(role) or _project_model(config), ROLE_SPECS[role][1]
     override = _role_overrides(config).get(role)
     # Each role is pinned on its own, model and effort; no role inherits either from
     # another. The reviser once followed an overridden writer's whole pin, and with
@@ -4963,7 +4976,7 @@ OPENCODE_OUTPUT_TOKEN_MAX_ENV = "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX"
 # On 2026-11-01 a writer on DeepSeek V4.1 Flash 1017 at `high` used all 38,000 tokens on reasoning and returned no answer, twice, on one chapter.
 # The reviser at `low` already reached 31,264 of the 32,000 default (table above); since
 # M101 it runs at `medium`, and is given the room the other roles at `medium` have.
-REASONING_ROOM = {"technical-editor": 64000, "writer": 64000, "reviser": 64000, "translator": 64000, "locale-reader": 64000, "locale-reviser": 64000, "canon-auditor": 96000, "continuity-checker": 64000, "continuity-extractor": 64000, "continuity-reviser": 64000, "sequence-checker": 64000, "story-planner": 64000}
+REASONING_ROOM = {"technical-editor": 64000, "writer": 64000, "reviser": 64000, "translator": 64000, "locale-reader": 64000, "locale-reviser": 64000, "canon-auditor": 96000, "continuity-checker": 64000, "continuity-extractor": 64000, "continuity-reviser": 64000, "sequence-checker": 64000, "story-planner": 64000, "plan-judge": 64000}
 
 # The most estimated tokens of what the later chapters of a book reveal, as a chapter's
 # sequence check is handed it (`_later_reveals`, M171). On a pilot project
@@ -4998,6 +5011,9 @@ ROLE_BUDGETS = {
     # One contract, its canon, the timeline and the story state of every chapter
     # before it in; one event per beat out, each with its facts.
     "story-planner": (40000, 12000),
+    # The whole replayed plan in, as events with the state before each or, past
+    # this ceiling, one line per event; up to PLAN_JUDGE_MAX_FINDINGS findings out.
+    "plan-judge": (60000, 10000),
     # It returns the whole chapter and a record of every sentence it rewrote, so its
     # allowance is the translator's with room for the record.
     "locale-reviser": (16000, 7000),
@@ -25829,10 +25845,18 @@ def _replay_story_plan(plan_events: list[dict[str, object]]) -> dict[tuple[str, 
     M188's checks read the state before each event from this fold."""
     state: dict[tuple[str, str, str], dict[str, str]] = {}
     for event in plan_events:
-        for fact in event.get("effects") or []:
-            if isinstance(fact, dict) and fact.get("fact") in STORY_FACTS:
-                state[_story_fact_key(fact)] = {"value": _story_fact_value(fact), "event": str(event.get("id") or "")}
+        _apply_story_effects(state, event)
     return state
+
+
+def _story_facts(event: dict[str, object], field: str) -> list[dict[str, object]]:
+    """An event's `requires` or `effects`, the facts of the vocabulary only."""
+    return [fact for fact in event.get(field) or [] if isinstance(fact, dict) and fact.get("fact") in STORY_FACTS]  # type: ignore[union-attr]
+
+
+def _apply_story_effects(state: dict[tuple[str, str, str], dict[str, str]], event: dict[str, object]) -> None:
+    for fact in _story_facts(event, "effects"):
+        state[_story_fact_key(fact)] = {"value": _story_fact_value(fact), "event": str(event.get("id") or "")}
 
 
 def _story_plan_events(plan: dict[str, object]) -> list[dict[str, object]]:
@@ -26063,40 +26087,52 @@ def _counting_runner(runner, counter: list[int]):
 def _ask_story_planner(
     root: Path, book_id: str, chapter_id: str, capsule: dict[str, object], imports: list[str], runner, check,
 ) -> dict[str, object]:
-    """One chapter's plan entry, asked through the plan and checked (M187).
+    """One chapter's plan entry, asked through the plan and checked (M187)."""
+    return _ask_checked(
+        root, STORY_PLANNER, f"PLAN-{book_id}-{chapter_id}", chapter_id, capsule, imports, runner, check,
+        refused=StoryPlanRefused, what="plan answer", kept="story plan entry kept",
+    )
 
-    An answer that is not JSON, or that fails `check`, is asked again with the
-    problems under `repair`, up to STORY_PLAN_ASKS asks. Then StoryPlanRefused."""
-    task_id = f"PLAN-{book_id}-{chapter_id}"
+
+def _ask_checked(
+    root: Path, role: str, task_id: str, label: str, capsule: dict[str, object], imports: list[str], runner, check,
+    *, refused: type[BookForgeError], what: str, kept: str,
+) -> dict[str, object]:
+    """One answer of `role`, asked through the plan and kept only once `check` passes it.
+
+    `check` takes the parsed answer and returns what to keep and the reasons it
+    cannot be kept. An answer that is not JSON, or that fails `check`, is asked
+    again with the problems under `repair`, up to STORY_PLAN_ASKS asks. Then
+    `refused` is raised with the last problems."""
     problems: list[str] = []
     for ask in range(1, STORY_PLAN_ASKS + 1):
         asked = dict(capsule)
         if problems:
             asked["repair"] = {"attempt": ask, "problems": problems[:STORY_PROBLEMS_SHOWN]}
         if not any(task["id"] == task_id for task in _load_plan(root)["tasks"]):
-            add_task(root, task_id, STORY_PLANNER, priority=85, outputs=[])
+            add_task(root, task_id, role, priority=85, outputs=[])
         else:
             _reopen_task(root, task_id)
         claim = None
         try:
             envelope = build_envelope(
-                root, role=STORY_PLANNER, task_capsule=asked, imports=imports, state={}, tools=[],
-                max_output_tokens=ROLE_BUDGETS[STORY_PLANNER][1],
+                root, role=role, task_capsule=asked, imports=imports, state={}, tools=[],
+                max_output_tokens=ROLE_BUDGETS[role][1],
             )
             claim = claim_task(root, task_id, request_hash=str(envelope["hash"]))
             attempt_dir = Path(claim["capsule"]).parent
-            result = _ask_past_empty(runner, STORY_PLANNER, envelope, attempt_dir, *_role_ladder(root, STORY_PLANNER), asks=2, only_lower=True)
+            result = _ask_past_empty(runner, role, envelope, attempt_dir, *_role_ladder(root, role), asks=2, only_lower=True)
             mark_provider_accepted(root, claim["attempt"], str(result.get("session_id") or ""))
             try:
                 entry, problems = check(_parse_contract_json(str(result["text"])))
             except MalformedAnswer as unreadable:
                 entry, problems = {}, [str(unreadable)]
             if not problems:
-                _release_claim(root, claim["attempt"], note="story plan entry kept", result=result, envelope=envelope)
+                _release_claim(root, claim["attempt"], note=kept, result=result, envelope=envelope)
                 return entry
             _set_attempt_failure(root, claim["attempt"], block=False, reason="; ".join(problems)[:200])
             claim = None
-            print(f"[story-planner] {chapter_id}: answer {ask}/{STORY_PLAN_ASKS} refused: {problems[0][:160]}", file=sys.stderr)
+            print(f"[{role}] {label}: answer {ask}/{STORY_PLAN_ASKS} refused: {problems[0][:160]}", file=sys.stderr)
         except Exception as failed:
             if claim is not None:
                 try:
@@ -26104,8 +26140,8 @@ def _ask_story_planner(
                 except BookForgeError:
                     pass
             raise
-    raise StoryPlanRefused(
-        f"{chapter_id}: the plan answer was refused {STORY_PLAN_ASKS} times: " + "; ".join(problems[:3])
+    raise refused(
+        f"{label}: the {what} was refused {STORY_PLAN_ASKS} times: " + "; ".join(problems[:3])
         + (f" (and {len(problems) - 3} more)" if len(problems) > 3 else "")
     )
 
@@ -26244,6 +26280,761 @@ def _story_plan_pass(root: Path, book_id: str, runner) -> dict[str, object]:
     }
 
 
+# --- plan check ------------------------------------------------------------------
+#
+# The story plan records the beats as written, contradictions included (M187). The
+# plan check replays it in book order and flags the events that do not hold: a
+# fact an event needs that the state before it contradicts, an effect already
+# true, an object or a knowledge item used before the plan gives it, an acting
+# event with no motive, a date that runs backwards (M188). A `plan-judge` call then
+# reads the replayed plan for what code cannot see. The findings are stored in
+# `books/<B>/plan-logic.json`, and a person may waive one.
+
+PLAN_JUDGE = "plan-judge"
+PLAN_LOGIC_FILE = "plan-logic.json"
+PLAN_SEVERITIES = ("breaks-logic", "strains", "note")
+PLAN_REPLAY_CATEGORIES = ("precondition", "state-gap", "planned-twice", "object-origin", "knowledge", "motive", "timeline")
+PLAN_JUDGE_CATEGORIES = ("planned-twice", "object-origin", "motive", "behaviour", "timeline")
+PLAN_JUDGE_MAX_FINDINGS = 40
+# The canon blocks the judge reads for each person on stage: who they are, and
+# what gives their age, place and class. And the blocks of each era.
+PLAN_JUDGE_PERSON_BLOCKS = ("summary", "appearance", "past")
+PLAN_JUDGE_ERA_BLOCKS = ("summary", "when", "material")
+# What the judge key covers besides the prompt, the pin and the canon: a change to
+# the capsule's shape asks the judge again.
+PLAN_JUDGE_CAPSULE_VERSION = 1
+# Facts an event can change without the plan recording the change: people move
+# between scenes. The replay does not compare them (see `_story_plan_findings`).
+_STORY_TRANSIENT_FACTS = frozenset({"at"})
+# An effect already true is a second arrival, a second learning, a first meeting
+# again or an object coming into being twice. Holding an object or a standing
+# arrangement again can be a plain restatement, so it strains and does not break.
+_STORY_TWICE_SEVERITY = {"lives": "breaks-logic", "knows": "breaks-logic", "relation": "breaks-logic", "origin": "breaks-logic", "has": "strains", "habit": "strains"}
+# The facts whose change is something a person does: an event that changes one of
+# them for a person acts, and an acting event carries a motive.
+_STORY_ACTING_FACTS = frozenset({"lives", "has", "relation", "habit"})
+# Articles dropped before two values are compared, in the languages a plan is
+# commonly written in. Values are free text, so the comparison is deliberately loose.
+_STORY_ARTICLES = frozenset({
+    "the", "a", "an",
+    "il", "lo", "la", "i", "gli", "le", "l", "un", "uno", "una",
+    "les", "des", "une",
+    "el", "los", "las",
+})
+_STORY_MONTHS = {
+    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "april": 4, "apr": 4, "may": 5,
+    "june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8, "september": 9, "sep": 9,
+    "october": 10, "oct": 10, "november": 11, "nov": 11, "december": 12, "dec": 12,
+    "gennaio": 1, "febbraio": 2, "marzo": 3, "aprile": 4, "maggio": 5, "giugno": 6,
+    "luglio": 7, "agosto": 8, "settembre": 9, "ottobre": 10, "novembre": 11, "dicembre": 12,
+    "janvier": 1, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5, "juin": 6,
+    "juillet": 7, "aout": 8, "septembre": 9, "octobre": 10, "decembre": 12,
+    "enero": 1, "febrero": 2, "abril": 4, "mayo": 5, "junio": 6, "julio": 7,
+    "septiembre": 9, "setiembre": 9, "octubre": 10, "noviembre": 11, "diciembre": 12,
+    "januar": 1, "februar": 2, "marz": 3, "juni": 6, "juli": 7, "oktober": 10, "dezember": 12,
+}
+# A season as its first and last month. Winter runs from January of its year to
+# February of the next, because "winter 1931" can be either end of 1931.
+_STORY_SEASONS = {
+    "spring": (3, 5), "summer": (6, 8), "autumn": (9, 11), "fall": (9, 11), "winter": (1, 14),
+    "primavera": (3, 5), "estate": (6, 8), "autunno": (9, 11), "inverno": (1, 14),
+    "printemps": (3, 5), "ete": (6, 8), "automne": (9, 11), "hiver": (1, 14),
+    "verano": (6, 8), "otono": (9, 11), "invierno": (1, 14),
+    "fruhling": (3, 5), "sommer": (6, 8), "herbst": (9, 11),
+}
+_STORY_YEAR = re.compile(r"(?<!\d)([12]\d{3})(?!\d)")
+
+
+class PlanJudgeRefused(BookForgeError):
+    """The plan judge's answer refused on every ask (M188)."""
+
+
+def _plan_logic_path(root: Path, book_id: str) -> Path:
+    return root / "books" / book_id / PLAN_LOGIC_FILE
+
+
+def _load_plan_logic(root: Path, book_id: str) -> dict[str, object]:
+    path = _plan_logic_path(root, book_id)
+    value = _read_json(path) if path.is_file() else {}
+    checked = value.get("checked") if isinstance(value.get("checked"), dict) else {}
+    return {
+        "schema": 1,
+        "book": book_id,
+        "checked": {"plan_hash": checked.get("plan_hash"), "judge_key": checked.get("judge_key")},
+        "findings": [row for row in value.get("findings") or [] if isinstance(row, dict) and row.get("id")],
+    }
+
+
+def _story_words(value: object, names: dict[str, str] | None = None) -> tuple[str, ...]:
+    """A value as the plan check compares it: each CHR id replaced by the person's
+    canon name, accents and case folded, punctuation dropped, articles removed."""
+    text = value if isinstance(value, str) else ""
+    if names:
+        text = _STORY_CHARACTER_ID.sub(lambda found: names.get(found.group(0), found.group(0)), text)
+    text = "".join(char for char in unicodedata.normalize("NFKD", text) if not unicodedata.combining(char)).casefold()
+    return tuple(word for word in re.findall(r"[^\W_]+", text) if word not in _STORY_ARTICLES)
+
+
+def _story_values_agree(first: tuple[str, ...], second: tuple[str, ...]) -> bool:
+    """Whether two normalized values can name the same thing.
+
+    They agree when they are equal, when one runs whole inside the other ("the net
+    loft" inside "the room over the net loft"), or when either is empty. Anything
+    else is a clear mismatch: the check cannot tell a paraphrase from a
+    contradiction, so it flags only what shares no such run of words."""
+    if not first or not second:
+        return True
+    short, long = sorted((first, second), key=len)
+    return any(long[start:start + len(short)] == short for start in range(len(long) - len(short) + 1))
+
+
+def _story_when(value: object) -> tuple[int, int, str] | None:
+    """A `when` as (first month, last month, precision), months counted from year 0.
+
+    The year is a four-digit number; two different years make a span of whole
+    years. A month name narrows it to that month, several month names to the
+    months between them, and a season name to its months. Precision is `month`,
+    `season` or `year`. None when the text names no year."""
+    raw = value if isinstance(value, str) else ""
+    years = sorted({int(year) for year in _STORY_YEAR.findall(raw)})
+    if not years:
+        return None
+    if len(years) > 1:
+        return years[0] * 12, years[-1] * 12 + 11, "year"
+    base = years[0] * 12
+    words = _story_words(raw)
+    months = sorted({_STORY_MONTHS[word] for word in words if word in _STORY_MONTHS})
+    if months:
+        return base + months[0] - 1, base + months[-1] - 1, "month" if len(months) == 1 else "season"
+    seasons = {_STORY_SEASONS[word] for word in words if word in _STORY_SEASONS}
+    if len(seasons) == 1:
+        first, last = next(iter(seasons))
+        return base + first - 1, base + last - 1, "season"
+    return base, base + 11, "year"
+
+
+def _story_plan_walk(plan_events: list[dict[str, object]]):
+    """Each event with the story state before it, as `(event, state, assumed)`.
+
+    `state` is what `_replay_story_plan` folds: the effects of the events before.
+    `assumed` holds each fact an earlier event required while the state did not
+    hold it yet (stated by `holds`, by canon, or nowhere), taken as true from then
+    on. Both are live: read them before asking for the next event."""
+    state: dict[tuple[str, str, str], dict[str, str]] = {}
+    assumed: dict[tuple[str, str, str], dict[str, str]] = {}
+    for event in plan_events:
+        yield event, state, assumed
+        for fact in _story_facts(event, "requires"):
+            key = _story_fact_key(fact)
+            if key not in state and key not in assumed:
+                assumed[key] = {"value": _story_fact_value(fact), "event": str(event.get("id") or ""), "source": str(fact.get("source") or "unstated")}
+        _apply_story_effects(state, event)
+
+
+def _story_source_states(held: dict[str, str] | None) -> bool:
+    """Whether an assumed fact was stated: by `holds`, by canon or by the timeline."""
+    source = str((held or {}).get("source") or "unstated")
+    return held is not None and source != "unstated" and not source.startswith("EV-")
+
+
+def _story_state_row(key: tuple[str, str, str], held: dict[str, str]) -> dict[str, str]:
+    name, subject, third = key
+    row = {"fact": name, "subject": subject}
+    if third:
+        row["other" if name == "relation" else "object"] = third
+    row["value"] = held["value"]
+    row["since"] = held["event"]
+    return row
+
+
+def _story_fact_label(fact: dict[str, object]) -> str:
+    name, subject, third = _story_fact_key(fact)
+    words = [name, subject] + ([third] if third else [])
+    value = _story_fact_value(fact)
+    return " ".join(words) + (f" = {value!r}" if value and value not in {"yes"} else "")
+
+
+def _plan_finding(
+    source: str, category: str, severity: str, chapter: str, events: list[str],
+    facts: list[dict[str, object]], keys: list[object], reason: str,
+) -> dict[str, object]:
+    """One finding before it has an id. Its signature is a hash of where it comes
+    from, its category, its events and the fact keys it concerns, so a re-run of
+    the same plan gives the same signature and keeps the id and any waiver."""
+    return {
+        "category": category, "severity": severity, "chapter": chapter, "events": events, "facts": facts,
+        "reason": reason, "source": source, "state": "open",
+        "signature": _sha256_bytes(_json_bytes([source, category, events, keys]))[:16],
+    }
+
+
+def _story_plan_findings(
+    plan: dict[str, object], *, names: dict[str, str] | None = None, contracts: dict[str, dict[str, object]] | None = None,
+) -> list[dict[str, object]]:
+    """The events of a story plan that do not hold, found by replaying it in book order (M188).
+
+    Values are compared normalized (`_story_words`) and loosely (`_story_values_agree`).
+    `at` is not compared: people move between scenes without an event. `names` maps
+    CHR ids to canon names; `contracts` maps chapter ids to contracts, for the POV and
+    the chapter kind. Each finding is `_plan_finding`'s, without an id. The kinds:
+
+    - precondition (breaks-logic): a required fact whose key the state holds with a
+      value that does not agree;
+    - knowledge (breaks-logic): a required `knows` the subject has not learned, unless
+      `holds` or canon states it;
+    - object-origin: an object held or given up before the event that gives its origin
+      (breaks-logic), one that never gets an origin (strains, once per object), and a
+      second origin that differs from the first (breaks-logic);
+    - planned-twice: an effect whose key already holds the same normalized value,
+      set by an earlier effect or required with the source `holds` or a canon or
+      timeline row (`_STORY_TWICE_SEVERITY`), and an origin given twice with the same value;
+    - state-gap: a required fact with the source `unstated` that the state does not
+      already establish (strains, `note` for `at`); and a person on stage (a CHR id in
+      `who`) with no `lives` fact in the state, the event's requires or its effects,
+      once per person per chapter (strains for the chapter's POV, `note` otherwise);
+    - motive (strains): an event with people in `who` and an effect that changes
+      `lives`, `has`, `relation` or `habit` for a person, with no motive;
+    - timeline: within a chapter, an event dated wholly before the dated event before
+      it (breaks-logic when both carry a month or a season, strains otherwise); and a
+      chapter whose first dated event is wholly before the last dated event of the
+      chapter before it (strains: no contract field marks a flashback). A prologue,
+      an interlude or an epilogue (`chapter_kind`) is not compared with its neighbours.
+    """
+    names = names or {}
+    contracts = contracts or {}
+    events = _story_plan_events(plan)
+    first_origin: dict[str, int] = {}
+    learned: dict[tuple[str, str], int] = {}
+    for index, event in enumerate(events):
+        for fact in _story_facts(event, "effects"):
+            if fact["fact"] == "origin":
+                first_origin.setdefault(str(fact.get("subject") or ""), index)
+            if fact["fact"] == "knows" and _story_fact_value(fact) == "yes":
+                learned.setdefault((str(fact.get("subject") or ""), str(fact.get("object") or "")), index)
+    findings: list[dict[str, object]] = []
+    seen: set[str] = set()
+
+    def add(*args) -> None:
+        finding = _plan_finding("replay", *args)
+        if finding["signature"] not in seen:
+            seen.add(str(finding["signature"]))
+            findings.append(finding)
+
+    used: set[str] = set()
+    gaps: set[tuple[str, str]] = set()
+    origins: dict[str, list[tuple[str, tuple[str, ...], str]]] = {}
+    chapter_now: str | None = None
+    chapter_exempt = False
+    last_in_chapter: tuple[tuple[int, int, str], dict[str, object]] | None = None
+    last_of_book: tuple[tuple[int, int, str], dict[str, object]] | None = None
+
+    def object_use(obj: str, index: int, event: dict[str, object], fact: dict[str, object]) -> None:
+        if not obj or obj in used:
+            return
+        used.add(obj)
+        event_id, chapter = str(event["id"]), str(event.get("chapter") or "")
+        origin_at = first_origin.get(obj)
+        if origin_at is None:
+            add("object-origin", "strains", chapter, [event_id], [dict(fact)], [["origin", obj, ""]],
+                f"{obj} is held at {event_id} and no event of the plan gives where it came from")
+        elif origin_at > index:
+            origin_event = events[origin_at]
+            add("object-origin", "breaks-logic", chapter, [event_id, str(origin_event["id"])], [dict(fact)], [["origin", obj, ""]],
+                f"{obj} is held at {event_id}, before {origin_event['id']} gives where it came from")
+
+    for index, (event, state, assumed) in enumerate(_story_plan_walk(events)):
+        event_id, chapter = str(event.get("id") or ""), str(event.get("chapter") or "")
+        contract = contracts.get(chapter) or {}
+
+        def held(key: tuple[str, str, str]) -> dict[str, str] | None:
+            return state.get(key) or assumed.get(key)
+
+        requires, effects = _story_facts(event, "requires"), _story_facts(event, "effects")
+        for fact in requires:
+            key = _story_fact_key(fact)
+            name, subject, third = key
+            value = _story_fact_value(fact)
+            source = str(fact.get("source") or "unstated")
+            before = held(key)
+            agrees = before is not None and _story_values_agree(_story_words(value, names), _story_words(before["value"], names))
+            covered = False
+            if name == "knows" and value == "yes" and before is None and (source == "unstated" or source.startswith("EV-")):
+                later = learned.get((subject, third))
+                tail = f"; the plan gives it only at {events[later]['id']}" if later is not None and later > index else "; no event of the plan gives it"
+                add("knowledge", "breaks-logic", chapter,
+                    [event_id] + ([str(events[later]["id"])] if later is not None and later > index else []),
+                    [dict(fact)], [list(key)], f"{event_id} needs {subject} to know {third} before {subject} learns it{tail}")
+                covered = True
+            elif before is not None and name not in _STORY_TRANSIENT_FACTS and not agrees:
+                add("precondition", "breaks-logic", chapter, [before["event"], event_id], [dict(fact), _story_state_row(key, before)], [list(key)],
+                    f"{event_id} needs {_story_fact_label(fact)}; the state before it has {before['value']!r}, from {before['event']}")
+                covered = True
+            if name == "has":
+                object_use(third, index, event, fact)
+            if source == "unstated" and not covered and not agrees:
+                add("state-gap", "note" if name in _STORY_TRANSIENT_FACTS else "strains", chapter, [event_id], [dict(fact)], [list(key)],
+                    f"{event_id} needs {_story_fact_label(fact)} and nothing in the plan, the contract's holds or canon states it")
+        for fact in effects:
+            key = _story_fact_key(fact)
+            name, subject, third = key
+            words = _story_words(_story_fact_value(fact), names)
+            if name == "origin":
+                earlier = origins.get(subject) or []
+                same = next((row for row in earlier if row[1] == words), None)
+                if same is not None:
+                    add("planned-twice", "breaks-logic", chapter, [same[0], event_id], [dict(fact)], [list(key)],
+                        f"{subject} is given the same origin twice, at {same[0]} and at {event_id}")
+                elif earlier:
+                    add("object-origin", "breaks-logic", chapter, [earlier[0][0], event_id], [dict(fact)], [list(key)],
+                        f"{subject} comes from {earlier[0][2]!r} at {earlier[0][0]} and from {_story_fact_value(fact)!r} at {event_id}")
+                origins.setdefault(subject, []).append((event_id, words, _story_fact_value(fact)))
+                continue
+            # An effect repeats a required fact only when something stated that fact. A
+            # requirement nothing stated, or one an earlier event failed to give, was
+            # flagged where it was required, and this effect is the event that gives it.
+            before = state.get(key) or (assumed.get(key) if _story_source_states(assumed.get(key)) else None)
+            if name not in _STORY_TRANSIENT_FACTS and before is not None and _story_words(before["value"], names) == words:
+                add("planned-twice", _STORY_TWICE_SEVERITY[name], chapter, [before["event"], event_id],
+                    [dict(fact), _story_state_row(key, before)], [list(key)],
+                    f"{event_id} makes {_story_fact_label(fact)} true, and it is already true since {before['event']}")
+            if name == "has":
+                object_use(third, index, event, fact)
+        for person in event.get("who") or []:  # type: ignore[union-attr]
+            if not isinstance(person, str) or not _STORY_CHARACTER_ID.fullmatch(person) or (person, chapter) in gaps:
+                continue
+            key = ("lives", person, "")
+            stated = any(_story_fact_key(fact) == key for fact in requires + effects)
+            if held(key) is None and not stated:
+                gaps.add((person, chapter))
+                add("state-gap", "strains" if contract.get("pov") == person else "note", chapter, [event_id],
+                    [{"fact": "lives", "subject": person}], [list(key)],
+                    f"{person} is on stage at {event_id} and the plan does not say where {person} lives")
+        acting = [fact for fact in effects if fact["fact"] in _STORY_ACTING_FACTS and not str(fact.get("subject") or "").startswith("OBJ-")]
+        if event.get("who") and acting and not str(event.get("motive") or "").strip():
+            add("motive", "strains", chapter, [event_id], [dict(fact) for fact in acting], [["motive"]],
+                f"{event_id} changes {', '.join(_story_fact_label(fact) for fact in acting)} and gives no motive")
+        if chapter != chapter_now:
+            if chapter_now is not None and not chapter_exempt and last_in_chapter is not None:
+                last_of_book = last_in_chapter
+            chapter_now, last_in_chapter = chapter, None
+            chapter_exempt = contract.get("chapter_kind") in CHAPTER_EXEMPT_KINDS
+        when = _story_when(event.get("when"))
+        if when is None:
+            continue
+        if last_in_chapter is None:
+            if not chapter_exempt and last_of_book is not None and when[1] < last_of_book[0][0]:
+                previous = last_of_book[1]
+                add("timeline", "strains", chapter, [str(previous["id"]), event_id],
+                    [{"fact": "when", "value": previous.get("when")}, {"fact": "when", "value": event.get("when")}], [["when"]],
+                    f"{chapter} opens in {event.get('when')!r}, before {previous.get('when')!r} where {previous.get('chapter')} ends; "
+                    "no contract field marks a chapter as a flashback")
+        elif when[1] < last_in_chapter[0][0]:
+            previous = last_in_chapter[1]
+            fully = when[2] != "year" and last_in_chapter[0][2] != "year"
+            add("timeline", "breaks-logic" if fully else "strains", chapter, [str(previous["id"]), event_id],
+                [{"fact": "when", "value": previous.get("when")}, {"fact": "when", "value": event.get("when")}], [["when"]],
+                f"{event_id} is dated {event.get('when')!r}, before {previous['id']} at {previous.get('when')!r} in the same chapter")
+        last_in_chapter = (when, event)
+    return findings
+
+
+def _story_character_names(root: Path) -> dict[str, str]:
+    """Each canon character's name, from its file's `# ...` heading, by CHR id."""
+    names: dict[str, str] = {}
+    for path in sorted((root / "universe" / "canon" / "characters").glob("CHR-*.md")):
+        heading = re.search(r"^#\s+(.+?)\s*$", path.read_text(encoding="utf-8"), re.MULTILINE)
+        if heading and _STORY_CHARACTER_ID.fullmatch(path.stem):
+            names[path.stem] = heading.group(1).strip()
+    return names
+
+
+def _story_plan_hash(plan: dict[str, object]) -> str:
+    """What the plan says: its events and items, without the cache keys."""
+    return _sha256_bytes(_json_bytes({
+        "chapters": [{"chapter": entry.get("chapter"), "events": entry.get("events")} for entry in plan.get("chapters") or []],  # type: ignore[union-attr]
+        "knowledge": plan.get("knowledge"), "objects": plan.get("objects"),
+    }))
+
+
+def _story_event_text(event: dict[str, object]) -> str:
+    """The plan's own text of one event, as a judge's quote must come from it."""
+    parts = [str(event.get(field) or "") for field in ("when", "where", "summary", "motive")]
+    parts.extend(str(person) for person in event.get("who") or [])  # type: ignore[union-attr]
+    for field in ("requires", "effects"):
+        for fact in _story_facts(event, field):
+            parts.extend(str(fact.get(name) or "") for name in ("value", "object", "other"))
+    return "\n".join(part for part in parts if part)
+
+
+def _story_event_line(event: dict[str, object]) -> str:
+    """One event as a single line, for a plan too long to give whole."""
+    needs = "; ".join(_story_fact_label(fact) + f" [{fact.get('source') or 'unstated'}]" for fact in _story_facts(event, "requires"))
+    makes = "; ".join(_story_fact_label(fact) for fact in _story_facts(event, "effects"))
+    return " | ".join([
+        str(event.get("id") or ""), str(event.get("when") or ""), str(event.get("where") or ""),
+        ", ".join(str(person) for person in event.get("who") or []),  # type: ignore[union-attr]
+        str(event.get("summary") or ""), f"motive: {event.get('motive') or '-'}", f"needs: {needs or '-'}", f"makes: {makes or '-'}",
+    ])
+
+
+def _plan_judge_events(plan_events: list[dict[str, object]], *, lines: bool) -> list[object]:
+    """The events for the judge: whole, each with the state rows before it that
+    concern the people, objects and items it names; or one line each."""
+    if lines:
+        return [_story_event_line(event) for event in plan_events]
+    rows: list[object] = []
+    for event, state, assumed in _story_plan_walk(plan_events):
+        named = {str(person) for person in event.get("who") or []}  # type: ignore[union-attr]
+        for field in ("requires", "effects"):
+            for fact in _story_facts(event, field):
+                named.update(str(fact.get(name) or "") for name in ("subject", "object", "other"))
+        named.discard("")
+        view = {**assumed, **state}
+        before = [
+            _story_state_row(key, view[key]) for key in sorted(view)
+            if key[1] in named or key[2] in named
+        ]
+        rows.append({
+            **{field: event.get(field) for field in ("id", "chapter", "when", "where", "who", "summary", "motive", "requires", "effects")},
+            "before": before,
+        })
+    return rows
+
+
+def _plan_judge_imports(index: dict[str, object], plan_events: list[dict[str, object]]) -> list[str]:
+    """The canon blocks the judge reads: each person on stage's summary, appearance
+    and past where they exist, and every era's summary, date and material."""
+    people = sorted({str(person) for event in plan_events for person in event.get("who") or [] if _STORY_CHARACTER_ID.fullmatch(str(person))})  # type: ignore[union-attr]
+    blocks = index["blocks"]  # type: ignore[index]
+    imports = [f"{person}#{block}" for person in people for block in PLAN_JUDGE_PERSON_BLOCKS if f"{person}#{block}" in blocks]
+    eras = sorted({block.split("#", 1)[0] for block in blocks if block.startswith("ERA-")})
+    imports += [f"{era}#{block}" for era in eras for block in PLAN_JUDGE_ERA_BLOCKS if f"{era}#{block}" in blocks]
+    return imports
+
+
+def _plan_judge_key(root: Path, index: dict[str, object], imports: list[str], timeline: object) -> str:
+    """What the judge reads besides the plan: its prompt, its pin, the canon blocks, the timeline."""
+    prompt = Path(__file__).resolve().parents[1] / "assets" / "prompts" / f"{PLAN_JUDGE}.md"
+    return _sha256_bytes(_json_bytes({
+        "prompt": _sha256_bytes(prompt.read_bytes()) if prompt.is_file() else "",
+        "pin": list(_role_pin(_project_config(root), PLAN_JUDGE)),
+        "canon": {block: index["blocks"][block]["hash"] for block in _close_imports(index, imports)},  # type: ignore[index]
+        "timeline": timeline,
+        "capsule": PLAN_JUDGE_CAPSULE_VERSION,
+    }))
+
+
+def _anchor_judge_finding(row: object, events_by_id: dict[str, dict[str, object]], order: dict[str, int]) -> tuple[dict[str, object] | None, str]:
+    """A judge finding kept only when it anchors in the plan, or None and why not.
+
+    Its category and severity are among the judge's own, it names at least one
+    event and only events of the plan, it gives a reason, and its quote is in the
+    text of one of the events it names (`_quote_in`)."""
+    if not isinstance(row, dict):
+        return None, "a finding is not an object"
+    category, severity = str(row.get("category") or ""), str(row.get("severity") or "")
+    if category not in PLAN_JUDGE_CATEGORIES:
+        return None, f"category {category!r} is not one of {', '.join(PLAN_JUDGE_CATEGORIES)}"
+    if severity not in PLAN_SEVERITIES:
+        return None, f"severity {severity!r} is not one of {', '.join(PLAN_SEVERITIES)}"
+    named = row.get("events")
+    if not isinstance(named, list) or not named or any(not isinstance(value, str) for value in named):
+        return None, "a finding names no event"
+    unknown = [value for value in named if value not in events_by_id]
+    if unknown:
+        return None, f"{', '.join(unknown[:3])} is not an event of the plan"
+    quote, reason = row.get("quote"), str(row.get("reason") or "").strip()
+    if not reason:
+        return None, "a finding gives no reason"
+    if not any(_quote_in(quote, _story_event_text(events_by_id[value])) for value in named):
+        return None, f"the quote {str(quote)[:60]!r} is not in the text of {', '.join(named)}"
+    ids = sorted(dict.fromkeys(named), key=lambda value: order[value])
+    finding = _plan_finding("judge", category, severity, str(events_by_id[ids[-1]].get("chapter") or ""), ids, [], [], reason)
+    finding["quote"] = str(quote).strip()
+    return finding, ""
+
+
+def _check_plan_judge(value: dict[str, object], events_by_id: dict[str, dict[str, object]], order: dict[str, int]) -> tuple[dict[str, object], list[str]]:
+    """The judge's anchored findings and the count set aside. Only an answer with no
+    `findings` list is refused; a finding that does not anchor is dropped."""
+    rows = value.get("findings")
+    if not isinstance(rows, list):
+        return {}, ["the answer has no `findings` list"]
+    kept: list[dict[str, object]] = []
+    dropped = 0
+    for row in rows[:PLAN_JUDGE_MAX_FINDINGS]:
+        finding, why = _anchor_judge_finding(row, events_by_id, order)
+        if finding is None:
+            dropped += 1
+            print(f"[{PLAN_JUDGE}] a finding was set aside: {why}", file=sys.stderr)
+            continue
+        kept.append(finding)
+    return {"findings": kept, "dropped": dropped + max(0, len(rows) - PLAN_JUDGE_MAX_FINDINGS)}, []
+
+
+def _plan_judge_capsule(
+    root: Path, book_id: str, plan: dict[str, object], events: list[dict[str, object]],
+    replay: list[dict[str, object]], timeline: object, index: dict[str, object],
+    *, lines: bool, window: dict[str, object] | None = None,
+) -> tuple[dict[str, object], list[str], int]:
+    """One judge call's capsule for `events`, its canon imports, and its estimated input tokens."""
+    prompt = Path(__file__).resolve().parents[1] / "assets" / "prompts" / f"{PLAN_JUDGE}.md"
+    ids = {str(event.get("id")) for event in events}
+    value: dict[str, object] = {
+        "book": book_id,
+        "format": "lines" if lines else "events",
+        "events": _plan_judge_events(events, lines=lines),
+        "knowledge": [row for row in plan.get("knowledge") or [] if isinstance(row, dict)],  # type: ignore[union-attr]
+        "objects": [row for row in plan.get("objects") or [] if isinstance(row, dict)],  # type: ignore[union-attr]
+        "timeline": timeline,
+        "replay_findings": [
+            {"category": row["category"], "events": row["events"], "reason": row["reason"]}
+            for row in replay if set(row["events"]) & ids  # type: ignore[arg-type]
+        ],
+    }
+    if window is not None:
+        value["window"] = {**window, "chapters": sorted({str(event.get("chapter")) for event in events})}
+    imports = _plan_judge_imports(index, events)
+    # Measured as the envelope carries them: the prompt and each block as JSON strings.
+    text = prompt.read_text(encoding="utf-8").strip() if prompt.is_file() else ""
+    estimate = _estimate_deepseek_tokens(json.dumps(text, ensure_ascii=False).encode("utf-8"), include_overhead=True)
+    estimate += sum(
+        _estimate_deepseek_tokens(json.dumps({"id": block, "hash": index["blocks"][block]["hash"], "content": _block_content(root, block, index)}, ensure_ascii=False).encode("utf-8"))  # type: ignore[index]
+        for block in _close_imports(index, imports)
+    )
+    return value, imports, estimate + _estimate_deepseek_tokens(_json_bytes(value))
+
+
+def _plan_judge_windows(
+    root: Path, book_id: str, plan: dict[str, object], plan_events: list[dict[str, object]],
+    replay: list[dict[str, object]], timeline: object, index: dict[str, object],
+) -> list[tuple[dict[str, object], list[str]]]:
+    """The judge's calls, as (capsule, imports): one for the book when it fits the
+    role's input ceiling, whole or in lines; otherwise windows of whole chapters in
+    lines, each sharing its first chapter with the window before it."""
+    budget = _envelope_input_budget(root, PLAN_JUDGE)
+
+    def capsule(events: list[dict[str, object]], **keywords) -> tuple[dict[str, object], list[str], int]:
+        return _plan_judge_capsule(root, book_id, plan, events, replay, timeline, index, **keywords)
+
+    for lines in (False, True):
+        value, imports, estimate = capsule(plan_events, lines=lines)
+        if estimate <= budget:
+            return [(value, imports)]
+    by_chapter: list[list[dict[str, object]]] = []
+    for event in plan_events:
+        if by_chapter and by_chapter[-1][0].get("chapter") == event.get("chapter"):
+            by_chapter[-1].append(event)
+        else:
+            by_chapter.append([event])
+    windows: list[list[list[dict[str, object]]]] = []
+    start = 0
+    while start < len(by_chapter):
+        end = start + 1
+        while end < len(by_chapter) and capsule([event for group in by_chapter[start:end + 1] for event in group], lines=True)[2] <= budget:
+            end += 1
+        windows.append(by_chapter[start:end])
+        if end >= len(by_chapter):
+            break
+        start = end - 1 if end - 1 > start else end
+    calls: list[tuple[dict[str, object], list[str]]] = []
+    for number, groups in enumerate(windows, start=1):
+        value, imports, _ = capsule([event for group in groups for event in group], lines=True, window={"part": number, "of": len(windows)})
+        calls.append((value, imports))
+    return calls
+
+
+def _plan_judge_pass(
+    root: Path, book_id: str, plan: dict[str, object], replay: list[dict[str, object]], runner,
+) -> dict[str, object]:
+    """Ask the plan judge about the whole plan, in one call or in windows, and keep
+    the findings that anchor. Raises PlanJudgeRefused when a call is refused on every ask."""
+    plan_events = _story_plan_events(plan)
+    events_by_id = {str(event.get("id")): event for event in plan_events}
+    order = {event_id: position for position, event_id in enumerate(events_by_id)}
+    index = rebuild_indexes(root)
+    timeline = _audit_timeline(root)
+    calls = _plan_judge_windows(root, book_id, plan, plan_events, replay, timeline, index)
+    findings: list[dict[str, object]] = []
+    seen: set[str] = set()
+    dropped = 0
+    for number, (capsule, imports) in enumerate(calls, start=1):
+        task_id = f"PLANJUDGE-{book_id}" + (f"-W{number}" if len(calls) > 1 else "")
+        answer = _ask_checked(
+            root, PLAN_JUDGE, task_id, book_id if len(calls) == 1 else f"{book_id} window {number}/{len(calls)}",
+            capsule, imports, runner, lambda value: _check_plan_judge(value, events_by_id, order),
+            refused=PlanJudgeRefused, what="plan judge's answer", kept="plan judge findings kept",
+        )
+        dropped += int(answer["dropped"])  # type: ignore[arg-type]
+        for finding in answer["findings"]:  # type: ignore[union-attr]
+            if finding["signature"] not in seen:
+                seen.add(str(finding["signature"]))
+                findings.append(finding)
+    return {"findings": findings, "dropped": dropped, "windows": len(calls)}
+
+
+def _settle_plan_findings(
+    book_id: str, fresh: list[dict[str, object]], stored: list[dict[str, object]], closed: set[str],
+    chapter_of: dict[str, str],
+) -> list[dict[str, object]]:
+    """The findings of this check with their ids, waivers and closed-chapter severities.
+
+    A finding whose signature was stored keeps its id, and stays waived if a person
+    waived it. A new one takes the next number. A stored finding this check did not
+    find again is kept as `gone`, with its waiver, so the ids are never reused and
+    a person can see what the last repair cleared. A finding whose events all
+    belong to closed chapters is marked `closed` and a `breaks-logic` one is made
+    `strains` (as M158 does for the book design): a closed chapter's prose changes
+    only by a person's hand."""
+    old = {str(row.get("signature")): row for row in stored}
+    number = max([int(str(row["id"]).rsplit("-", 1)[1]) for row in stored if re.fullmatch(r"PL-.+-\d+", str(row.get("id") or ""))] + [0])
+    result: list[dict[str, object]] = []
+    found: set[str] = set()
+    for row in fresh:
+        signature = str(row["signature"])
+        if signature in found:
+            continue
+        found.add(signature)
+        before = old.get(signature)
+        if before is not None:
+            finding_id = str(before["id"])
+        else:
+            number += 1
+            finding_id = f"PL-{book_id}-{number:04d}"
+        finding = {"id": finding_id, **{key: value for key, value in row.items() if key not in {"id", "state"}}}
+        finding["state"] = "open"
+        if before is not None and isinstance(before.get("waived"), dict):
+            finding["state"] = "waived"
+            finding["waived"] = before["waived"]
+        chapters = {chapter_of.get(str(event), "") for event in row["events"]}  # type: ignore[union-attr]
+        if chapters and chapters <= closed:
+            finding["closed"] = True
+            if finding["severity"] == "breaks-logic":
+                finding["severity"] = "strains"
+                finding["found_severity"] = "breaks-logic"
+        result.append(finding)
+    for signature, row in old.items():
+        if signature not in found:
+            result.append({**row, "state": "gone"})
+    return result
+
+
+def _raw_plan_finding(row: dict[str, object]) -> dict[str, object]:
+    """A stored finding as its check found it: no id, no state, its own severity."""
+    raw = {key: value for key, value in row.items() if key not in {"id", "state", "waived", "closed", "found_severity"}}
+    raw["severity"] = row.get("found_severity") or row.get("severity")
+    raw["state"] = "open"
+    return raw
+
+
+def plan_check(project: Path | str, book_id: str, *, provider=None) -> dict[str, object]:
+    """Refresh the story plan, replay it, judge it, and store the findings (M188)."""
+    root = _project_root(project)
+    if book_id not in {str(book["id"]) for book in list_books(root)}:
+        raise BookForgeError(f"Unknown book: {book_id}")
+    with _advance_lock(root, book_id):
+        return _plan_check_pass(root, book_id, provider or run_opencode_role)
+
+
+def _plan_check_pass(root: Path, book_id: str, runner) -> dict[str, object]:
+    """The planner for the chapters whose inputs changed, then the replay, then the
+    judge unless it already read this plan with the same prompt, pin and canon.
+
+    The judge is not asked while the plan leaves chapters unplanned, or when its
+    call is refused; its earlier findings that still anchor in the plan are kept,
+    and the stored judge key is cleared so the next check asks it."""
+    planned = _story_plan_pass(root, book_id, runner)
+    plan = _load_story_plan(root, book_id)
+    plan_events = _story_plan_events(plan)
+    events_by_id = {str(event.get("id")): event for event in plan_events}
+    order = {event_id: position for position, event_id in enumerate(events_by_id)}
+    contracts = {str(contract["id"]): contract for contract in _story_contracts(root, book_id)}
+    replay = _story_plan_findings(plan, names=_story_character_names(root), contracts=contracts)
+    stored = _load_plan_logic(root, book_id)
+    plan_hash = _story_plan_hash(plan)
+    index = rebuild_indexes(root)
+    judge_key = _plan_judge_key(root, index, _plan_judge_imports(index, plan_events), _audit_timeline(root))
+    earlier = [
+        row for row in stored["findings"]  # type: ignore[union-attr]
+        if row.get("source") == "judge" and row.get("state") != "gone"
+    ]
+    counter = [0]
+    judge: dict[str, object] = {"ran": False, "calls": 0, "kept": 0, "dropped": 0, "skipped": None, "failed": None}
+    checked_key: str | None = None
+    judged: list[dict[str, object]] | None = None
+    if planned["unplanned"]:
+        judge["skipped"] = f"the plan does not cover {', '.join(planned['unplanned'])}"  # type: ignore[arg-type]
+    elif stored["checked"].get("plan_hash") == plan_hash and stored["checked"].get("judge_key") == judge_key:  # type: ignore[union-attr]
+        judge["skipped"] = "the judge already read this plan"
+        judged, checked_key = [_raw_plan_finding(row) for row in earlier], judge_key
+    else:
+        try:
+            answer = _plan_judge_pass(root, book_id, plan, replay, _counting_runner(runner, counter))
+        except BookForgeError as exc:
+            print(f"[{PLAN_JUDGE}] {book_id} was not judged: {str(exc)[:160]}", file=sys.stderr)
+            judge["failed"] = str(exc)[:300]
+        else:
+            judge.update({"ran": True, "kept": len(answer["findings"]), "dropped": answer["dropped"], "windows": answer["windows"]})  # type: ignore[arg-type]
+            judged, checked_key = answer["findings"], judge_key  # type: ignore[assignment]
+    if judged is None:
+        # Not asked, or refused: the earlier findings stand where the plan still holds their events and quotes.
+        judged = [
+            anchored for anchored, _ in (_anchor_judge_finding(_raw_plan_finding(row), events_by_id, order) for row in earlier)
+            if anchored is not None
+        ]
+    judge["calls"] = counter[0]
+    chapter_of = {event_id: str(event.get("chapter") or "") for event_id, event in events_by_id.items()}
+    settled = _settle_plan_findings(book_id, replay + judged, stored["findings"], _closed_chapter_ids(root, book_id), chapter_of)  # type: ignore[arg-type]
+    document = {"schema": 1, "book": book_id, "checked": {"plan_hash": plan_hash, "judge_key": checked_key}, "findings": settled}
+    path = _plan_logic_path(root, book_id)
+    if not path.is_file() or _read_json(path) != json.loads(_json_bytes(document)):
+        _write_json(path, document)
+    open_rows = [row for row in settled if row["state"] == "open"]
+    return {
+        "book": book_id,
+        "file": str(path.relative_to(root)),
+        "plan": {key: planned[key] for key in ("planned", "reused", "calls", "events", "failed", "unplanned")},
+        "judge": judge,
+        "open": {severity: sum(1 for row in open_rows if row["severity"] == severity) for severity in PLAN_SEVERITIES},
+        "waived": sum(1 for row in settled if row["state"] == "waived"),
+        "gone": sum(1 for row in settled if row["state"] == "gone"),
+        "breaks_logic": [row for row in open_rows if row["severity"] == "breaks-logic"],
+    }
+
+
+def plan_findings(project: Path | str, book_id: str, *, include_all: bool = False) -> list[dict[str, object]]:
+    """A book's open plan findings, or every finding with `include_all`."""
+    root = _project_root(project)
+    if book_id not in {str(book["id"]) for book in list_books(root)}:
+        raise BookForgeError(f"Unknown book: {book_id}")
+    rows = _load_plan_logic(root, book_id)["findings"]
+    return [row for row in rows if include_all or row.get("state") == "open"]  # type: ignore[union-attr]
+
+
+def plan_waive(project: Path | str, finding_id: str, reason: str) -> dict[str, object]:
+    """Record a person's waiver of an open plan finding. The id names its book."""
+    root = _project_root(project)
+    if not reason or not reason.strip():
+        raise BookForgeError("plan waive needs --reason TEXT")
+    for book in list_books(root):
+        book_id = str(book["id"])
+        logic = _load_plan_logic(root, book_id)
+        for row in logic["findings"]:  # type: ignore[union-attr]
+            if row["id"] != finding_id:
+                continue
+            if row.get("state") != "open":
+                raise BookForgeError(f"{finding_id} is {row.get('state')}, not open")
+            row["state"] = "waived"
+            row["waived"] = {"reason": reason.strip(), "when": time.time()}
+            _write_json(_plan_logic_path(root, book_id), logic)
+            still = [other for other in logic["findings"] if other.get("state") == "open"]  # type: ignore[union-attr]
+            return {
+                "waived": finding_id, "book": book_id, "reason": reason.strip(),
+                "open": {severity: sum(1 for other in still if other.get("severity") == severity) for severity in PLAN_SEVERITIES},
+            }
+    raise BookForgeError(f"Unknown plan finding: {finding_id}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="book-forge")
     parser.add_argument("--project", type=Path, default=Path.cwd())
@@ -26300,6 +27091,14 @@ def build_parser() -> argparse.ArgumentParser:
     plan_commands = plan.add_subparsers(dest="plan_command", required=True)
     plan_state_command = plan_commands.add_parser("state", help="Build or refresh a book's story plan, one call per chapter whose inputs changed")
     plan_state_command.add_argument("book")
+    plan_check_command = plan_commands.add_parser("check", help="Refresh the story plan, replay it and judge it; findings in books/<book>/plan-logic.json")
+    plan_check_command.add_argument("book")
+    plan_findings_command = plan_commands.add_parser("findings", help="List a book's open plan findings")
+    plan_findings_command.add_argument("book")
+    plan_findings_command.add_argument("--all", action="store_true", help="Include waived findings and those the last check no longer found")
+    plan_waive_command = plan_commands.add_parser("waive", help="Record a person's waiver of a plan finding")
+    plan_waive_command.add_argument("finding_id")
+    plan_waive_command.add_argument("--reason", required=True)
     add_book_command = commands.add_parser("add-book")
     add_book_command.add_argument("title")
     add_book_command.add_argument("--continuity", default="CNT-0001")
@@ -26425,7 +27224,7 @@ def _command_label(args: argparse.Namespace) -> str:
             words.append(str(getattr(args, name)))
     if args.command == "design":
         words.append(str(args.scope))
-    for name in ("book", "chapter", "locale", "lang", "task", "artifact", "flag_id"):
+    for name in ("book", "chapter", "locale", "lang", "task", "artifact", "flag_id", "finding_id"):
         value = getattr(args, name, None)
         if isinstance(value, str) and value:
             words.append(value)
@@ -26468,6 +27267,12 @@ def _run_command(args: argparse.Namespace) -> int:
             print(json.dumps(resolve_continuity_flag(args.project, args.flag_id, args.reason), sort_keys=True))
         elif args.command == "plan" and args.plan_command == "state":
             print(json.dumps(plan_state(args.project, args.book), sort_keys=True))
+        elif args.command == "plan" and args.plan_command == "check":
+            print(json.dumps(plan_check(args.project, args.book), sort_keys=True))
+        elif args.command == "plan" and args.plan_command == "findings":
+            print(json.dumps({"book": args.book, "findings": plan_findings(args.project, args.book, include_all=args.all)}, sort_keys=True))
+        elif args.command == "plan" and args.plan_command == "waive":
+            print(json.dumps(plan_waive(args.project, args.finding_id, args.reason), sort_keys=True))
         elif args.command == "reset":
             print(json.dumps(reset_book(args.project, args.book, scope=args.scope, confirm=args.yes, locale=args.locale, chapter=args.chapter), sort_keys=True))
         elif args.command == "restore":

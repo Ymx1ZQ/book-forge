@@ -27,7 +27,7 @@ reference before acting:
 | `migrate`, `continuity add`, `add-book`, `relate`, `collection` | `references/catalog.md` |
 | `continuity ledger`, `continuity flags`, `continuity resolve` | `references/continuity.md` |
 | `design` | `references/design.md` |
-| `plan state` | `references/plan.md` |
+| `plan state`, `plan check`, `plan findings`, `plan waive` | `references/plan.md` |
 | `brief` | `references/brief.md` |
 | `run`, `advance` | `references/run.md` |
 | `pause`, `resume`, `status`, `reset`, `restore`, `adopt` | `references/lifecycle.md` |
@@ -55,6 +55,8 @@ never bypass a block by editing canonical files.
   synthesizer is `chorus.synthesizer` (default `openrouter/google/gemini-3.8-flash` on `high`); `init` asks which models to use and persists the choice in `book-forge.yaml:chorus.models`.
   The sequence-checker, which reads every chapter after the reviser and before promotion, is pinned to
   `openrouter/google/gemini-4-hydrogen` on `high`; `roles.sequence-checker` in `book-forge.yaml` overrides it.
+  The plan judge, which reads the whole story plan before drafting, is pinned to the same model on `high`;
+  `roles.plan-judge` overrides it.
   A second reader, `openrouter/mistralai/mistral-5-flash` on `high`, reads with the sequence-checker's
   first round and with the locale reader, through the same prompts; `roles.<role>.second_reader` names
   another model (`{model, variant}`) or turns it off (`false`). When the operator's opencode config keeps
@@ -86,6 +88,9 @@ book-forge continuity ledger <book>                      # facts per closed chap
 book-forge continuity flags [<book>] [--all]
 book-forge continuity resolve <flag-id> --reason <text>
 book-forge plan state <book>                              # one event per beat of each contract, with the facts it needs and changes, in books/<book>/story-plan.json
+book-forge plan check <book>                              # refresh the plan, replay it and judge it; findings by severity in books/<book>/plan-logic.json
+book-forge plan findings <book> [--all]                   # open plan findings; --all adds the waived ones and those the last check no longer found
+book-forge plan waive <finding-id> --reason <text>        # record a person's waiver; it holds while the check finds the same finding
 book-forge add-book <title> [--continuity <id>]
 book-forge relate <book...> --type <type> [--import <block>...] [--obligation <text>...]
 book-forge collection <add|remove|order> ...

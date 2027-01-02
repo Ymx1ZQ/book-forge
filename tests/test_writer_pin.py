@@ -127,6 +127,10 @@ class ARoleCarriesItsOwnPinTests(WriterPinFixture):
                 # Pinned to the model its bench chose (M101), not the project's.
                 self.assertEqual(self.bf._role_pin({}, role), (self.bf.SEQUENCE_CHECKER_MODEL, variant))
                 continue
+            if role == "plan-judge":
+                # Pinned off the planner's family, so it does not share its blind spots (M188).
+                self.assertEqual(self.bf._role_pin({}, role), (self.bf.PLAN_JUDGE_MODEL, variant))
+                continue
             self.assertEqual(self.bf._role_pin({}, role), (MODEL, variant))
 
     def test_the_critic_never_defaults_to_the_translator(self):

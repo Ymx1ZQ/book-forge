@@ -33,7 +33,7 @@ Each fact is a JSON object with `fact` and `subject`, and the fields its kind ta
 - `relation`: `subject` and `other` are two people, `value` is the state of the relation between them ("nephew and lodger", "no longer speak").
 - `habit`: `subject` is a person, `value` is a standing arrangement ("sits beside CHR-0004"). Add `object`, a short label of what the arrangement concerns ("seat in class"), when the person could hold more than one.
 
-Use these seven kinds and no others. When a fact concerns a person, object or label already in `story_state`, write the subject, `object` and `other` exactly as the state writes them, so the facts line up.
+Use these seven kinds and no others. When a fact concerns a person, object or label already in `story_state`, write the subject, `object` and `other` exactly as the state writes them, so the facts line up. When a `requires` fact needs the value the state already holds, write that value as the state writes it. A different wording is read as a different value.
 
 A new value replaces the old one: a person who moves has a `lives` effect with the new place. Record an effect only when the beat changes the fact.
 
