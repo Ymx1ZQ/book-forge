@@ -8080,6 +8080,22 @@ Result:
 
 - **Suite 2039: OK.**
 
+### M194 — An adopt that took effect exits 0 while other hand edits wait, and says what to do when a translation already fits 🔄
+
+On a pilot project a person adopted 35 hand-edited chapters in both languages, one at a time in book order. Two behaviours got in the way.
+- `adopt` writes the registry hash, the journal row and the carry, then reconciles the whole registry. While any other hand-edited file is still unadopted, the reconcile raises "Derived artifact was edited directly: <that file>". The command exits 2 and commits "(stopped)", but the adopt has taken effect. The carry's `not_carried` lines are printed after the reconcile, so they never appear. A person reads the exit 2 as a failure.
+- A source paragraph changed one word, and its translated paragraph already fitted and was left as it was. The translation adopt reported the paragraph as not carried, and the translation and every later one stayed stale. The documented way through, `adopt SOURCE-… --keep-translations`, worked, but the message does not name it.
+
+- [~] After an adopt has written its records, the reconcile reports other hand-edited files that are not yet adopted as `pending_adopt`, instead of raising. The command exits 0, commits as a finished adopt, and prints one line naming the pending files and the command that adopts each. Every other command keeps refusing to run while a derived file is edited directly.
+- [~] The `not_carried` lines are printed in every case, pending files or not.
+- [~] A `not_carried` line names the way through when the translated paragraph already says what the new source says: adopt the source again with `--keep-translations`. A per-paragraph confirmation is added instead if it fits the adopt command simply.
+- [~] Tests:
+  - two hand-edited chapters, adopting the first exits 0, names the second as pending, and records the first as adopted;
+  - adopting the second then reconciles clean;
+  - `not_carried` is printed while another file is pending;
+  - the `not_carried` line names the way through;
+  - a command other than adopt still refuses while a file is edited directly.
+
 ## Phase M — Story logic: a plan whose events hold, and chapters that tell only the planned events 🔄
 
 An author on a pilot project found chapters that do not hold up as a story, although they had passed every check: no open flag, a clean canon audit, and no style finding. The defects:
