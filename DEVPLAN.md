@@ -8104,9 +8104,9 @@ Reading the engine and the run records showed why:
 
 The author's requirement: the check belongs to the design. The plan is split into plot, events and description so that the engine can check the premises before any chapter is written. So each planned event states what it needs and what it changes in a story state. A validator replays the plan in order, and the plan must be clean before drafting. The writer writes from the state at its point in the plan. After drafting, a narrower check confirms the chapter tells only the planned events. A post-draft logic review stays as the safety net.
 
-### M187 — Each planned event states what it needs and what it changes in the story state 🔄
+### M187 — Each planned event states what it needs and what it changes in the story state ✅
 
-- [~] A `story-planner` role reads a book's chapter contracts in order, with the canon rows they import and the timeline. It writes `books/<B>/story-plan.json`, one entry per beat:
+- [x] A `story-planner` role reads a book's chapter contracts in order, with the canon rows they import and the timeline. It writes `books/<B>/story-plan.json`, one entry per beat:
   - the event: `id`, `chapter`, `beat`, `when` (month or season, and year), `where`, `who`, `summary`, and `motive` (why the acting character does it);
   - `requires` and `effects`, as facts of a small fixed vocabulary:
     - `lives` (where someone lives);
@@ -8118,14 +8118,42 @@ The author's requirement: the check belongs to the design. The plan is split int
     - `habit` (a standing arrangement, such as where someone sits);
   - each `requires` fact names its source: an earlier event, a canon row, the contract's `holds`, or `unstated`.
   The planner records what the beats say or imply. It does not reconcile them with each other.
-- [~] A chapter contract may carry `holds`: the facts true when the chapter opens that the plan fixes. An example is "he has lodged with his aunt since the start of term". The book design keeps the field, the planner reads it, and closed chapters keep theirs (`_hold_closed_contracts`).
-- [~] The plan is cached by a hash of the contracts, the canon blocks they import and the timeline. `plan state BOOK` builds or refreshes it, one call per chapter, each given the state left by the chapters before.
-- [~] Tests, fictional fixture, fake provider:
+- [x] A chapter contract may carry `holds`: the facts true when the chapter opens that the plan fixes. An example is "he has lodged with his aunt since the start of term". The book design keeps the field, the planner reads it, and closed chapters keep theirs (`_hold_closed_contracts`).
+- [x] The plan is cached by a hash of the contracts, the canon blocks they import and the timeline. `plan state BOOK` builds or refreshes it, one call per chapter, each given the state left by the chapters before.
+- [x] Tests, fictional fixture, fake provider:
   - the plan file is written with one event per beat;
   - an unchanged book makes no call;
   - an edited contract re-plans that chapter and every chapter after it;
   - a `requires` fact with no source is kept as `unstated`;
   - a malformed answer is retried, then the chapter is reported.
+
+Result:
+- `story-planner` is a new role in `ROLE_SPECS` at `("all", "high", 4)`: the project model (`openrouter/deepseek/deepseek-v4.1-flash-1017` by default) at `high`, the effort of the roles that reason over a whole chapter, overridable with `roles.story-planner`. `ROLE_BUDGETS` gives it 40,000 input and 12,000 output tokens, and `REASONING_ROOM` 64,000. Its prompt is `assets/prompts/story-planner.md`. It says to record the beats as written, contradictions included, and to keep an implied fact nothing establishes with the source `unstated`.
+- `plan_state(project, book)` takes the book's advance lock and runs `_story_plan_pass`. The pass reads the contracts in `order` and makes one call per chapter through `_ask_story_planner`, on task `PLAN-<book>-<chapter>`: add or reopen, `build_envelope`, `claim_task`, `_ask_past_empty(..., asks=2, only_lower=True)`, `mark_provider_accepted`, parse, `_check_story_chapter`, `_release_claim`. A malformed or invalid answer is asked again with `repair.problems`. After two refusals the pass stops: the result and the file name the chapter under `failed`, and it and the chapters after it under `unplanned`.
+- The capsule carries the contract (with `holds`), `story_state` (the facts left by the chapters before, the knowledge items and objects declared so far, and the last event's `when` and `where`), the compact timeline and `next_ids` for new items. The canon blocks the contract imports go in as context.
+- `books/<B>/story-plan.json` holds `knowledge` and `objects` (each `{id, text, chapter}`, declared once by the chapter that introduces it and reused by id afterwards), `chapters` (each `{chapter, order, key, events}`), `unplanned` and `failed`. An event is `{id: EV-<chapter>-<beat>, chapter, beat, when, where, who, summary, motive, requires, effects}`. A fact is `{fact, subject, value}` with `object` for `knows`, `has` and `habit` and `other` for `relation`. `knows` and `has` default to the value `yes`. Each `requires` fact carries `source`: an earlier event of an earlier chapter or an earlier beat, a block or owner id among the contract's imports, a timeline id, `holds` when the contract has it, or `unstated`, which is also what a missing source becomes.
+- `_check_story_chapter` refuses an answer without exactly one event per beat, with an event id or chapter that does not match, with an empty `when`, `where` or `summary`, a `who` outside the canon characters, a fact outside `STORY_FACTS` or missing its fields, an undeclared or re-declared `K-`/`OBJ-` id, an `origin` whose subject is not an object, or a source outside the list above.
+- `_replay_story_plan(events)` folds the `effects` in order into a dict keyed by `(fact, subject, object-or-other)`, the third part empty for `lives`, `at` and `origin`. Each value is `{value, event}`, and a later effect replaces an earlier one. `requires` and facts outside the vocabulary change nothing. `_story_plan_events(plan)` gives the plan's events in book order.
+- Each chapter's `key` is the hash of its contract, the hash of each canon block it imports, the timeline files, and the events and items of the chapters before it (`_story_plan_key`, `_story_before_hash`). An unchanged book makes no call and does not rewrite the file. An edited contract plans that chapter again, and a later chapter only if the entries before it changed.
+- A contract may carry `holds`, a list of sentences. `validate_book_design` refuses another shape with `chapter.holds`. `_book_design_outputs` keeps it, `design sync-outline` copies it, and `_hold_closed_contracts` keeps a closed chapter's.
+- `plan state BOOK` prints the summary: `planned`, `reused`, `calls`, `events`, `failed`, `unplanned`. `references/plan.md` documents it, and `references/design.md` documents `holds`.
+- New `tests/test_story_plan.py`, 20 tests, on a lighthouse apprentice lodging with his aunt in a port town:
+  - the plan file is written with one event per beat, the items declared once;
+  - an unchanged book makes no call and leaves the file as it was;
+  - an edited contract plans that chapter and the later ones again, and an edit to the last chapter plans only it;
+  - an edited canon block plans the chapters that import it, and an edited timeline plans every chapter;
+  - a `requires` fact with no source is kept as `unstated`;
+  - a malformed answer is asked again, then the chapter is reported and the later chapters are not planned, and the next pass starts from that chapter;
+  - an invalid answer is asked again with its problems;
+  - the next chapter is given the state the chapters before it leave, the next ids and only its imports;
+  - `plan state` prints the summary; a book with no contract is refused;
+  - the role has its pin, budget, room, prompt and agent file;
+  - `_check_story_chapter` accepts a clean answer, refuses bad ids and declarations, accepts `holds` only where the contract has it, and accepts an earlier beat of the same chapter but not a later one;
+  - the replay folds effects in order and gives the same state twice; the plan's events come out in book order;
+  - `holds` survives the book design outputs and the outline, a shape that is not a list of sentences is refused, and a closed chapter keeps its `holds`.
+- `tests/test_roles.py`, `tests/test_reasoning_room.py` and `tests/test_release_surface.py` list the new role, route and command.
+
+- **Suite 2059: OK.**
 
 ### M188 — A validator replays the plan and flags the events that do not hold
 

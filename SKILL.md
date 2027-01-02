@@ -27,6 +27,7 @@ reference before acting:
 | `migrate`, `continuity add`, `add-book`, `relate`, `collection` | `references/catalog.md` |
 | `continuity ledger`, `continuity flags`, `continuity resolve` | `references/continuity.md` |
 | `design` | `references/design.md` |
+| `plan state` | `references/plan.md` |
 | `brief` | `references/brief.md` |
 | `run`, `advance` | `references/run.md` |
 | `pause`, `resume`, `status`, `reset`, `restore`, `adopt` | `references/lifecycle.md` |
@@ -84,6 +85,7 @@ book-forge continuity add <name> [--kind <primary|alternate>] [--fork-from <id>]
 book-forge continuity ledger <book>                      # facts per closed chapter, contradictions with earlier chapters as open flags
 book-forge continuity flags [<book>] [--all]
 book-forge continuity resolve <flag-id> --reason <text>
+book-forge plan state <book>                              # one event per beat of each contract, with the facts it needs and changes, in books/<book>/story-plan.json
 book-forge add-book <title> [--continuity <id>]
 book-forge relate <book...> --type <type> [--import <block>...] [--obligation <text>...]
 book-forge collection <add|remove|order> ...
