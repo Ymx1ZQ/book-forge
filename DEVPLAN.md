@@ -8079,3 +8079,149 @@ Result:
   All twelve fail on the engine before the change.
 
 - **Suite 2039: OK.**
+
+## Phase M — Story logic: a plan whose events hold, and chapters that tell only the planned events 🔄
+
+An author on a pilot project found chapters that do not hold up as a story, although they had passed every check: no open flag, a clean canon audit, and no style finding. The defects:
+- a scene from an earlier chapter is told again as new, in a second version;
+- a character arrives for a second time at a lodging where an earlier chapter has him living from the first morning;
+- an object has an implausible origin (first-year textbooks sent from home instead of bought after enrolling);
+- a patch sentence explains a contradiction away instead of removing it;
+- a full name learned two chapters earlier appears with no link to where it was learned;
+- a character sits next to a classmate "every day" although an earlier chapter ends with him moving away from that classmate;
+- behaviour no real person of that age, place and era shows;
+- a stock sensory detail recurs across half the book;
+- runs of "he said / she said";
+- a wrong real-world fact about a dish.
+
+Reading the engine and the run records showed why:
+- The writer gets the chapter contract, canon blocks, the book state and the last 2,000 characters of the previous chapter. It never sees the earlier scenes. The book state held facts recorded before a revision, so they described an earlier version of the story.
+- The only reviewer that reads earlier prose, the cold reader, had the three earlier chapters in full and flagged none of these. It is asked what a reader stumbles on, it keeps six findings at most, and the reviser may dismiss them.
+- The technical editor and the sequence check read one chapter against its own contract and canon.
+- The continuity ledger compares extracted facts in six categories. None of them covers scenes, residence, seating or where an object came from.
+- The patch sentence and the origin of the textbooks came from a passage revision, whose stance is to change as little as possible.
+- In the plan, the later chapter's contract ordered the arrival at the lodging. The earlier chapter's contract did not say where he lived, so its writer took the lodging from the canon.
+
+The author's requirement: the check belongs to the design. The plan is split into plot, events and description so that the engine can check the premises before any chapter is written. So each planned event states what it needs and what it changes in a story state. A validator replays the plan in order, and the plan must be clean before drafting. The writer writes from the state at its point in the plan. After drafting, a narrower check confirms the chapter tells only the planned events. A post-draft logic review stays as the safety net.
+
+### M187 — Each planned event states what it needs and what it changes in the story state 🔄
+
+- [~] A `story-planner` role reads a book's chapter contracts in order, with the canon rows they import and the timeline. It writes `books/<B>/story-plan.json`, one entry per beat:
+  - the event: `id`, `chapter`, `beat`, `when` (month or season, and year), `where`, `who`, `summary`, and `motive` (why the acting character does it);
+  - `requires` and `effects`, as facts of a small fixed vocabulary:
+    - `lives` (where someone lives);
+    - `at` (where someone is);
+    - `knows` (a knowledge item `K-…`, with the text learned);
+    - `has` (an object `OBJ-…`);
+    - `origin` (where an object came from and how);
+    - `relation` (between two people);
+    - `habit` (a standing arrangement, such as where someone sits);
+  - each `requires` fact names its source: an earlier event, a canon row, the contract's `holds`, or `unstated`.
+  The planner records what the beats say or imply. It does not reconcile them with each other.
+- [~] A chapter contract may carry `holds`: the facts true when the chapter opens that the plan fixes. An example is "he has lodged with his aunt since the start of term". The book design keeps the field, the planner reads it, and closed chapters keep theirs (`_hold_closed_contracts`).
+- [~] The plan is cached by a hash of the contracts, the canon blocks they import and the timeline. `plan state BOOK` builds or refreshes it, one call per chapter, each given the state left by the chapters before.
+- [~] Tests, fictional fixture, fake provider:
+  - the plan file is written with one event per beat;
+  - an unchanged book makes no call;
+  - an edited contract re-plans that chapter and every chapter after it;
+  - a `requires` fact with no source is kept as `unstated`;
+  - a malformed answer is retried, then the chapter is reported.
+
+### M188 — A validator replays the plan and flags the events that do not hold
+
+- [ ] A deterministic replay applies the events in book order. It flags:
+  - `precondition`: a `requires` fact that the state before it contradicts;
+  - `state-gap`: an `unstated` fact, or a character on stage with no `lives` fact at that date;
+  - `planned-twice`: an effect that is already true, such as a second arrival, a first meeting again, or learning what is already known;
+  - `object-origin`: an object held or used before any `origin`;
+  - `knowledge`: a character acting on a `K-…` they have not learned yet;
+  - `motive`: an acting event with no motive;
+  - `timeline`: an event dated before the one it follows, when the chapter does not declare itself a flashback.
+- [ ] A `plan-judge` model pass reads the replayed plan with the canon rows for age, place, class and era. It flags what code cannot see:
+  - the same scene planned twice in different words;
+  - an origin that is possible but implausible;
+  - a motive that does not fit the person;
+  - behaviour no one of that age, place, class and era shows;
+  - a timeline that holds on dates but not in sense.
+  Its findings quote the plan's own text.
+- [ ] Findings carry a severity: `breaks-logic`, `strains`, or `note`. They are stored in `books/<B>/plan-logic.json` with the events and facts they name. A finding that names only closed chapters is a warning, as M158 does for the book design.
+- [ ] Commands: `plan check BOOK` runs the planner if its plan is stale, then the replay, then the judge. `plan findings BOOK` lists the findings, and `plan waive PL-… --reason` records a person's waiver.
+- [ ] Tests on a fictional plan with each defect planted: an arrival planned twice, an object with no origin, a name used before it is learned, a standing arrangement contradicted, an event with no motive, and a date that runs backwards. Each is found by the replay. A clean plan gives no finding. The judge's answer is parsed, anchored to the plan, and its severities respected.
+
+### M189 — The plan is clean before drafting, and a repair changes the plan
+
+- [ ] `execute_book_design` runs `plan check` after a clean design audit. A `breaks-logic` finding goes to the book design repair (`_repair_book_against_review`). The repair changes beats, `holds` or order, not the wording. Then the plan is checked again, for up to three rounds.
+- [ ] Drafting refuses while the plan has an open `breaks-logic` finding on a chapter still to be written, or while its check is older than the contracts. The refusal names the finding and the command that clears it.
+- [ ] `status` shows the plan check and its open findings.
+- [ ] `references/` say so.
+- [ ] Tests:
+  - a blocking finding is repaired in the plan and checked again;
+  - one left after three rounds stops drafting;
+  - a waiver lets drafting go on;
+  - a contract edited after the check makes the check stale.
+
+### M190 — The writer writes from the state at its point in the plan
+
+- [ ] The writer's envelope gains `story_state`, the replayed state before the chapter:
+  - where each person lives and is;
+  - what each person knows, and since which chapter;
+  - the objects, who holds them and where they came from;
+  - relations, standing arrangements, and the date.
+- [ ] It also gains:
+  - the chapter's planned events with their `requires` and `effects`;
+  - `told_so_far`: one line for each earlier planned event;
+  - `used_details`: the sensory words and tics that closed chapters already use in three chapters or more, counted by code.
+  The reviser and the passage reviser get the same. The envelope stays within the role's input ceiling: older chapters' lines are cut first.
+- [ ] The writer prompt: write the planned events. An event that changes the story state and is not in the plan is not written. That covers an arrival, a first meeting, someone learning something, where an object came from, a change in a relation or a standing arrangement, and a scene that has already been told. Details and atmosphere stay free.
+- [ ] Every repair prompt (reviser, passage reviser, sequence repair, continuity repair) removes a contradiction by changing or cutting the text that makes it. It never adds a sentence that explains the contradiction away.
+- [ ] Tests:
+  - the envelope carries the state, the events, the lines told and the used details;
+  - the cap cuts the oldest lines first;
+  - each repair prompt carries the stance.
+
+### M191 — After drafting, a chapter tells only its planned events
+
+- [ ] An `event-checker` role reads the drafted chapter against its planned events, the state before it and `told_so_far`. It returns:
+  - events that change the story state and are not in the plan;
+  - a scene already told;
+  - text that contradicts the state before the chapter;
+  - planned events the chapter does not tell.
+  Each comes with a quote from the chapter, checked against the text.
+- [ ] It runs in `review_and_close_chapter` beside the technical editor. An unplanned state change, a retold scene or a contradiction is an objective blocker. The reviser cannot dismiss it and removes it by cutting or changing the text. The check runs again on the revision. A blocker left after the rounds keeps the chapter open and stops the run for a person. The person can cut the text, or add the event to the contract and run `plan check` again.
+- [ ] Tests:
+  - an invented arrival, an invented origin and a retold scene are blocking;
+  - an invented detail that changes no state is not;
+  - a blocker is revised away and checked again;
+  - one left after the rounds keeps the chapter open.
+
+### M192 — The post-draft logic review is the safety net, and it gates adopt and export
+
+- [ ] A `logic-reviewer` role reads a chapter with the state before it and the cast's canon rows. It flags:
+  - behaviour that does not fit the person's age, place, class and era;
+  - a missing motive;
+  - a patch sentence that explains a contradiction away;
+  - real-world claims about food, transport, technology and places. A claim it believes wrong is a finding; the rest go to a list for a person to check.
+- [ ] Code adds three checks:
+  - runs of three or more dialogue lines tagged "said" or "asked" (the tag verbs are configurable per source language);
+  - sensory words and tics of the chapter already used in three or more earlier chapters;
+  - an id (`CH-`, `CHR-`, `PLC-` and the rest) written into prose.
+- [ ] A book-level pass reads the recurrence table and every chapter's findings, and flags the details that recur across the book.
+- [ ] Findings go to `books/<B>/work/logic/findings.json` with severity and quotes. `logic review BOOK [--chapter CH | --book]` runs the event check and the safety net on closed chapters. `logic findings`, `logic waive LF-… --reason` and `logic report BOOK` write `books/<B>/logic-report.md` with the claims to check.
+- [ ] Gates:
+  - `adopt` of a source chapter refuses while a `breaks-logic` finding on it is open and its quote is still in the text. A quote that is gone moves the finding to `recheck`.
+  - Export refuses while a `breaks-logic` finding is open. A final edition also refuses a chapter whose current text was never reviewed.
+  - `translate` refuses as it does for open flags.
+  - `status` lists the findings.
+- [ ] Tests for each check and each gate.
+
+### M193 — Acceptance: the plan check and the chapter checks find the pilot's defects
+
+- [ ] An anonymised fixture in the repo reproduces the defect shapes in a fictional story, with a unit test for each layer on a fake provider.
+- [ ] `evals/story_logic.py` runs the real models on that fixture and reports what each layer found.
+- [ ] The same run on the pilot's plan and chapters, exported from its history before the author's fixes, runs only in a scratch copy and is reported outside the repo. It must find:
+  - the twice-told scene and the second arrival;
+  - the textbooks' origin and the patch sentence;
+  - the name with no link to where it was learned;
+  - the standing arrangement contradicted;
+  - the implausible behaviour, the recurring detail and the tag runs.
+  Each is found either by the plan check, or, where the plan was clean and the writer invented it, by the event check or the safety net. The author's full logic read of the book serves as a wider set when it is ready.
